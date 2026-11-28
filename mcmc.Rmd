@@ -201,6 +201,114 @@ For the $4 \times 4$ field of section \@ref(unnormalised), five runs of 100000 i
 
 On the $4 \times 4$ example (five runs of 50000 iterations; exact mean 0.3653), MALA-exchange gave 0.3655 (standard error 0.0015); the noisy exchange with $N = 2$ and 20, 0.3665 and 0.3657; noisy Langevin, 0.3683 (0.0055); noisy MALA-exchange, 0.3674 (0.0008). On a field this small the noisy methods' errors are hard to see; they matter more when the draws are poor.
 
+### Annealed moves for latent variables `annealed` {#annealed-moves}
+
+`annealed(proposal, bridges = K, kernel = g, sweeps = 1)` is a joint move on parameters $\theta$ and latent variables $x$, the AIS MCMC algorithm of @karagiannis2013annealed and @yildirim2018scalable. A plain move on $\theta$ with $x$ fixed is limited by how strongly $x$ pins $\theta$ down; this move proposes $\vartheta$ from `proposal` and takes $x$ along with it: on the straight path $\vartheta_k = \theta + \frac{k}{K+1}(\vartheta - \theta)$, $k = 1, \ldots, K$, it moves $x$ by the moves named `g`, run with the parameters at $\vartheta_k$, and accepts the new $(\vartheta, x)$ with probability
+$$\min\Big\{1, \prod_{k=0}^{K} \frac{\pi(\vartheta_{k+1}, x_k)}{\pi(\vartheta_k, x_k)}\Big\},$$
+with $\vartheta_0 = \theta$, $\vartheta_{K+1} = \vartheta$, $x_0$ the current $x$ and $x_k$ its value after the moves at $\vartheta_k$. With a proposal that is not symmetric (e.g. `langevin`) the ratio also has $q(\theta \mid \vartheta)/q(\vartheta \mid \theta)$, the reverse density read at the new state $(\vartheta, x_K)$. The move is exact for any $K$; as $K$ grows, its acceptance rate approaches that of the move on $\theta$ alone with $x$ integrated out. The moves named `g` are moves of the algorithm on the latent variables (for example `for (t in 1:n) move g = gibbs(z[t])`, or `kernel = [g, h]` for several), which also run as moves of their own. At each $\vartheta_k$ they are run `sweeps` times forward and then in reverse order (moves on elements in reverse element order): the paper's conditions need a reversible kernel, which one pass of several moves in order is not. Metropolis and Metropolis–Hastings moves and `gibbs` moves can be used; other moves, and moves that change $\theta$, are refused. `factors`, `cut_factors`, `adapt` and `transform` are as for `metropolis`.
+
+The path is a run of the package's SMC sampler with a single particle, which is annealed importance sampling. It starts from the current state, the parameters follow the path as the SMC's sequence, and the moves named in `kernel` are the SMC's moves, made from their statements as for any algorithm. The same engine runs the paths of annealed exchange and SAV on distributions written as blocks (section \@ref(unnormalised)). The path runs the algorithm's own moves, the same objects that also run as moves of their own. A move that adapts (`adapt = …`) is used with the values its adaptation has reached so far in the chain, and in `SMC_with_MCMC` a move tuned by `smc_adapt = esjd(…)` uses each particle's own tuned values. The moves keep these values for the whole path, because the move is exact only if the kernel does not change during a path: they adapt only when they run as moves of their own. A kernel move that changes $\theta$ is refused when the file is compiled. A factor that reads $\theta$ and is an estimate (a particle filter, an ABC likelihood) is refused for now, because each bridge would draw a new estimate. For state-space models the planned replacement is annealed importance sampling with conditional SMC.
+
+```
+model {
+  theta ~ norm(0, 10)
+  for (t in 1:50) z[t] ~ norm(theta, 1)
+  for (t in 1:50) y[t] ~ norm(z[t], 1)
+}
+algorithm mcmc {
+  for (t in 1:50) move g = gibbs(z[t])
+  move m = annealed(norm_rw(theta, 1), bridges = 5, kernel = g)
+  termination = iterations(5000)
+}
+```
+
+Here $\theta$ given $z$ has standard deviation 0.14 while its posterior's is 0.2. With a step of 1, the move with $z$ fixed (`bridges = 0`) accepted 18% of proposals and gave an effective sample size of 265 for $\theta$ in 4,500 iterations; with 5 bridges 23% and 722 (with 20 bridges 25%, the acceptance rate of the same step for $\theta$ alone with $z$ integrated out), with the posterior exact in each case.
+
+The gain can be much larger with gradient-based proposals. The Langevin proposal `langevin(theta, [[1]], 0.15)` drifts $\theta$ towards where the current $z$ puts it, so with $z$ fixed (`bridges = 0`, the plain `metropolis_hastings` move) it accepted under 2% of proposals here and had not converged after 10,000 iterations; with 5 bridges, $z$ moves with $\theta$, the reverse proposal is read at the new $z$, and it accepted 32%, with an effective sample size of 2,642 and the exact posterior mean. With `bridges = 0` an annealed move gives exactly the chain of the plain move.
+
+### Averaged moves for independent latent variables `averaged` {#averaged-moves}
+
+`averaged(proposal, latent = z, points = M, refresh = true)` is another joint move on parameters $\theta$ and a latent variable $z$, the MHAAR-RB algorithm of @andrieu2021mhaar, for models in which the elements $z_t$ of $z$ are independent given $\theta$: every term of the model reads at most one $z_t$ (as in `for (t in 1:n) z[t] ~ norm(theta, 1)` with `y[t] ~ norm(z[t], 1)`). It proposes $\vartheta$ from `proposal` and, for each $t$, draws $M - 1$ candidates for $z_t$ from its own distribution (its statement) at $\vartheta$ or at $\theta$ (each with probability 1/2, as the construction needs). The acceptance ratio is a product over $t$ of ratios of averages over the $M$ candidates (the current $z_t$ and the new ones), and the new $z_t$ is chosen among the candidates in proportion to how well each fits $\vartheta$; so the move needs no other moves on $z$ (it is not limited, as moves on $\theta$ with $z$ fixed are, by how strongly $z$ pins $\theta$ down), and its cost is $M$ evaluations of the terms reading each $z_t$, at $\theta$ and at $\vartheta$. With `refresh = true` a rejected proposal still moves $z$, choosing each $z_t$ among the candidates in proportion to how well it fits $\theta$ (at no extra cost and with no further rejection). The move is exact for any $M \geq 2$. A model in which a term reads two elements of $z$ (e.g. a time series $z_t$ depending on $z_{t-1}$) is refused, with the reason; for state-space models, versions built on conditional SMC are planned. For the model of the previous section with steps of 0.3 and no other moves on $z$, $M = 2$, 5 and 20 gave effective sample sizes for $\theta$ of 357, 502 and 855 in 4,500 iterations, with the posteriors of $\theta$ and of each $z_t$ exact; for a latent $z_t \sim \mathrm{Bernoulli}(\theta)$ the posterior of $\theta$ was also exact. A model in which another statement of the prior reads $z$ (e.g. `w[t] ~ norm(z[t], 1)` with `w` a parameter) is refused for now: the candidates' weights would leave that statement out.
+
+### Conditional importance sampling and Gibbs GIMH `conditional_is` {#conditional-is}
+
+`conditional_is(u, points = N)` is a move on a latent variable $u$ alone, with no acceptance step. It keeps the current $u$ as one of $N$ candidates, draws the other $N - 1$ from $u$'s own distribution (its statements) given the other parameters $\theta$, weights each candidate $v$ by $\pi(\theta, v)/p(v \mid \theta)$ — that is, by the terms of the model that read $u$ other than its own statement — and sets $u$ to a candidate drawn in proportion to its weight. This leaves the posterior of $u$ given $\theta$ unchanged for any $N \geq 2$, so it can be combined with any moves on $\theta$:
+
+```
+algorithm gimh_gibbs {
+  move x_step = conditional_is(u, points = 10)
+  move theta_step = gibbs(theta)
+  termination = iterations(10000)
+}
+```
+
+This is the Gibbs variant of grouped independent Metropolis–Hastings (GIMH): GIMH's extended target, with the importance points and an index $k$ selecting one of them, has the other points independent draws from the proposal given $(\theta, u^k)$, and $k$ distributed as the normalised weights given all the points [@andrieu2010particle]. The move is the Gibbs update of both; the move on $\theta$ then sees $u = u^k$ with the other points discarded, which is the collapsed step of that sampler. Unlike GIMH (`integrate u with is(points = N)`), it needs no estimate of the likelihood and no proposal for $\theta$; it does need $\theta$ and $u$ not to be too strongly dependent. The weights are those of the model's factors, so the move works with annealed or tempered targets in SMC as any move does; factors reading $u$ that are estimates (a particle filter, a synthetic likelihood) are refused.
+
+With `by = element`, when every term reading $u$ reads at most one of its elements (as in `for (t in 1:n) u[t] ~ norm(theta, 1)` with `y[t] ~ norm(u[t], 1)`), the same update is made for each element in turn, with $N$ candidates for each: far better than $N$ candidates for the whole of $u$, and cheaper (the terms reading each element are changed in place). For the model above with eight observations and $N = 10$, `by = element` with `gibbs(theta)` gave the exact posteriors of $\theta$ and of every $u_t$ in 0.2 s for 20,000 iterations, and the default `by = block` also gave them, in 3.4 s. `by = block` also works when terms read several elements (e.g. `y[t] ~ norm(u[t] + u[t + 1], 1)`), where `by = element` is refused. A distribution of $u$ that reads $u$ itself, and another statement of the prior reading $u$, are refused for now. For state-space models, the next section gives the same kind of move built on a particle filter.
+
+### Conditional SMC on a state-space path `conditional_smc` {#conditional-smc}
+
+For a state-space model written in its own file (as for `pf(inner, …)`), the latent path can be made a parameter of the outer model with `factor latent = ssm(inner, path = x)`. This factor is the complete-data density $\log p(x_{0:T}, y_{0:T} \mid \theta)$ — the initial density, the transition density and the measurement densities at every time — computed from the same blocks the particle filter uses; `x` is a matrix with one row per time and one column per element of the state, and takes the name of the inner file's state. Any move on $\theta$ can then be used with `x` fixed (the factor is exact), and `x` is moved by
+
+```
+algorithm particle_gibbs {
+  move x_step = conditional_smc(x, particles = 10, path = backward)
+  move a_step = metropolis(norm_rw(a, 0.1))
+  termination = iterations(10000)
+}
+```
+
+`conditional_smc(x, particles = N)` runs the particle filter at the current $\theta$ with one of its $N$ particles fixed to the current path (conditional SMC: that particle is never resampled away), then draws a new path through the run. This is the Gibbs update of the extended target of particle MCMC [@andrieu2010particle], so the move has no acceptance step, and with moves on $\theta$ it is particle Gibbs. With `path = ancestral` (the default) the new path is the ancestry of a final particle drawn by its weight; with `path = backward` it is drawn backwards in time, each state chosen by its filtering weight times the transition density to the state chosen after it [@godsill2004monte]. Backward sampling needs the transition density (built-in transitions have it; a transition written by the user needs `log = …`), and mixes much better at early times, where the ancestral lines of a conditional run collapse onto the fixed path. For the five-observation model of the `pf` examples with $a = 0.7$, both gave the Kalman smoother's means and variances at every time; with three particles the lag-1 autocorrelation of $x_0$ was 0.38 with backward sampling against 0.90 ancestrally (0.11 against 0.47 with ten particles). With a random walk on $a$ as well (particle Gibbs), fifty simulated observations and five particles with backward sampling gave the exact posterior of $a$ (mean 0.531, sd 0.201, against 0.535 and 0.199 from the Kalman filter); the chain for $a$ mixes slowly (lag-1 autocorrelation about 0.9) because $a$ and the path are strongly dependent, which more particles do not cure. The initial path is given in `initial_values`. Filters with more than one prediction per update, correlated filters and filters inside SMC$^2$ are refused.
+
+### Reversible jump `birth_death` {#reversible-jump}
+
+A model whose number of components is itself unknown is written with a model indicator `k ~ categorical([p1, …, pK])` and loops that run to it:
+
+```
+model {
+  k ~ categorical([0.2, 0.3, 0.5])
+  for (j in 1:k) mu[j] ~ norm(0, 1)
+  for (j in 1:k) for (i in 1:4) y[i, j] ~ norm(mu[j], 1)
+}
+algorithm mcmc {
+  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))
+  move bd = birth_death(k, [mu], points = 5)
+  termination = iterations(20000)
+}
+```
+
+Only the entries `mu[1]`, …, `mu[k]` are in the target; `mu` is stored with $K$ entries (the largest value of `k`), and those after the `k`-th are kept but play no part (the initial values give all $K$); `load_mcmc_output` returns them as `NA` at each iteration (in the long, wide and `ggmcmc` formats). `birth_death(k, [mu, …], points = N)` is the reversible-jump move of @green1995reversible: it proposes `k + 1` or `k - 1` (with probability 1/2 each, `k + 1` at 1 and `k - 1` at $K$), and a birth inserts a new entry of each listed variable at a uniformly chosen position, drawn from its statement given the other parameters, while a death removes a uniformly chosen entry; the later entries shift. The listed variables' statements must not depend on the entry's position or on the variable itself (their entries are exchangeable). With `points = N` the move is the reversible multiple-jump algorithm of @andrieu2021mhaar: a proposed birth draws $N$ candidate new entries, keeps one in proportion to how well it fits, and is accepted with the average of the $N$ acceptance ratios (deaths use the reverse construction), which makes jumps between models more frequent. For the model above with the prior on `k` chosen so that the posterior model probabilities are 0.5, 0.3 and 0.2, 100,000 iterations gave 0.500, 0.299, 0.201 with `points = 1` (the plain move) and 0.502, 0.298, 0.200 with `points = 5`; `k` changed at 36% and 45% of iterations respectively.
+
+`rj(k, [mu, …], auxiliary = cpp::draw, log_auxiliary = cpp::log_q, map = cpp::jump, log_jacobian = cpp::log_jacobian, check = 10, points = N)` is reversible jump with your own dimension matching [@green1995reversible]. The move proposes `k + 1` or `k - 1` as `birth_death` does; then the functions, with the signatures of `involution`'s (section \@ref(involution)), see the model's parameters at the current state together with the proposed value of the indicator as a variable named after it with `_proposed` (here `k_proposed`): `draw` returns the auxiliary variables $u$ for the jump from `k` to `k_proposed`, `log_q` their log density $\log Q_{k,k'}(u \mid z)$, `jump` the listed variables after the jump (with all $K$ entries) and the auxiliary variables $u'$ of the jump back, and `log_jacobian` $\log|\det|$ of the map (left out when it is 1). The acceptance ratio is
+$$\frac{\pi(k', z')\,Q_{k',k}(u' \mid z')}{\pi(k, z)\,Q_{k,k'}(u \mid z)}\,|\det J|\,\frac{q(k \mid k')}{q(k' \mid k)}.$$
+The map for the jump back must undo the map for the jump; the move checks this on its first `check` proposals and stops if not. `u` and `u'` may differ: for example, a birth of a last entry `mu[k + 1] = u` with $u \sim N(0, 1)$ draws $u$ and returns no $u'$, while the death draws nothing and returns the removed value as $u'$, whose density under the birth is in the ratio:
+
+```
+cpp {
+Parameters draw(RandomNumberGenerator &rng, const Parameters &p, const Data &d) {
+  Parameters u;
+  if (p["k_proposed"][0] > p["k"][0]) u["u"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, 0.0, 1.0)));
+  return u; }
+double log_q(const Parameters &p, const Data &d) {
+  return (p["k_proposed"][0] > p["k"][0]) ? dnorm(p["u"][0], 0.0, 1.0) : 0.0; }
+Parameters jump(const Parameters &p, const Data &d) {
+  Parameters out; arma::mat mu = p["mu"]; int k = (int)p["k"][0];
+  if (p["k_proposed"][0] > k) mu(k) = p["u"][0];
+  else out["u"] = arma::mat(1, 1, arma::fill::value(mu(k - 1)));
+  out["mu"] = mu; return out; }
+}
+```
+
+For the model above this gave the exact posterior model probabilities, with `points = 1` and with `points = 5` (RmJ, averaging in each direction with probability 1/2).
+
+*Annealed reversible jump.* A new entry drawn from its prior is often a poor match for the data, so births are rarely accepted. With `bridges = K, kernel = w` (and optionally `sweeps`, default 1) on `birth_death` or `rj`, the jump is not proposed in one step but carried along a path [@karagiannis2013annealed]. In the larger of the two models (for a birth, the new one; for a death, the current one), the target goes in $K + 1$ steps from the smaller model's, taken through the jump's map, to the larger model's. At each intermediate step the moves named in `kernel` (moves of the algorithm, which also run on their own, for example `for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))`) move that model's variables, forward and then in reverse order. The move is accepted with the path's annealed importance sampling weight in place of the ratio above, so the new entry can settle near the data before the decision. The move is exact for any $K$, and `bridges = 0` is the plain move. Running the path in the larger model in both directions is what makes the move exact: a death's path is then a birth's path read backwards. The path is a run of the package's SMC sampler with one particle, like those of `annealed` moves (section \@ref(annealed-moves)): the path's distributions are factors of the model (zero outside the path), and the kernel is the algorithm's own moves, with their adapted values. For the model above with a wide prior on the entries ($N(0, 5^2)$), `k` changed at 17% of iterations with no bridges and at 22%, 26% and 34% with 2, 5 and 20 bridges, with the right posterior model probabilities. The kernel's moves may not change `k`. With `birth_death` they may use gradients (for example `move w = metropolis_hastings(langevin(mu, …))` on the whole padded vector): the map only moves entries, so the gradient of the smaller model's target taken through it is its own gradient re-indexed, with the new entry's from the gradient of its prior. With `rj` the gradients pass through the user's map, so the move needs its derivatives, given as for a density written in C++ (section \@ref(user-factors)):
+
+- `gradient = derivatives(map = cpp::J, log_auxiliary = cpp::g, log_jacobian = cpp::h)`, written by hand: `arma::mat J(const std::string &output, const std::string &input, const Parameters &parameters, const Data &data)` returns the Jacobian block $\partial\, \mathrm{vec}(\text{map}(\cdot)[\text{output}]) / \partial\, \mathrm{vec}(\text{parameters}[\text{input}])$ (an empty matrix where the output does not depend on the input), and `g` and `h` the gradients of `log_auxiliary` and `log_jacobian` with respect to one variable, like a factor's gradient (`log_jacobian` only if the move has one). Each entry can instead be `autodiff(…)`.
+- `gradient = autodiff(finite_difference)`: central differences, approximate (the moves stay exact; `compile` says so).
+- `gradient = autodiff`, `autodiff(forward)` or `autodiff(reverse)` with the functions written as templates on the number type, which gives exact gradients: `template <class T> T log_u(const ParametersT<T> &p, const Data &d)` and a map `template <class T> ValuesT<T> jump(const ParametersT<T> &p, const Data &d)`, returning each variable's elements as a `std::vector<T>` (`ValuesT<T>` is a map from names to them); read the discrete values, such as `k`, with `value_of(…)`.
+
+Only the vector–Jacobian product is needed, the gradient of $\sum_n \langle G_n, \text{map}_n \rangle$ for the gradients $G$ at the image, so finite differences and automatic differentiation cost what they cost for one scalar function. Without `gradient`, a kernel move that uses gradients stops with a message.
+
 ### Moves written as involutions `involution` {#involution}
 
 Many Metropolis–Hastings moves can be written in one form [@andrieu2020general]: draw auxiliary variables $v \sim q(\cdot \mid x)$, map $(x, v)$ to $(x', v') = \phi(x, v)$ with $\phi$ an *involution* ($\phi(\phi(x, v)) = (x, v)$), and accept $x'$ with probability $\min\{1, r\}$, where
