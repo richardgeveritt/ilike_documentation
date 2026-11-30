@@ -13,7 +13,7 @@ cat(readLines("examples/language/ssm.ilike"), sep = "\n")
 ```
 
 - **The prior on the initial state** $x_0$ is a prior, written as in chapter \@ref(models): here `x ~ norm(0, 1)`. The Kalman filter requires it to be a simple Gaussian prior (`x ~ norm(…)` or `x ~ mvnorm(…)`).
-- **The transition model** $x_t \mid x_{t-1}$ is written `transition x = …`, where `x` is the state (section \@ref(transition-models)).
+- **The transition model** $x_t \mid x_{t-1}$ is written `transition x = …`, where `x` is the state (section \@ref(transition-models)); a state of several variables can have one statement for each (section \@ref(several-transitions)).
 - **The measurement model** $y_t \mid x_t$ is a likelihood factor, written as in chapter \@ref(models). If several likelihood factors are given, the observed variables in each are assumed to be conditionally independent given $x_t$. The Kalman and ensemble Kalman filters take such factors one after another at each time (each update starting from the previous one), which gives the same result as one factor holding all the observed variables; the ensemble Kalman filter requires each of them to be a Gaussian data model. It can also be a model statement such as `y ~ norm(x, 1)`. Then `y` must be data: either given in the file's data section, or declared there (`data { vector y }`) when the data come from the file that runs the filter, as for `pf(inner)` (section \@ref(algorithmic-likelihood)). A model statement on a variable that is not data and whose distribution reads the state is refused, since it would make `y` a parameter rather than the measurement. The Kalman and ensemble Kalman filters require Gaussian data models (section \@ref(gaussian-data-models)).
 - **The time index** is written `time = ssm(…)` (section \@ref(time-index)).
 
@@ -98,6 +98,26 @@ gives a transition written by the user:
 - `log` evaluates the log transition density: `double f(const Parameters &proposed_parameters, const Parameters &parameters)`, with $x_t$ in `proposed_parameters` and $x_{t-1}$ in `parameters`.
 
 Only the functions required by the chosen inference algorithm need be given: for example, the bootstrap particle filter does not evaluate the density of the transition model, so `log` may be left out.
+
+### A state of several variables {#several-transitions}
+
+A state made of several variables can have one transition statement for each, each variable with its own prior on its initial value:
+
+```
+x ~ norm(0, 1)
+v ~ norm(0, 1)
+transition x = linear_gaussian(state = [x, v], matrix = [[0.7, 0.3]], covariance = 0.5)
+transition v = linear_gaussian(state = [x, v], matrix = [[0.4, 0.5]], covariance = 0.2, given = [x])
+```
+
+Each statement reads the values of the state at the previous time, except those of the variables it names in `given`, whose new values it reads. Here $x_t \sim \mathcal{N}(0.7 x_{t-1} + 0.3 v_{t-1}, 0.5)$ and $v_t \sim \mathcal{N}(0.4 x_t + 0.5 v_{t-1}, 0.2)$, and the transition density is the product of the two. The statements are drawn in an order in which each comes after the variables it is given, so the order in which they are written does not matter; statements that read each other's new values (`x` given `v` and `v` given `x`) are refused. `given` covers models such as switching models, where the state $x_t$ depends on the regime $s_t$ at the same time; a vector autoregression is written with no `given`, each statement reading the previous values of all the variables.
+
+- In `linear_gaussian`, `state = [x, v]` lists the variables the matrix multiplies, stacked in that order (without it, the statement's own variable): each is the previous value, or the new value if it is in `given`.
+- In `nonlinear_gaussian` and `density`, the functions find in `parameters` the previous values and the new values of the variables in `given` (in `log`, `proposed_parameters` holds the new values of all of them). A built-in random walk reads only its own variable and takes no `given`.
+- A variable with a prior but no transition statement is refused, since it would keep its first value at every time (unless a transition written as functions might draw it). A transition written as functions that draws a variable with a statement of its own is refused when it runs.
+- The Kalman filter takes such a state when every statement is linear-Gaussian: it stacks the variables in the order the statements are drawn, with the transition $A = (I - L)^{-1} M$ and covariance $(I - L)^{-1} D (I - L)^{-\top}$, where $M$ holds the statements' columns for previous values, $L$ those for new values and $D$ the statements' covariances; each measurement's matrix acts on the variables it reads. For the model above, with `y` observing `x` and `w` observing `v`, the Kalman filter gave the exact log marginal likelihood (−12.626), the particle filter with 2,000 particles −12.623 ± 0.007 (the mean of 30 runs) and the ensemble Kalman filter with 2,000 members −12.629 ± 0.006 (20 runs); reading the previous value of `x` instead would give −12.477.
+
+One transition written as functions can also move all the variables of the state at once, as in the previous section.
 
 ## Transition proposals {#transition-proposal}
 
