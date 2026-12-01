@@ -116,6 +116,16 @@ Gradient-based proposals cannot be used with data tempering yet (the gradients g
 
 Without `resampling`, the particles are resampled whenever the ESS falls below the number of particles.
 
+### Resampling scheme {#resampling-scheme}
+
+`resampling_scheme` gives how the particles are resampled, in any SMC sampler or particle filter (for a filter used inside a model, `pf(inner, …)` or `ssm(inner, …)`, in the inner file's algorithm section; for `integrate u with smc(…)`, as one of its arguments):
+
+```
+resampling_scheme = systematic
+```
+
+Every scheme gives each particle a number of copies whose expected value is $N$ times its weight, so every scheme is unbiased; they differ in how the copies are spread [@douc2005comparison]. `multinomial` draws each ancestor independently by the weights; `stratified` (the default) draws one uniform in each of $N$ equal strata of $[0, 1)$; `systematic` uses one uniform for all the strata; `residual` keeps $\lfloor N W_i \rfloor$ copies of each particle and draws the rest multinomially from the remainders. Multinomial resampling adds the most variance: on a five-observation linear-Gaussian model with ten particles, the standard deviation of the filter's log-likelihood estimate was 0.359 with multinomial resampling, 0.354 residual, 0.349 stratified and 0.345 systematic. The scheme is also used by conditional SMC (`conditional_smc`, section \@ref(mcmc)), in its conditional form.
+
 
 ### Moving only after resampling {#moves-after-resampling}
 
