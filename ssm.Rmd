@@ -17,7 +17,7 @@ cat(readLines("examples/language/ssm.ilike"), sep = "\n")
 - **The measurement model** $y_t \mid x_t$ is a likelihood factor, written as in chapter \@ref(models). If several likelihood factors are given, the observed variables in each are assumed to be conditionally independent given $x_t$. The Kalman and ensemble Kalman filters take such factors one after another at each time (each update starting from the previous one), which gives the same result as one factor holding all the observed variables; the ensemble Kalman filter requires each of them to be a Gaussian data model. It can also be a model statement such as `y ~ norm(x, 1)`. Then `y` must be data: either given in the file's data section, or declared there (`data { vector y }`) when the data come from the file that runs the filter, as for `pf(inner)` (section \@ref(algorithmic-likelihood)). A model statement on a variable that is not data and whose distribution reads the state is refused, since it would make `y` a parameter rather than the measurement. The Kalman and ensemble Kalman filters require Gaussian data models (section \@ref(gaussian-data-models)).
 - **The time index** is written `time = ssm(…)` (section \@ref(time-index)).
 
-The data are given in the data section, with one row per time: the measurement at index $t$ is row $t$ of each data variable, counting from 0 (so, with `first_index = 0`, the first row is the measurement at time 0). A vector of data is one measurement per time; a matrix has one row per time and one column for each dimension of the measurement.
+The data are given in the data section, with one row per time: the measurement at index $t$ is row $t$ of each data variable, counting from 0 (so, with `first_index = 0`, the first row is the measurement at time 0). A vector of data is one measurement per time; a matrix has one row per time and one column for each dimension of the measurement. A data variable with fewer rows than there are indices (up to `last_index`) cannot be a measurement, so the filter's factors receive it whole at every time: for instance a number or a short vector given for the model that runs the filter, which passes all its data to `pf(inner)`, `kf(inner)` and `enkf(inner)`.
 
 With these, the file can be run with any of the filters, each in its own algorithm section:
 
@@ -98,6 +98,19 @@ gives a transition written by the user:
 - `log` evaluates the log transition density: `double f(const Parameters &proposed_parameters, const Parameters &parameters)`, with $x_t$ in `proposed_parameters` and $x_{t-1}$ in `parameters`.
 
 Only the functions required by the chosen inference algorithm need be given: for example, the bootstrap particle filter does not evaluate the density of the transition model, so `log` may be left out.
+
+A third function, `gradient`, gives the gradient of the log transition density in a parameter the transition reads, for moves on the parameters that use gradients when the path is a variable (`ssm(inner, path = x)`, section \@ref(conditional-smc)). It works as the gradient of a prior or likelihood does: `gradient = cpp::h` with `arma::mat h(const std::string &variable, const Parameters &proposed_parameters, const Parameters &parameters)` returning the gradient in `variable` (with the shape of that variable, and zeros for a variable the density does not read), or `gradient = autodiff` (`autodiff(forward)`, `autodiff(reverse)`) with `log` written as a template on the number type, `template <class T> T g(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters)` (section \@ref(user-factors)), which gives the exact gradient.
+
+The functions of `linear_gaussian(…)` and `nonlinear_gaussian(…)`, as transitions and as data models, may also be written as templates, which gives exact gradients in the parameters they read: a matrix or covariance as `template <class T> MatrixT<T> A(const ParametersT<T> &parameters)` (a `MatrixT<T> m(rows, columns)`, filled with zeros, its elements set with `m(i, j)`), and the function of `nonlinear_gaussian` as `template <class T> ValuesT<T> h(const ParametersT<T> &parameters)`, returning each variable's elements as a `std::vector<T>`, as for the maps of `rj` (section \@ref(reversible-jump)). For example, a transition matrix that is the parameter `a`:
+
+```
+template <class T> MatrixT<T> A(const ParametersT<T> &parameters)
+{
+  MatrixT<T> m(1, 1);
+  m(0, 0) = parameters["a"][0];
+  return m;
+}
+```
 
 ### A state of several variables {#several-transitions}
 
