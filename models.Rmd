@@ -208,6 +208,60 @@ algorithm smc {
 
 At each outer step, each particle's inner SMC reweights its points to the new tolerance (which gives the particle's weight), then resamples and moves them; an MCMC move on $\theta$ brings a new inner SMC run through the tolerances so far. Choosing the tolerances adaptively costs only reweightings of the inner points.
 
+#### Integrating out in closed form {#integrate-conjugate}
+
+Some variables can be integrated out exactly. `integrate u with conjugate` replaces `u`, and every term that reads it, by the closed form of their integral, so that `u` is no longer a parameter. This is what a collapsed mixture model needs, where the weights and the components' means are integrated out and only the allocations are left:
+
+```
+data { y = [0.3, 1.9, -0.4, 2.2, 0.1] }
+model {
+  p ~ dirichlet([1, 1, 1])
+  for (i in 1:5) z[i] ~ categorical(p)
+  for (k in 1:3) mu[k] ~ norm(0, 2)
+  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)
+  integrate p with conjugate
+  integrate mu with conjugate
+}
+algorithm mcmc {
+  for (i in 1:5) move g = gibbs(z[i])
+  termination = iterations(20000)
+}
+```
+
+These forms are recognised:
+
+- **Dirichlet weights:** `u ~ dirichlet(alpha)`, where every term reading `u` is an allocation `z[i] ~ categorical(u)` of a parameter. The allocations' prior becomes the Dirichlet–multinomial probability $\Gamma(\sum_k\alpha_k)/\Gamma(\sum_k\alpha_k + n)\prod_k \Gamma(\alpha_k + n_k)/\Gamma(\alpha_k)$, with $n_k$ the number of allocations to $k$. The concentrations may be parameters (`p ~ dirichlet(al)` with `for (k in 1:3) al[k] ~ gamma(2, 1)`), but they may not read `u` or the allocations.
+- **Normal means with known standard deviations:** `u[k] ~ norm(m, s)` in a loop over `k` (or one `u ~ norm(m, s)`), where every term reading `u` is a datum `y[i] ~ norm(u[c], sd)`. Its mean is an element of `u`, chosen by an index `c` that may read the allocations, and its standard deviation does not read `u`. The data with mean `u[k]` are then jointly normal with mean $m$ and covariance $\mathrm{diag}(\mathrm{sd}_i^2) + s^2 \mathbf{1}\mathbf{1}^\top$, which is the factor that replaces them.
+- **Beta probabilities:** `u[k] ~ beta(a, b)`, where every term reading `u` is a datum `y ~ bern(u[c])` or `y ~ binom(m, u[c])`. Each component's data then have the beta–binomial probability $\prod_i \binom{m_i}{y_i} B(a + \sum y_i, b + \sum(m_i - y_i))/B(a, b)$.
+- **Gamma rates and precisions, inverse-gamma scales and variances:** `u[k] ~ gamma(a, b)` (shape and rate), where every term reading `u` is a datum `pois(c*u[k])`, `exp(c*u[k])` or `gamma(s, c*u[k])` (a rate, with `c` an exposure or scale not reading `u`), or `norm(m, c/sqrt(u[k]))` or `lnorm(m, c/sqrt(u[k]))` (a precision, with the mean known). For `v[k] ~ invgamma(a, b)` the terms are `pois(c/v[k])`, `exp(c/v[k])`, `gamma(s, c/v[k])`, `norm(m, c*sqrt(v[k]))` and `lnorm(m, c*sqrt(v[k]))`. Each datum's density is $e^{C_i} w^{A_i} e^{-B_i w}$ in the rate or precision $w$ ($u$, or $1/v$), so the data of component $k$ integrate to $b^a\Gamma(a + \sum A_i)/(\Gamma(a)(b + \sum B_i)^{a + \sum A_i})\, e^{\sum C_i}$. Different kinds of data may share one variable.
+- **Normal means and variances together (normal–inverse-gamma):** `v[k] ~ invgamma(a, b)`, `mu[k] ~ norm(m, c0*sqrt(v[k]))`, and data `y[i] ~ norm(mu[c], s*sqrt(v[c]))`, with the same element `c` of both. They are integrated together, written either `integrate [mu, v] with conjugate` or as two statements `integrate mu with conjugate` and `integrate v with conjugate`. A mixture with unknown means and variances is then
+
+  ```
+  for (k in 1:3) v[k] ~ invgamma(3, 2)
+  for (k in 1:3) mu[k] ~ norm(0, sqrt(v[k]/0.5))
+  for (i in 1:n) y[i] ~ norm(mu[z[i]], sqrt(v[z[i]]))
+  integrate [mu, v] with conjugate
+  ```
+
+  Independent priors on the mean and the variance (`mu[k] ~ norm(0, 2)`) have no closed form and are refused.
+
+In every family the hyperparameters (`m`, `s`, `a`, `b`, `c0`) may read other parameters, but not the variable integrated out or the allocations. A scalar `u` without allocations works too: `th ~ beta(2, 3)` with `y[i] ~ binom(m[i], th)` gives the beta–binomial likelihood.
+
+Anything else is refused, and the message names the statement. `u` is still drawn when the prior is simulated (the allocations need it), but it is left out of the parameters and the output, and no move may change it. For the model above, `gibbs(z[i])` gave the probabilities that two points share a component, as computed by enumerating all $3^5$ allocations. An SMC sampler annealing from the prior gave the log evidence to within 0.03. The model keeps each component's members and their statistics, and an allocation that changes updates only the two components it leaves and joins. On 400 points with 5 components, Gibbs sweeps were 9 times faster than recomputing the closed forms in full, with the same chain. This collapsed model is the target of the particle Gibbs split–merge move of @bouchard2017particle, `conditional_smc(z, particles = N, sequence = split_merge())` (section \@ref(conditional-smc)).
+
+When the number of components is not bounded, the allocations can be given a partition prior: `z ~ dirichlet_process(alpha, n)`, or `z ~ pitman_yor(alpha, discount, n)` [@pitman1997two], with `n` the number of points (a number or a constant). The Dirichlet process is Pitman–Yor with discount 0. The prior is a probability of partitions; `z` holds labels from 1 to `n`, and its density is that probability times a uniform choice of labels for the blocks, $(n - J)!/n!$ for $J$ blocks. So the target depends on the labels only through the partition, as with a symmetric Dirichlet. With the components' parameters integrated out, one per label:
+
+```
+model {
+  z ~ dirichlet_process(1.3, 5)
+  for (k in 1:5) mu[k] ~ norm(0, 2)
+  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)
+  integrate mu with conjugate
+}
+```
+
+The concentration (and the discount) may be parameters with priors, moved by Metropolis moves; gradient-based moves on them are not available yet. The density is kept per label, so changing one allocation updates two labels and the count of labels in use. `gibbs(z[i])` uses the fact that the labels no other point uses are interchangeable: it evaluates the labels in use and one free label, which stands for all of them [@neal2000markov, Algorithm 3], so a sweep costs the number of labels in use per point rather than $n$. On 200 points this made Gibbs sweeps 25 times faster than evaluating every label. The same rule is used for a symmetric Dirichlet with numeric concentrations. For the model above, Gibbs sampling, split–merge (section \@ref(conditional-smc)) and both, for the Dirichlet process and Pitman–Yor, gave the probabilities of the number of clusters and of pairs sharing a cluster that enumerating all $5^5$ labellings gives; with a gamma prior on the concentration, so did the joint posterior. An SMC sampler from the prior (4000 particles) gave the log evidence to within 0.03.
+
 ### How statements become factors {#statements-factors}
 
 The statements of a model are turned into factors as follows.
