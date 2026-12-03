@@ -1,14 +1,14 @@
 # Runs the examples of the "Examples" chapter and saves the output that the
 # chapter plots (in output/). Run from this directory:
 #   Rscript run_examples.R [section ...]
-# where section is one or more of gaussian, smc, cv, lv_mcmc, lv_abc_smc
+# where section is one or more of gaussian, smc, cv, lv_mcmc, lv_abc_smc, two_clusters
 # (default: all). The chapter does not run ilike itself.
 
 library(ilike)
 
 sections = commandArgs(trailingOnly = TRUE)
 if (length(sections) == 0)
-  sections = c("gaussian", "smc", "cv", "lv_mcmc", "lv_abc_smc")
+  sections = c("gaussian", "smc", "cv", "lv_mcmc", "lv_abc_smc", "two_clusters")
 
 results = file.path(tempdir(), "ilike_examples")
 dir.create(results, showWarnings = FALSE)
@@ -101,4 +101,29 @@ if ("lv_abc_smc" %in% sections)
   # keep the state of each particle after its last MCMC iteration at each target
   output = output[output$Iteration == ave(output$Iteration, output$Target, FUN = max), ]
   saveRDS(list(log_evidence = log_evidence, output = output, time = time), file.path("output", "lv_abc_smc.rds"))
+}
+
+if ("two_clusters" %in% sections)
+{
+  # each run from every point in one cluster (and gibbs once from the true
+  # allocation): the number of clusters and the Rand index against the true
+  # allocation at each iteration, and the time
+  recipe = compile("two_clusters.ilike")
+  truth = rep(1:2, each = 100)
+  same_truth = outer(truth, truth, "==")[upper.tri(diag(200))]
+  run = function(algorithm, seed, start)
+  {
+    name = paste("two_clusters", algorithm, seed, length(start), sep = "_")
+    time = system.time(MCMC(recipe, algorithm = algorithm, results_name = name, results_path = results,
+                            initial_values = list(list(z = matrix(start, 200, 1))), seed = seed))[["elapsed"]]
+    output = load_mcmc_output(file.path(results, name))
+    Z = matrix(output$Value[output$ParameterName == "z"], ncol = 200, byrow = TRUE)
+    data.frame(Algorithm = algorithm, Seed = seed, Start = if (length(start) == 1) "one" else "truth", Iteration = seq_len(nrow(Z)),
+               Clusters = apply(Z, 1, function(z) length(unique(z))),
+               Rand = apply(Z, 1, function(z) mean(outer(z, z, "==")[upper.tri(diag(200))] == same_truth)),
+               Seconds = time)
+  }
+  runs = rbind(run("gibbs", 1, 1), run("gibbs", 1, truth),
+               do.call(rbind, lapply(1:5, function(seed) rbind(run("split_merge", seed, 1), run("annealed", seed, 1)))))
+  saveRDS(runs, file.path("output", "two_clusters.rds"))
 }

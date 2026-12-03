@@ -289,3 +289,50 @@ ggplot(rbind(final, mcmc_05), aes(x = theta, weight = Weight, colour = Algorithm
   facet_wrap(~Parameter, scales = "free") +
   xlab("rate")
 ```
+
+## Split–merge on two clusters {#two-clusters}
+
+Single-site Gibbs updates of the allocations of a mixture move one point at a time, and so can stay in a state that only a coordinated move of many points would leave [@jain2004split]. Here are $n = 200$ points in ten dimensions, in two clusters of 100 whose centres are 3 apart: $y_{id} \mid z_i, \mu \sim \mathcal{N}(\mu_{z_i d}, 1)$ with $\mu_{kd} \sim \mathcal{N}(0, 10^2)$ and a Dirichlet process prior with concentration 1 on the partition (section \@ref(integrate-conjugate)). The means, `mu[k, d]`, are integrated out in closed form, each dimension separately.
+
+```{r, echo=FALSE, comment=""}
+show_file("two_clusters.ilike")
+```
+
+Each algorithm is run from every point in one cluster. For example, for Gibbs:
+
+```{r, eval=FALSE}
+library(ilike)
+recipe = compile("two_clusters.ilike")
+MCMC(recipe, algorithm = "gibbs", results_name = "gibbs", initial_values = list(list(z = matrix(1, 200, 1))), seed = 1)
+```
+
+```{r, include=FALSE}
+tc = example_output("two_clusters.rds")
+tc$Sampler = factor(tc$Algorithm, levels = c("gibbs", "split_merge", "annealed"),
+                    labels = c("Gibbs (sweeps)", "split-merge", "annealed split-merge"))
+tc_first = function(a, s) { d = subset(tc, Algorithm == a & Seed == s & Start == "one"); f = which(d$Clusters >= 2)[1]; if (is.na(f)) paste("none in", nrow(d)) else as.character(f) }
+tc_seconds = function(a) 1000*mean(tapply(tc$Seconds[tc$Algorithm == a & tc$Start == "one"], tc$Seed[tc$Algorithm == a & tc$Start == "one"], mean))/300
+tc_truth = subset(tc, Algorithm == "gibbs" & Start == "truth")
+```
+
+Leaving the single cluster one point at a time means first making a cluster of one point, and that costs more than any single point gains: its own mean is drawn from the wide prior in each of the ten dimensions, and the prior on the partition makes a new cluster unlikely. The split as a whole gains a great deal. So `r nrow(subset(tc, Algorithm == "gibbs" & Start == "one"))` Gibbs sweeps (`r format(200*nrow(subset(tc, Algorithm == "gibbs" & Start == "one")), big.mark = ",", scientific = FALSE)` single-site updates) never leave the single cluster, while started from the true allocation Gibbs keeps two clusters (in `r sum(tc_truth$Clusters == 2)` of its `r nrow(tc_truth)` sweeps): two clusters is what the posterior favours. The split–merge move (section \@ref(conditional-smc)) proposes the split of a whole cluster at once. With the basic sequence of targets a split is still rare: the second anchor joins the first's cluster or starts a new one before any other point has entered, when the data of two points say little against the prior's preference for fewer clusters, so most particles take the merge before the points that would favour the split enter. The annealed sequence gives the anchors equal probabilities and brings in their own terms gradually as the other points enter, and splits at once:
+
+```{r two-clusters-trace, fig.cap="The number of clusters at each iteration (seed 1), from every point in one cluster. An iteration of Gibbs is a sweep of 200 single-site updates; one of split-merge is one move.", fig.height=3}
+ggplot(subset(tc, Seed == 1 & Start == "one" & Iteration <= 300), aes(x = Iteration, y = Clusters)) +
+  geom_step() +
+  scale_y_continuous(breaks = 1:5) +
+  facet_wrap(~Sampler) +
+  xlab("iteration") + ylab("number of clusters")
+```
+
+Over five seeds, the first iteration with two clusters was:
+
+| seed | split-merge | annealed split-merge |
+|---|---|---|
+| 1 | `r tc_first("split_merge", 1)` | `r tc_first("annealed", 1)` |
+| 2 | `r tc_first("split_merge", 2)` | `r tc_first("annealed", 2)` |
+| 3 | `r tc_first("split_merge", 3)` | `r tc_first("annealed", 3)` |
+| 4 | `r tc_first("split_merge", 4)` | `r tc_first("annealed", 4)` |
+| 5 | `r tc_first("split_merge", 5)` | `r tc_first("annealed", 5)` |
+
+A move took about `r round(tc_seconds("split_merge"))` ms with the basic sequence and `r round(tc_seconds("annealed"))` ms with the annealed one, and a Gibbs sweep about `r round(tc$Seconds[tc$Algorithm == "gibbs" & tc$Start == "one"][1], 1)` ms. In practice the moves are combined: `gibbs(z[i])` sweeps refine the allocation of single points, which split–merge does slowly, and split–merge moves whole clusters.

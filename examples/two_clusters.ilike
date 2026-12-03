@@ -1,0 +1,46 @@
+ilike 1.0
+// Two clusters in ten dimensions, where single-site Gibbs sticks and
+// split-merge does not (section "Split-merge on two clusters").
+// n = 200 points y_i in R^10, two clusters of 100 whose centres are 3 apart:
+// y_id | z_i, mu ~ N(mu_{z_i, d}, 1), mu_kd ~ N(0, 10^2), z ~ DP(1) on labels
+// 1, ..., 200. The means mu[k, d] are integrated out in closed form, each
+// dimension separately.
+
+data {
+  y = r::get_data()
+}
+
+model {
+  z ~ dirichlet_process(1, 200)
+  for (k in 1:200) for (d in 1:10) mu[k, d] ~ norm(0, 10)
+  for (i in 1:200) for (d in 1:10) y[i, d] ~ norm(mu[z[i], d], 1)
+  integrate mu with conjugate
+}
+
+// single-site Gibbs sweeps over the allocations
+algorithm gibbs {
+  for (i in 1:200) move g = gibbs(z[i])
+  termination = iterations(1000)
+}
+
+// particle Gibbs split-merge, the basic sequence of targets
+algorithm split_merge {
+  move s = conditional_smc(z, particles = 10, sequence = split_merge())
+  termination = iterations(300)
+}
+
+// the annealed sequence of targets
+algorithm annealed {
+  move s = conditional_smc(z, particles = 10, sequence = split_merge(anneal = true))
+  termination = iterations(300)
+}
+
+r {
+get_data = function()
+{
+  # the first 100 points around -c, the others around c, c = 1.5/sqrt(10) in each dimension
+  set.seed(2)
+  centre = rep(c(-1.5, 1.5), each = 100)/sqrt(10)
+  round(matrix(rnorm(200*10), 200, 10) + centre, 3)
+}
+}
