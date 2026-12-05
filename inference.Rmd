@@ -139,6 +139,10 @@ If `TRUE`, a progress bar is shown while the algorithm runs. The default is `get
 
 If `TRUE` (the default), the output of each factor at each point is written along with the points: for example, the particles of a particle filter used to estimate the likelihood, which are needed to load nested output with `load_smc_output(..., nesting_level = 1)` (section \@ref(output)). If `FALSE`, only the points, their weights and the estimates of the normalising constant are written, which saves time and disk space.
 
+### `store` (optional)
+
+For `MCMC`, `IS` and `SMC_with_MCMC`: the names of the variables written to the results, `store = c("theta", "beta")` (or `store = [theta, beta]` in the algorithm section). The default, `NULL`, writes every variable. The weights, likelihoods and the other records of the run are always written, and the run itself is unchanged (its random numbers are the same), so the stored values are those a run storing every variable would give. The variables are written, and loaded, in the run's order. A name the run does not have is refused before the run starts. A variable stored padded to the largest value of an indicator (section \@ref(model-statements)) needs its indicator stored too.
+
 ### Settings in files and in R {#settings-in-files}
 
 The arguments of the inference functions that describe the run, such as `number_of_particles`, `number_of_chains`, `grain_size` or `smc_iterations_to_store`, may also be written in the algorithm section of the recipe:
@@ -251,7 +255,8 @@ initial_values = replicate(3, list(α=1, β=2), simplify=FALSE)
 
 - `number_of_chains` (optional) The number of MCMC chains to run (default is 1). If initial values are given, the number of chains is the number of initial values.
 
-- `thin` (optional) Store only every `thin`th iteration of each chain (default is 1: every iteration is stored). There is no burn-in argument: discard the early iterations when analysing the output (section \@ref(mcmc-output)).
+- `thin` (optional) Store only every `thin`th iteration of each chain (default is 1: every iteration is stored). Thinning counts after the burn-in.
+- `burn_in` (optional) The number of iterations at the start of each chain that are run but not stored (default 0); the iterations stored are `burn_in + thin`, `burn_in + 2*thin`, ... (section \@ref(mcmc-output)). If `burn_in + thin` is more than the iterations the run makes, nothing is stored, so no output is written, with a warning.
 
 - `check_factor_index` (optional) If `TRUE`, after every accepted update that has a factor index, re-evaluate the exact factors left out of the update and stop with an error if any changed value, that is, if one of them does not in fact cancel in the acceptance ratio (default `FALSE`; slower, intended for checking a model file; see section \@ref(selecting-factors)).
 
@@ -420,7 +425,7 @@ Section \@ref(enk-output) describes how to visualise the output of the EnKF afte
 
 ### ilike recipe requirements
 
-The EnKF requires the specification of an SSM, following chapter \@ref(ssm). The transition model may be given in any way, but the measurement model must be a Gaussian data model, `linear_gaussian(…)` or `nonlinear_gaussian(…)` (section \@ref(gaussian-data-models)). The algorithm section may hold the number of ensemble members (`ensemble_members = 500`) and the shifter (`shifter = stochastic()`, `sqrt()` or `adjustment()`: the method for moving the ensemble at each update).
+The EnKF requires the specification of an SSM, following chapter \@ref(ssm). The transition model may be given in any way, but the measurement model must be a Gaussian data model, `linear_gaussian(…)` or `nonlinear_gaussian(…)` (section \@ref(gaussian-data-models)). The algorithm section may hold the number of ensemble members (`ensemble_members = 500`) and the shifter (`shifter = stochastic()`, `sqrt()` or `adjustment()`: the method for moving the ensemble at each update). When the model has several measurement factors, `likelihood = [obs1, obs2]` in the algorithm section names those whose likelihood the update uses (the others are left out of the run, as if they were not in the model); the default is every factor. The same setting applies to `IENKI`.
 
 ## Iterative ensemble Kalman inversion {#inference-enki}
 

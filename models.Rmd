@@ -173,7 +173,7 @@ For each value of $\theta$, an importance sampler draws `points` values of $u$ f
 - The statement makes a factor named after the variable (`u` here), which holds the estimate. The data factors that depend on $u$, and $u$'s distribution, are inside it and are no longer factors of the model.
 - MCMC on $\theta$ is then pseudo-marginal: the estimate at the current $\theta$ is kept until a proposal is accepted. Importance sampling and SMC with annealing (`sequence = annealing(…)`) can also be used.
 - $u$ is not a parameter of the algorithm: a move on $u$ is an error, and so is a distribution of another parameter that depends on $u$.
-- With a decreasing tolerance (`sequence = parameter(epsilon, …)`, fixed or adaptive, with `ybar ~ abc_uniform(s, epsilon)`), SMC on $\theta$ is ABC-SMC [@DelMoral2012g; @kerama2022rare]: each particle keeps its own `points` draws of $u$, which are weighted again at each new tolerance, not drawn again; an MCMC move on $\theta$ brings new draws with it. Choosing the tolerances adaptively (`target = cess(0.9)`) is correct but slow for now, because each trial tolerance evaluates every kept draw again.
+- With a decreasing tolerance (`sequence = parameter(epsilon, …)`, fixed or adaptive, with `ybar ~ abc_uniform(s, epsilon)`), SMC on $\theta$ is ABC-SMC [@DelMoral2012g; @kerama2022rare]: each particle keeps its own `points` draws of $u$, which are weighted again at each new tolerance, not drawn again; an MCMC move on $\theta$ brings new draws with it. Choosing the tolerances adaptively (`target = cess(0.9)`) is correct but slow for now, because each trial tolerance evaluates every kept draw again. With `is(points = N, keep = true)` the draws are written: one run per stored outer state (each move iteration of each particle), loaded with `load_smc_output(…, nesting_level = 1, factor = k)`. At a target, the last move iteration's draws are weighted at the target's tolerance, so with the outer weights they are a weighted sample from the joint ABC posterior of $(\theta, u)$ there; the earlier iterations' are weighted at the previous tolerance, under which their moves were made.
 
 When the data are high-dimensional or the tolerance small, few draws of $u$ from its distribution give simulations close to the data, and the importance sampler's estimate has a high variance. An SMC sampler over $u$ instead moves the draws towards the data through decreasing tolerances, with MCMC moves on $u$ (rare-event ABC, @prangle2018rare):
 
@@ -496,6 +496,127 @@ Per iteration, Langevin moves were 4.5, 9 and 33 times as efficient as the rando
 
 **Checking a gradient.** `check_gradient(recipe, parameters)` compares the gradient of the log target at a point, whether written, generated from model statements or by `gradient = autodiff`, with central differences of the log target, element by element; `index` restricts the check to some factors (numbered from 1), and `variables` to some variables. It returns a data frame with the two values and their relative difference for each element; differences of about $10^{-6}$ or less are within what finite differences can resolve.
 
+**Estimating an active subspace.** `active_subspace(recipe, variable)` estimates the directions of a vector parameter $\theta$ in which the likelihood varies most (the *active subspace* of Constantine, Kent and Bui-Thanh, 2016). It evaluates the gradient of the log-likelihood (all factors except the priors, or those in `index`) at `draws` points from the prior (default 1000), or at the rows of `points` with weights `weights` (for example the particles of an SMC run), and eigendecomposes
+$$\hat{C} = \sum_m w_m \nabla \log l(\theta_m) \nabla \log l(\theta_m)^T.$$
+The dimension `k` is a whole number, or a fraction of the trace of $\hat C$ (default `0.9`: the smallest $k$ whose eigenvalues account for 90% of it). The result holds the eigenvalues (to look for a gap), the eigenvectors, `k`, the active directions `A` (the first `k` eigenvectors) and the inactive ones `B`, and the points and gradients. The gradients come from model statements, from a gradient written in C++, or from `gradient = autodiff`.
+
+```{r, eval = FALSE}
+as = active_subspace("plane.ilike", "theta", draws = 1000, seed = 1)
+as$values[1:5]   # one large eigenvalue: a one-dimensional active subspace
+as$A             # the active direction
+```
+
+## Reparameterising by an active subspace {#active-subspaces}
+
+When the likelihood varies along only a few directions of a vector parameter $\theta$, samplers can work in coordinates aligned with them: $\theta = A a + B i$, with the *active variables* $a$ (along the columns of $A$) and the *inactive variables* $i$ (along those of $B$), $[A, B]$ orthonormal. The statement
+
+```
+reparameterise theta = active_subspace(active = a, inactive = i, k = 0.9, draws = 1000, seed = 1)
+```
+
+in the model makes $a$ and $i$ the model's variables and $\theta$ a deterministic node, $\theta = A a + B i$, read by the rest of the model as before. `compile()` finds $A$ and $B$ itself: it compiles the model as written, estimates its active subspace with `active_subspace()` (section above) from `draws` prior draws with the given `seed` and `k`, and compiles the model again in $(a, i)$. The estimate is kept in the recipe (`recipe$active_subspace`: eigenvalues, eigenvectors, `k`, `A`, `B`) to inspect. A given subspace (for example one estimated from pilot posterior draws) is written `reparameterise theta = A %*% a + B %*% i`, with `A` and `B` constants whose values are given to `compile(…, model_parameter_list = list(A = …, B = …))`; constants used in model statements are fixed when compiling.
+
+$\theta$'s prior must be Gaussian with arguments known when compiling: `theta ~ mvnorm(m, S)`, or `for (j in 1:d) theta[j] ~ norm(m, s)` with numbers or `c[j]` for a vector `c`. It is replaced by
+$$a \sim N(A^T\mu, A^T\Sigma A), \qquad i \mid a \sim N\big(B^T\mu + K(a - A^T\mu),\ B^T\Sigma B - K A^T\Sigma B\big), \qquad K = B^T\Sigma A (A^T\Sigma A)^{-1},$$
+so that $p(a)\,p(i \mid a) = p(A a + B i)$ (there is no Jacobian, since $[A, B]$ is orthonormal) and the target is unchanged. With an isotropic prior, $K = 0$ and $a$ and $i$ are independent a priori. Moves are written on `a` and `i`, not `theta`. The results (`load_mcmc_output`, `load_smc_output`) have rows for `a`, `i` and `theta`, the last computed from the first two at every point. A likelihood written in C++ (`factor lik = cpp::f`, or `density(log = cpp::f, gradient = cpp::g)`) reads `theta` as before: it is called with $\theta = A a + B i$ added to the parameters, and its gradient in `a` and `i` is $A^T$ and $B^T$ times the gradient in `theta` the function returns. The gradient must be written as a C++ function (not `gradient = autodiff`, nor a log density written as a template on the number type); priors written as functions, simulators and functions in other languages do not see `theta`. Since such a likelihood reads $\theta$, it depends on `a` and `i`, so `integrate i with is(…)` or `smc(…)` (AS-MH and AS-PMMH, below) takes it into the inner model, as it does the statements reading `i`. When the integrated variable is the model's only parameter (as in `integrate theta with is(…, as = T)` below), such a likelihood can read nothing else, so it is taken in too. Otherwise, outside a reparameterised model, ilike cannot tell what a function reads, and `integrate` leaves such a likelihood out (with only it reading the variable, it refuses, saying so).
+
+The samplers of Ripoli and Everitt are then moves of the package. AS Metropolis-within-Gibbs draws the inactive variables from their prior given the active ones (`prior(i)`, section \@ref(mcmc-proposals)) and moves the active variables, for example by a random walk:
+
+```
+constants { vector one = rep(1, 25) }
+data { ybar = 0.109 }
+model {
+  for (j in 1:25) theta[j] ~ norm(0, 70.7)
+  reparameterise theta = active_subspace(active = a, inactive = i, k = 1)
+  g <- t(one) %*% theta
+  ybar ~ norm(g[1], 0.1)
+}
+algorithm mcmc {
+  move mi = metropolis_hastings(prior(i))
+  move ma = metropolis(norm_rw(a, 0.06))
+}
+```
+
+On this "plane" model, whose likelihood depends on $\theta$ only through $\sum_j \theta_j$, the subspace found is $(1, \ldots, 1)/5$, every draw of `i` is accepted, and the chain has the exact posterior. With a correlated Gaussian prior ($K \neq 0$) and a given subspace, the same moves gave the exact posterior means and standard deviations. AS Metropolis-within-particle-Gibbs replaces the move on `a` by `conditional_smc(a, …)` (section \@ref(conditional-smc)), whose reference path is made backwards from the current `a` under the current `i`. Its kernel is a move left out of the sweep, so that it runs only inside the sampler (section \@ref(mcmc-sweeps)): `sweep = deterministic(mi, ma)`. On the plane model it gave the exact posterior.
+
+AS Metropolis–Hastings and AS particle marginal Metropolis–Hastings move the active variables only, with the inactive ones integrated out by an unbiased estimate of $l_a(a) = \int p(i \mid a)\, l(Aa + Bi)\, di$: by importance sampling with $N$ draws from $p(i \mid a)$ (`integrate i with is(points = N)`), or by an SMC sampler over $i$ that anneals the likelihood from $p(i \mid a)$ (`integrate i with smc(…)`):
+
+```
+integrate i with is(points = 10, keep = true)                     // AS-MH
+integrate i with smc(particles = 10, move = metropolis_hastings(prior(i)),
+                     sequence = annealing(power, [0, 0.00077, 0.0123, 0.0625, 0.1975, 0.4823, 1]),
+                     termination = iterations(1), keep = true)    // AS-PMMH
+```
+
+with a move on `a` (for example `move ma = metropolis(norm_rw(a, 0.06))`). With `keep = true`, every stored iteration of the chain keeps the inner points of `i` and their weights in its nested output, as PMMH keeps a particle filter's (section \@ref(algorithmic-pf)), and the loader adds $\theta = A a + B i$ at each inner point from the iteration's `a`. The estimate of $E[g(\theta)]$ from every weighted inactive point is then the mean over iterations of $\sum_n w_n\, g(\theta^n)$ over the final inner generation (with SMC, the inner run's last `Target`):
+
+```{r, eval = FALSE}
+nested = load_smc_output("results", nesting_level = 1, factor = 2, as.mcmc = TRUE)
+theta = nested[nested$ParameterName == "theta" & nested$Target == max(nested$Target), ]
+means = tapply(theta$Value * exp(theta$LogWeight), theta$Dimension, sum) / length(unique(theta$ExternalIndex))
+```
+
+On the plane model both gave the exact posterior means and standard deviations of $\theta$ this way.
+
+*Under an annealing SMC.* When `SMC_with_MCMC` anneals the likelihood (`sequence = annealing(power, …)`), an integrated factor is by default raised to the power as a whole: the target uses $\hat l(a)^{\eta}$, the estimate raised to $\eta$. With `anneal = inside` the power goes on the inner likelihood instead, and the factor is the estimate of $\int p(i \mid a)\, l(Aa + Bi)^{\eta}\, di$, so the active variables' marginal at each step is the tempered posterior $p(a)\, l_{\eta, a}(a)$:
+
+```
+integrate i with is(points = 10, anneal = inside)                    // AS-SMC
+integrate i with smc(particles = 10, move = metropolis_hastings(prior(i)),
+                     termination = iterations(1), anneal = inside)   // AS-SMC^2
+```
+
+With `is`, each particle's inner points are kept and weighted again at each new power (no new draws), so the incremental weight is the ratio of the two estimates; a move on `a` draws new inner points at the current power. With `smc`, the inner SMC has no sequence of its own: it follows the outer annealing one step per outer step (reweighting, resampling and moving its points), as in SMC$^2$ [@chopin2013smc2], and a proposed `a` gets an inner SMC run through the powers so far. Both are exact, like the default (whose intermediate targets are different, $p(a)\,E[\hat l(a)^\eta]$, but whose final target and evidence are the same). With a correlated Gaussian prior, $A = e_1$ and the annealing stopped at $\eta = 0.5$, `anneal = inside` gave the exact tempered marginal of $a$ and its evidence (log evidence $-2.938 \pm 0.010$ against $-2.922$), the default a different target ($-2.08$); both inside versions gave the exact posterior and evidence at $\eta = 1$.
+
+With `keep = true` as well (`is(points = 10, anneal = inside, keep = true)`, or the same in `smc(…)`), the inner points of every stored particle state are written at every target, as for AS-MH. Each particle's inner points and weights are part of its extended target, so the estimate of $E_\eta[g(\theta)]$ at a target is $\sum_n W_n \sum_j w_{nj}\, g(A a_n + B i_n^j)$ over its final population, with outer weights $W_n$ and inner weights $w_{nj}$ both at that target's power. This holds with $N_i$ fixed as the number of particles grows; drawing fresh inner points for the final particles would not (a self-normalised average over a fixed number of fresh points is biased however many particles there are). An SMC sampler stores every move iteration of each particle, and the moves at a target are made under the previous power, so the final population at a target is its last move iteration, whose inner weights the sampler has weighted at the target; `load_smc_output(…, nesting_level = 1, factor = k)` gives each inner point's `ExternalIteration` and `ExternalParticle` to select it:
+
+```r
+n = load_smc_output(results, nesting_level = 1, factor = 2, wide = TRUE)
+n = n[(n$ExternalTarget == max(n$ExternalTarget)) & (n$ExternalIteration == max(n$ExternalIteration)), ]
+w = exp(n$LogWeight)   # the outer weight times the inner weight: they sum to 1
+theta_mean = colSums(w * as.matrix(n[grep("^theta_", names(n))]))
+```
+
+`sample_path(i)` and `conditional_smc(i)` are not available on such a factor. On the correlated Gaussian above, the estimate of every component of $\theta$'s mean and standard deviation from the kept points agreed with the exact tempered posterior at $\eta = 0.5$ and $\eta = 1$, for AS-SMC and AS-SMC$^2$.
+
+*The points as a variable.* With `as = P` (`integrate i with is(points = 10, anneal = inside, as = P)`), the points are not drawn by the sampler. They are the rows of a new model variable `P`, each drawn from `i`'s own statements (ilike adds `for (n in 1:10) P[n, ] ~ …` for each of them), and the integrated factor is $\log \frac{1}{N} \sum_n l^\eta(\cdot, P_{n\cdot})$. This is AS-SMC's extended target written as a model, $p(a) \prod_n p(P_{n\cdot} \mid a) \frac{1}{N} \sum_n l^\eta(a, P_{n\cdot})$, so every move works on it as on any variable:
+
+```
+move r = metropolis_hastings(prior(P))           // the points drawn again, a held
+move ma = metropolis_hastings(langevin(a, 1, 0.6))  // a moved, the points held
+sweep = deterministic(r, ma)
+```
+
+The refresh `prior(P)` has as its ratio that of the two estimates. A move on `a` holds the points, since they are another variable, and MALA and HMC use the factor's gradient $\sum_n w_n \nabla \log l^\eta(\cdot, P_{n\cdot})$, with $w_n$ the points' normalised weights. Moving `a` and `P` together is the AS-MH move. Since the points' prior terms are factors of the model, `i`'s prior may read `a`. `i`'s prior must be written `i ~ dist(…)` or `for (j in 1:d) i[j] ~ dist(…)`. On the correlated Gaussian above, where `i`'s prior reads `a`, the refresh with a random walk, MALA or HMC on `a` gave the exact posterior and evidence.
+
+*Adaptive AS-SMC: reprojection.* In adaptive AS-SMC the subspace is estimated again at every target, so each particle has to be moved into the new basis. The points are held in $\theta$'s own coordinates: `as = T` on `integrate theta with is(…)` makes `T` a matrix with one row per point. The rows share their active part in the current basis. A subspace declared on `T` and a `transformation` step do the rest:
+
+```
+model {
+  for (j in 1:6) theta[j] ~ norm(0.3, 1.4142135623730951)
+  integrate theta with is(points = 10, anneal = inside, keep = true, as = T)
+  ...
+}
+algorithm smc {
+  subspace s = active_subspace(T, k = 1, estimate = adaptive)
+  transformation = reproject(T, s)
+  move r = metropolis_hastings(prior(T, subspace = s.inactive))   // the inactive parts drawn again
+  move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))   // a moved
+  sweep = deterministic(r, ma)
+  sequence = annealing(power, [0, 0.003, 0.01, 0.03, 0.1, 0.3, 1])
+}
+```
+
+At each target, once the next target has been chosen and before its weights are computed, the reprojection does the following, on the particles of the previous target (with their weights, and the points' weights at its power):
+
+1. It estimates the basis from every point: $\sum_m \omega_m \sum_n w_{nm} \nabla \log l(T_{n\cdot}) \nabla \log l(T_{n\cdot})^\top$, with $\omega_m$ the particles' weights and $w_{nm}$ the points' weights.
+2. For each particle, it draws one point $u$ by the points' weights and keeps it. It sets $a = A^\top(T_{u\cdot} - c)$ in the new basis.
+3. It draws the other points afresh from $p(i \mid a)$.
+
+The new target's weights are then computed at the new points, $\sum_n l^{\eta_t}(T_{n\cdot}) / \sum_n l^{\eta_{t-1}}(T_{n\cdot})$, so the new basis and its $k_t$ already help the weights of target $t$. This is the order of the SMC paper's algorithm [@ripoli_sequential_2024]. With `reproject(T, s, order = after_weighting)` the weights come first, at the old points, and the reprojection then runs on the new target's particles, so the basis comes from the newer population but a larger $k$ helps the weights only one target later. Both orders are exact.
+
+This is a transformation step of SMC with transformations, a conditional importance-sampling step. It leaves the target unchanged whether or not the basis moved, so its weight is 1. The first reprojection, just after the initial particles are drawn, gives the first basis. `subspace = s.active` and `subspace = s.inactive` act on `a` and on the inactive parts of all the rows, so a random walk, MALA or HMC (with `esjd`) works on `a`. ilike adds the term of the prior that depends on the basis, $-(N - 1) \log p(a)$, to the prior statements of the rows. `reproject` is the only transformation so far. On a 6-d linear-Gaussian model, the refresh with a random walk ($k = 1$ or $2$), MALA or HMC on `a` gave the exact posterior and evidence.
+
 The arguments and return type of each function are fixed: the log density of a prior is `double f(const Parameters &parameters)`, the log density of a likelihood is `double f(const Parameters &parameters, const Data &data)`, and so on. Chapter \@ref(functions) gives the signature of each function, and describes the classes `Parameters` and `Data`. **Important note:** all the density functions provided by ilike for use in C++ (`dnorm`, `dunif`, …) return the *log* of the density, unlike their R namesakes.
 
 The same model, with the functions written in R:
@@ -658,7 +779,7 @@ The inner file's model uses the outer file's parameters (here `a`) and data (her
 
 **Settings.** The settings of the filter (such as the number of particles) are taken from the inner file's algorithm section, the same settings that would be used to run the filter on that file from R (`PF("ssm_inner.ilike", …)`). Settings given in the call override them: `pf(inner, particles = 1000)`. If the inner file has several algorithm sections, `algorithm = "name"` in the call chooses one. Settings have the same names in the call, in the inner file's algorithm section and in the R function (without its `number_of_` prefix), as described in section \@ref(settings-in-files).
 
-### Particle filter `pf`
+### Particle filter `pf` {#algorithmic-pf}
 
 The particle filter is a recursive algorithm that estimates the state of a general state-space model and, in this context, gives an unbiased estimate of the marginal likelihood of the parameters of the model (section \@ref(inference-pf)).
 
@@ -677,6 +798,8 @@ The particle filter is a recursive algorithm that estimates the state of a gener
 With `correlated = crank_nicolson(sd = s)` the filter is the correlated particle filter of @deligiannidis2018correlated. The standard normals behind its draws (the initial particles, the transitions, and one number per step for resampling) are stored, and a proposal replaces each $z$ by $\sqrt{1 - s^2}\,z + s\,\varepsilon$ with a new standard normal $\varepsilon$. So that the estimates at the current and proposed parameters stay close, the filter then resamples at every step, systematically, using the uniform $\Phi(z)$, after ordering the particles: by value for a scalar state, and along a Hilbert curve for a vector state (each coordinate standardised and mapped to $(0, 1)$ by the logistic function, as in @gerber2015sequential). Without the ordering, any change in the particles would change which ones are resampled. The chain targets the exact posterior, as without correlation. As for `enkf`'s `crank_nicolson`, every draw of the particles must be made by ilike's built-in Gaussian distributions (a `norm` or `mvnorm` prior on the state, `linear_gaussian` or `nonlinear_gaussian` transitions); the data model is only evaluated, so it can be any density. `parallel = TRUE` is not available with it. The gain grows with the number of observations. For a 2-d linear-Gaussian model with 100 observations and 50 particles, $s = 0.05$ raised the acceptance rate from 0.10 to 0.47 and the effective sample size from 57 to 579 in 10,000 iterations; for an AR(1) model with 200 observations and 50 particles, from 0.22 to 0.63 and from 235 to 1467 (the Kalman filter's chain, with the exact likelihood, had 1505). Ordering and storing cost time: 1.35 (scalar) and 1.7 (2-d) times as much per iteration for these very cheap models, less where the transitions or the data model cost more. With few observations a small $s$ leaves the stored normals nearly fixed and the chain explores them slowly: for 50 observations and 20 particles, $s = 0.05$ gave an effective sample size of only 100–330 in 29,000 iterations, and $s = 0.2$ gave 1050–1340, against 910–1120 without correlation.
 
 The stored output is loaded with `load_smc_output(results_directory, nesting_level = 1, factor = k)`, where `k` is the position of the algorithmic likelihood among the model's factors, counting from 1 in the order they appear in the model section. In the result, `ExternalIndex` is the outer point (e.g. the importance point or MCMC iteration) and `LogWeight` is the outer point's normalised log weight plus the particle's normalised log weight within its filter, so the rows are a weighted sample from the joint posterior of the parameters and the states. With MCMC output, use `as.mcmc = TRUE`.
+
+In SMC² (an outer SMC whose `sequence = data(…)` takes in the filter's observations) each filter follows the outer targets, and the output has one filter run per stored outer state: each move iteration of each particle, with `ExternalIteration` and `ExternalParticle` naming it. A run is the filter's particles weighted by an observation. At target $k$ the last move iteration's filter is weighted by observation $k$, the observation the target takes in, so its rows, with the outer weights, are a weighted sample from the joint posterior of the parameters and the state at time $k$ given the first $k$ observations. The earlier iterations' filters are weighted by observation $k - 1$, the target their moves were made under. (Inside the filter, the outer reweighting only weighs the particles by the new observation; the observation is committed, with resampling and propagation to the next time, at the next move stage.) Rare-event ABC-SMC² (section \@ref(integrate)) writes its inner SMCs in the same way: one run per stored outer state, the inner particles' latest points and weights; at the last move iteration they are weighted at the target's tolerance.
 
 ### Kalman filter `kf`
 

@@ -128,7 +128,9 @@ parameters {
 }
 ```
 
-A parameter does not need to be declared: any name in the model statements that is not a loop index, a constant, a data variable or a deterministic node (section \@ref(model-statements)) is a parameter, and the sizes of parameter vectors are read from the model statements. At present the declarations document the file, and are not checked; checks against them (and transformations of constrained parameters such as `sigma`) are planned. Parameters of the type `any` hold values of a type defined by the user (a tree, a graph, …), which only the user's C++ functions read.
+A parameter does not need to be declared: any name in the model statements that is not a loop index, a constant, a data variable or a deterministic node (section \@ref(model-statements)) is a parameter, and the sizes of parameter vectors are read from the model statements. Declarations are optional, one variable at a time, and a declaration is a check: it never changes the model. When the file is compiled, a declared parameter must have a distribution in the model section (unless a prior or factor is written as a function, which may hold any variable), and its range `<lower = a, upper = b>` must contain the values its distribution gives: `real<lower=0> sigma` with `sigma ~ norm(0, 1)` is refused, since that prior gives mass below 0, while `sigma ~ halfnorm(1)`, `gamma(…)` or `tnorm(0, 1, 0, Inf)` pass. (In Stan the declared range would truncate the prior; here a truncation is written in the distribution.) When running, a point drawn from the prior and the initial values given to `MCMC` are checked against the declared kind (`real`, `int`, `vector`, `matrix`), sizes and range. Sizes are numbers or names of constants (`matrix[n, k] B`). Transformations of constrained parameters are not chosen from declarations: a move takes `transform = auto` (section \@ref(move-transforms)). The parameters section holds declarations only; a statement such as `theta ~ norm(0, 1)` there is refused.
+
+Data and constants may be declared with types in the same way (`data { vector[3] y = [1, 2, 3] }`, `constants { int n = 10 }`): data given as numbers in the file are checked against their declared kind and sizes when compiling, and constants, the file's defaults as well as those given when running, against their declared type. Parameters of the type `any` hold values of a type defined by the user (a tree, a graph, …), which only the user's C++ functions read.
 
 ## The model section {#model-section-overview}
 
@@ -182,6 +184,8 @@ import "inner.ilike" as inner
 ```
 
 makes the file `inner.ilike` available under the name `inner`. The path is relative to the file that imports it. An imported ilike file is used by an algorithmic likelihood: `factor filter = pf(inner)` estimates the likelihood by running a particle filter on the model in `inner.ilike` (section \@ref(algorithmic-likelihood)).
+
+An imported file has its own constants, which are not shared with the file that imports it: it runs with the defaults in its constants section, and values for it are given from the run under the import's name, `model_parameter_list = list(inner = list(n = 500))` (a list within that list gives the constants of a file it imports in turn). So a constant of the same name in both files does not clash, and a constant of the imported file that has no default must be given this way. Settings that the imported file's algorithm section supplies (`particles = n` there) read its constants; arguments written in the call (`pf(inner, particles = m)`) read those of the file that makes the call.
 
 ## Algorithm sections {#algorithm-sections}
 

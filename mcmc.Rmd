@@ -144,7 +144,7 @@ move m = metropolis_hastings(hmc([a, b, theta], step = 0.5, length = 2.5, mass =
 move m = unadjusted(hmc(theta, step = 0.05, steps = 10))
 ```
 
-`step` is $\epsilon$; `steps` is $L$, or `length` gives $L = \max(1, \mathrm{round}(\text{length}/\epsilon))$ (give one of them); `mass` is the *inverse* mass matrix $M^{-1}$ (default the identity), which is best set to (an estimate of) the posterior covariance, like `cov` for `langevin`. The gradient is that of the factors in the move (section \@ref(statement-gradients)); every factor needs one. With one step, `hmc` is the Langevin proposal with `scale` $= \epsilon^2$. The adaptors `scale` (the step size, through $\epsilon^2$) and `scaled_am` (the step size and the mass matrix, as the covariance) apply, with the target acceptance rate 0.8 by default. Positive and bounded variables are moved on an unconstrained scale by default (`transform = auto`, section \@ref(move-transforms)). The number of steps is fixed; the No-U-Turn sampler (next section) chooses it.
+`step` is $\epsilon$; `steps` is $L$, or `length` gives $L = \max(1, \mathrm{round}(\text{length}/\epsilon))$ (give one of them); `mass` is the *inverse* mass matrix $M^{-1}$ (default the identity), which is best set to (an estimate of) the posterior covariance, like `cov` for `langevin`. The gradient is that of the factors in the move (section \@ref(statement-gradients)); every factor needs one. With one step, `hmc` is the Langevin proposal with `scale` $= \epsilon^2$. The adaptors `scale` (the step size, through $\epsilon^2$) and `scaled_am` (the step size and the mass matrix, as the covariance) apply, with the target acceptance rate 0.8 by default. Positive and bounded variables are moved on an unconstrained scale by default (`transform = auto`, section \@ref(move-transforms)). The number of steps is fixed; the No-U-Turn sampler (next section) chooses it. With `length`, `max_steps = M` caps the number of steps, $L = \max(1, \min(M, \mathrm{round}(\text{length}/\epsilon)))$, so that a small step does not make each iteration very long. `jitter = j` (between 0 and 1, default 0) draws each trajectory's step uniformly from $[\epsilon(1 - j), \epsilon(1 + j)]$, independently of the state, as Stan's `stepsize_jitter` [@neal2011mcmc]: with a fixed step and number of steps the integration time is fixed, and trajectories in directions whose period is near a multiple of it come back close to where they started; varying it breaks this. The move stays exact (a mixture of reversible kernels). On a curved posterior (the banana model of the active-subspace section, with a small adapted step), 100 steps with the step jittered by 20% kept every chain moving, where 161 steps of a fixed step left a quarter of the chains stuck.
 
 ### The No-U-Turn sampler `nuts`
 
@@ -413,6 +413,8 @@ As for `langevin`, the gradient of the log of each factor used by the move must 
 
 In an `independent_mh` move, the proposal is a distribution that does not depend on the current state: `norm(variable, mean, sd)`, `mvnorm(variable, mean, cov)`, `lnorm(variable, meanlog, sdlog)`, `mvlnorm(variable, meanlog, covlog)`, `gamma(variable, shape, rate)` or `tnorm(variable, mean, sd, lower, upper)` (a normal truncated to `[lower, upper]`), with the parameterisations of R. For example, `move m = independent_mh(norm(theta, 0, 3))`.
 
+*Drawing a variable from its prior given the rest: `prior(u)`.* `move m = metropolis_hastings(prior(u))` proposes a new `u` from its own statements in the model, given the current values of the other variables (for `u ~ norm(0.8 * a, 0.6)`, a draw from $N(0.8a, 0.6^2)$ at the current `a`), with their density as the proposal density. The proposal density cancels `u`'s own statements in the acceptance ratio, which is left with the other terms reading `u`, usually the likelihood ratio. This is the inactive move of the active subspace samplers (section \@ref(active-subspaces)): with inactive variables `i` about which the likelihood says little, `prior(i)` draws them from $p(i \mid a)$ and is accepted almost always. `u` needs `~` statements; they may read other variables, and `u` itself (they are drawn in loop order). The move is on all of `u`; it goes in `metropolis_hastings` (not `metropolis`, since it is not symmetric). On a model with $a \sim N(0, 1)$, $i \mid a \sim N(0.8a, 0.6^2)$ and $y \sim N(a + i, 0.5^2)$, `prior(i)` with a random walk on `a` gave the exact posterior.
+
 ## Proposals written as functions {#user-proposals}
 
 A proposal can be written as a function, in C++ or another language (chapter \@ref(functions)):
@@ -521,6 +523,17 @@ By default, each iteration uses every move once, in the order in which the moves
 ```
 sweep = deterministic(m_theta, m_mu, m_tau)
 ```
+
+Every move must be in the sweep, with one exception: a move named in another move's `kernel` (an `annealed` move, `conditional_smc`, or a jump with bridges) may be left out, and then runs only as that kernel, not as a move of its own. Without a `sweep`, such a move also runs on its own. For example, AS Metropolis-within-particle-Gibbs (section \@ref(active-subspaces)) runs only the draw of the inactive variables and the conditional SMC sampler on the active ones:
+
+```
+move mi = metropolis_hastings(prior(i))
+move ma = conditional_smc(a, particles = 10, sequence = annealing([0, 0.0008, 0.0123, 0.0625, 0.1975, 0.4823, 1]), kernel = g)
+move g = metropolis(norm_rw(a, 0.05))
+sweep = deterministic(mi, ma)
+```
+
+A move run only as a kernel does not adapt (moves adapt only when they run as moves of their own), so `adapt = …` is refused on it.
 
 Alternatively, each iteration can use one move chosen at random (a *random sweep*), with the probabilities of the moves given by `weights`, in the order in which the moves are written:
 
@@ -696,7 +709,7 @@ With the flag `averaged` (for example `adapt = scaled_am(averaged)`), the recurs
 
 - A run with adapting moves is sequential, even if `parallel = TRUE` (a warning is given), and adapting moves cannot be used with waste-free SMC.
 
-- Since an adapting chain is not a Markov chain, discard its early iterations (burn-in) when analysing the output, as for any MCMC output.
+- Since an adapting chain is not a Markov chain, discard its early iterations (burn-in), as for any MCMC output: when analysing the output, or with `burn_in` (for example `burn_in` equal to the adaptation's `until`).
 
 ### Stopping adaptation {#adaptation-until}
 
@@ -736,6 +749,32 @@ Before the particles are moved at each iteration, the proposal's covariance is s
 If $\hat{\Sigma}_t$ is not positive definite (e.g. with fewer particles than parameters, or when only a few distinct particles remain), it is shrunk towards its diagonal (Ledoit-Wolf, with the effective sample size of the weights); parameters that all particles share are left out. If it still cannot be used, the proposal keeps its previous covariance. It applies to the proposals `norm_rw`, `mvnorm_rw`, `componentwise_rw`, `pc_rw`, `mirror`, `langevin`, `barker`, `norm` and `mvnorm`. `smc_adapt` and `adapt` can be used together: the former sets the proposal at each SMC iteration, and the latter adapts it further along each particle's chain.
 
 In tests on a correlated two-dimensional Gaussian target, starting from a badly scaled random walk or a poorly placed independent proposal, this adaptation reduced the standard deviation of the estimated log normalising constant by about 40% (and by half with waste-free SMC).
+
+### Moves on an active subspace {#smc-subspace}
+
+When the likelihood informs only a few directions of a vector parameter $\theta \in \mathbb{R}^d$, an SMC sampler can move those directions and the others separately. The active subspace [@constantine_accelerating_2016] is spanned by the leading eigenvectors of $\hat{C} = \sum_m w_m \nabla \log l(\theta_m) \nabla \log l(\theta_m)^T$, the weighted outer products of the likelihood's gradients at the particles. With the first $k$ eigenvectors $A$ and the others $B$, $\theta$ has the coordinates $a = A^T(\theta - c)$ (active) and $i = B^T(\theta - c)$ (inactive), $c$ the prior mean. In an SMC algorithm section a subspace is declared once and moves name one of its two blocks:
+
+```
+algorithm smc {
+  subspace s = active_subspace(theta, k = 0.9, estimate = adaptive)
+  move mi = metropolis_hastings(prior(theta, subspace = s.inactive))
+  move ma = metropolis(mvnorm_rw(theta, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))
+  sweep = deterministic(mi, ma)
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.01, 0.1, 0.3, 1])
+}
+```
+
+- `k`: a number in $(0, 1)$, the smallest $k$ whose eigenvalues hold that share of the sum (at most 50, and less than $d$); a whole number; or a schedule `[k_1, …, k_T]`, $k_t$ for target $t$.
+- `k = ess(f)` chooses $k_t$ at each step by how well the inactive directions can be integrated by draws from the prior [@ripoli_sequential_2024]: `particles = M` particles (50) are drawn from the weighted population, and for each, with its active coordinates $a$ in the first $k$ directions, `draws = R` points (100) are drawn from $\theta$'s prior given $a$ and weighted by the current target's likelihood ($l^{\eta_t}$ under annealing). $k_t$ is the smallest $k$ on `grid` (1, …, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120, …) whose median ESS, as a share of $R$, is at least $f$ (the SMC paper uses 0.2). $k_t$ is less than $d$ and than the number of particles; if no $k$ reaches $f$ the largest is used, with a warning. The same draws serve every $k$ tried, so the ESS changes with $k$ only. By default (`from = previous`) the search starts at $k_{t-1}$, going down while the floor holds and up otherwise, which tries two or three $k$ per step; `from = 1` starts at 1 at every step, as the SMC paper's pilot does. On the paper's diffusions both chose the same $k_t$, and searching from 1 added 12–25% to the run time, against almost nothing for `from = previous`. It needs $\theta$'s prior to be a Gaussian known when compiling. Its cost is $M R$ evaluations of the likelihood for each $k$ tried. `load_smc_output` gives each step's $k_t$ in the column `SubspaceK_s` (for every rule) and the median ESS at it in `SubspaceESS_s`; so a pilot run can give the schedule `[k_1, …, k_T]` for later runs, as in the SMC paper.
+- `estimate = adaptive` estimates the subspace again before the moves of each step, from the current weighted particles. `estimate = prior` estimates it once, from the initial (prior) particles, or from `draws = n` draws from a Gaussian prior; with a schedule of `k`, step $t$ uses its first $k_t$ directions.
+- The gradients are those of the log likelihood (with an annealing sequence, the likelihood's power is set to 1 for them). They cost one evaluation of the likelihood and its gradient per particle each time the subspace is estimated.
+
+`subspace = s.active` or `s.inactive` on a built-in proposal makes it move that block's coordinates, with the other block fixed. Since $[A, B]$ is orthonormal, this is a change of coordinates with Jacobian 1, so each move keeps the current target for the subspace of that step, as any move does. Any built-in proposal can be used: `mvnorm_rw`, `langevin` and `hmc` (whose gradient is $A^T \nabla \log \pi$ or $B^T \nabla \log \pi$), with their adaptation (`smc_adapt = gaussian(c)` uses the weighted covariance of the block's coordinates, shrunk towards its diagonal with weight $k/(N + k)$; `esjd`). On a block, `pcn(theta, rho = r, subspace = …)` and `prior(theta, subspace = …)` (pCN with $\rho = 0$: the block drawn from the prior given the other block) take their mean and covariance from $\theta$'s prior, which must then be a Gaussian known when compiling (`theta ~ mvnorm(m, S)`, or `for (j in 1:d) theta[j] ~ norm(m, s)`); their ratio is the likelihood ratio. On the inactive block they move $\theta$ itself, never forming the inactive coordinates: with $G = S A (A^T S A)^{-1}$, the prior of $\theta$ given $a$ has mean $c + G a$, and $\xi - G A^T \xi$, $\xi \sim \mathcal{N}(0, S)$, is a draw from its covariance (Matheron's rule), so a move costs a draw from the prior plus $O(dk)$, and a move on $a$ shifts $\theta$ by $A(a' - a)$. This keeps the moves cheap for $d$ in the thousands. With $\rho = 0$ and the active block moved by a random walk this is the AS-MwG-SMC sampler of @ripoli_sequential_2024. On a linear-Gaussian model with $d = 6$, these moves gave the exact posterior and evidence with an adaptive and a prior subspace, a schedule of $k$, pCN, random walks, MALA and HMC.
+
+A subspace also gives a preconditioner for MALA and HMC on all of $\theta$: `smc_adapt = low_rank(s)` sets the covariance of `langevin` (the mass of `hmc`) before each step to
+$$M_t = A \hat{S}_a A^T + B (B^T \Sigma B) B^T,$$
+where $\hat{S}_a$ is the weighted covariance of the active coordinates, shrunk towards its diagonal with weight $k/(N + k)$, and $\Sigma$ is $\theta$'s Gaussian prior covariance. With `low_rank(s, sd = s0)` the second term is $s_0^2 (I - A A^T)$. The data-informed directions are scaled by the particles, and the others keep the prior's scale. In high dimension the particles' own covariance, estimated from few distinct particles after resampling, is too small in many directions, and moves preconditioned by it give too small a posterior variance; this is the preconditioner of the SMC paper's MALA and HMC samplers. On the six-dimensional linear-Gaussian model above, SMC with MALA or HMC and `low_rank` gave the exact posterior and evidence. It can be combined with tuning of the step: `smc_adapt = [low_rank(s), esjd(step = [0.05, 1.5])]`.
 
 ### Tuning moves from how far the particles jump {#esjd}
 
