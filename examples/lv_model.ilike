@@ -1,4 +1,3 @@
-ilike 1.0
 // Stochastic Lotka-Volterra predator-prey model (a Markov jump process with
 // prey birth, predation and predator death at rates θ1 X, θ2 X Y and θ3 Y),
 // observed exactly at 16 times, two time units apart, for both species.

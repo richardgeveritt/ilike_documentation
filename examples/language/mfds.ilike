@@ -1,4 +1,3 @@
-ilike 1.0
 // MFDS on a model with a positive rate: y_i ~ N(log(theta), 1) with a
 // log-normal prior, so MFDS moves log(theta), whose prior is Gaussian
 

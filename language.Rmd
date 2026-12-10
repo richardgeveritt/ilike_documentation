@@ -6,10 +6,11 @@ ilike files are written in the **ilike language**, a small language for describi
 
 ## File structure {#file-structure}
 
-An ilike file begins with a version line, and then holds any number of *sections*:
+An ilike file holds any number of *sections*, and may begin with a line naming the version of the ilike package it was written for:
 
 ```
-ilike 1.0                                   // the version line: the first line that is not a comment
+// the version of ilike the file was written for (optional), alone on its line:
+// ilike-version: 0.0.3.3
 
 import "ssm.ilike" as inner                 // another ilike file, used by name
 import "helpers.R" as helpers               // a file of functions in another language
@@ -23,6 +24,8 @@ algorithm mcmc { ... }                      // the settings of an algorithm, by 
 ```
 
 Each section is a keyword followed by braces. The sections may appear in any order, and more than once (a file may have several `cpp { }` sections, for example): their meaning never depends on their order. Only the sections that are needed are written: a file used only for MCMC needs a `model` section and an `algorithm` section, and perhaps a `data` section.
+
+The version line is a comment, so it changes nothing in the file itself. When a file names an older version of the package, `compile()` first converts it to the current version (`convert_ilike_version()` does the same and writes the result), so files written for older versions keep working. A file without a version line is read as written for the installed version; if it then fails to compile, the error suggests a version from the file's dates (`recommend_ilike_version()`). Files in the old format of ilike, with `/***...***/` blocks, are no longer read: `convert_ilike_file()` rewrites them in the language.
 
 Several files can be compiled together, as in `compile(c("model.ilike", "mcmc.ilike"))`. Their sections are merged, as if they were written in one file, so a model can be kept in one file and the algorithms in another. Two definitions of the same name (two factors called `lik`, say) are an error.
 

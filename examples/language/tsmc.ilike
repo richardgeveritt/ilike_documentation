@@ -1,0 +1,41 @@
+// SMC with transformations: the evidence of a mixture of k = 1, 2 and 3
+// normal components (equal weights, standard deviation 1, unknown means),
+// each model reached from the one before by a birth of a new mean
+
+data {
+  y = [-3.341, -1.116, -3.755, -2.43, 2.211, -0.103, 0.028, -0.135, 2.714, 3.138, 4.228, 2.198]
+}
+
+model {
+  k ~ categorical([1, 1, 1])
+  for (j in 1:k) mu[j] ~ norm(0, 2)
+  factor lik = cpp::mixture
+}
+
+cpp {
+// log p(y | k, mu): each point from one of the k components, chosen with
+// probability 1/k
+double mixture(const Parameters &parameters, const Data &data)
+{
+  const arma::mat &y = data["y"];
+  const int k = (int)parameters["k"][0];
+  double log_likelihood = 0.0;
+  for (arma::uword i = 0; i < y.n_elem; ++i)
+  {
+    arma::colvec terms(k);
+    for (int j = 0; j < k; ++j)
+      terms[j] = dnorm(y[i], parameters["mu"][j], 1.0) - std::log(double(k));
+    const double largest = terms.max();
+    log_likelihood += largest + std::log(arma::accu(arma::exp(terms - largest)));
+  }
+  return log_likelihood;
+}
+}
+
+algorithm smc {
+  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.5))
+  sequence = models(k, [1, 2, 3], transform = birth_death(k, [mu]), routes = marginal)
+  target = cess(0.9)
+  resampling = ess(0.5)
+  particles = 1000
+}

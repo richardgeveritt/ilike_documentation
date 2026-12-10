@@ -1,4 +1,3 @@
-ilike 1.0
 // particle marginal Metropolis-Hastings: the likelihood of a is estimated by
 // a particle filter on the state-space model in ssm_inner.ilike
 

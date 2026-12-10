@@ -1,4 +1,3 @@
-ilike 1.0
 // a smoothing term between neighbouring means (a Gaussian Markov random field
 // on a line), written as a factor of terms; the posterior is Gaussian
 data { y = [1.2, 0.4, -0.3, 0.8, 2.1, 1.7] }

@@ -1,4 +1,3 @@
-ilike 1.0
 // a linear-Gaussian state-space model:
 // x_0 ~ N(0, 1), x_t ~ N(0.9 x_{t-1}, 0.5), y_t ~ N(x_t, 1), for t = 0, ..., 4
 

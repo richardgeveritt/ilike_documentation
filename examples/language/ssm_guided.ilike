@@ -1,4 +1,3 @@
-ilike 1.0
 // the model of ssm.ilike, with the transition written in C++ and a particle
 // filter whose proposal uses the measurement at the time being proposed
 

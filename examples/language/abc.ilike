@@ -1,4 +1,3 @@
-ilike 1.0
 // ABC with a uniform kernel on the Euclidean distance between summaries,
 // by ABC-MCMC and by ABC-SMC with adaptive tolerances
 

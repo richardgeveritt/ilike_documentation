@@ -25,6 +25,7 @@ run = list(
   ssm_guided.ilike = function(r) { PF(r, algorithm = "bootstrap", results_path = out, results_name = "bootstrap", seed = 1)
                                    PF(r, algorithm = "guided", results_path = out, results_name = "guided", seed = 1) },
   mfds.ilike = function(r) MFDS(r, results_path = out, results_name = "mfds", seed = 1),
+  tsmc.ilike = function(r) SMC_with_MCMC(r, results_path = out, results_name = "tsmc", seed = 1),
   ssm_inner.ilike = NULL  # (compiled only: its data and a come from pmmh.ilike)
 )
 files = list.files(".", pattern = "\\.ilike$")
@@ -37,4 +38,6 @@ for (f in files)
   if (!is.null(run[[f]])) run[[f]](recipe)
   cat("ok\n")
 }
+# (the SMC chapter's mixture example, a file of the package: compiled only)
+cat("extdata/tsmc_galaxy.ilike: "); compile(system.file("extdata", "tsmc_galaxy.ilike", package = "ilike")); cat("ok\n")
 unlink(out, recursive = TRUE)

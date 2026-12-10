@@ -1,4 +1,3 @@
-ilike 1.0
 // regression with a group effect: a deterministic node mu[i]
 
 data {

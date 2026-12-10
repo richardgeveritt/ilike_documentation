@@ -1,4 +1,3 @@
-ilike 1.0
 // eight schools: y[j] ~ N(theta[j], s[j]), theta[j] ~ N(mu, tau)
 
 data {

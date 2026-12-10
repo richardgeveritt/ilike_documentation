@@ -1,4 +1,3 @@
-ilike 1.0
 // Constant velocity model (continuous white noise acceleration, unit time
 // steps): the state x_t = (position, velocity) evolves as
 //   x_t ~ N(A x_{t-1}, Q),  A = [1 dt; 0 1],  Q = [dt^3/3 dt^2/2; dt^2/2 dt],

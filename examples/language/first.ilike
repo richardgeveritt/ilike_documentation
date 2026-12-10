@@ -1,4 +1,3 @@
-ilike 1.0
 // y[i] ~ N(theta[1] + theta[2], 1) with a N(0, 100 I) prior on theta
 
 data {

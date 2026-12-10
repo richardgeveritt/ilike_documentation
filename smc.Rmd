@@ -101,6 +101,90 @@ The filters need more particles as more observations are taken in: for the moves
 
 Gradient-based proposals cannot be used with data tempering yet (the gradients generated from model statements include every data point), and data tempering cannot be combined with another sequence.
 
+### A sequence of models `models` {#tsmc}
+
+```
+sequence = models(k, [1, 2, 3], transform = birth_death(k, [mu]))
+target = cess(0.9)
+```
+
+SMC with transformations [@everitt2016sequential] moves the particles through a list of models in turn, and estimates the evidence of each. The model is written as for reversible jump (section \@ref(reversible-jump)): a model indicator `k ~ categorical([p1, …, pK])`, and variables whose loops run to `k`. So the same file can be run by reversible-jump MCMC and by this sampler. The first argument is the indicator, the second the values it takes, in the order the sampler visits them. The sampler:
+
+1. Draws the particles from the prior of the first model, and anneals its likelihood from power 0 to 1, as `annealing` does.
+2. At each later model, jumps every particle from the previous model with the transform. For example, a birth inserts a new entry of `mu` drawn from its prior at a random position, as the `birth_death` move does.
+3. Anneals from the distribution of the jumped particles to the new model's posterior, through the bridges $f_0^{1-t} f_1^t$ of annealed reversible jump (section \@ref(reversible-jump)), with the algorithm's moves at each.
+
+Each transition's weights are those of an SMC sampler on an extended space that holds the jump's auxiliary variables [@everitt2016sequential, Appendix A]. Most of that space's terms cancel, so each particle carries only its current model's variables and the current jump's auxiliary variables.
+
+`transform` is the call of a jump move, without the move's own settings:
+- `birth_death(k, [x, …])`: successive values of `k` differ by 1. A transition to a larger model is a birth, and to a smaller one a death.
+- `rj(k, [x, …], auxiliary = cpp::…, log_auxiliary = cpp::…, map = cpp::…, log_jacobian = cpp::…, check = 10)`: your own map, which may jump by more than one.
+
+`target = cess(β)` places the bridges of each transition, and those of the first model's annealing, adaptively. Without it, `models(…, bridges = B)` gives $B$ equally spaced bridges in each. With both, the $B$ equally spaced bridges are a minimum, and the adaptive target adds more between them where it needs them. A transition to a smaller model runs its bridges in the larger (old) model, as annealed reversible jump does, so that the moves spread the entries the jump will remove from their posterior out to their prior; the map is applied at the end of its bridges. Adaptive bridges going down are valid but tend to be too few: the conditional ESS does not see how far the removed entries must spread. Give more bridges there (for example `bridges = 20`), or more moves per bridge: on a model of `k` normal means, each with its own four data points, going from `k` = 3 down to 1 with 2000 particles, the error in $\log p(y \mid k = 1)$ was between −0.29 and +0.04 over six runs with `cess(0.9)` alone, between −0.17 and −0.01 with `bridges = 10` added, and between −0.04 and +0.07 over three runs with 20 fixed bridges and no adaptive target.
+
+`SMC_with_MCMC` returns the evidence of the last model, with an attribute `models`: a data frame with each model's `k`, `log_evidence` ($\log p(y \mid k)$) and posterior `probability` under the prior on `k`. `load_smc_output` gives `k` for each target. The particles at a model's last target (the value of the sequence variable `ilike_tsmc_s` equal to the model's place in the list) are that model's posterior, and the entries beyond `k` are `NA`.
+
+**Routes.** A birth chooses where to insert the new entry, so there are $k + 1$ ways (routes) to reach a model's state from the smaller one. By default (`routes = conditional`) each particle keeps the position it was given, and the start of the bridges is the density of the jumped particles given that position. With `routes = marginal` (for `birth_death` only), the start is that density averaged over the positions, the marginal weights of @everitt2016sequential. This costs $k + 1$ evaluations of the smaller model per evaluation of the start. The averaged density is much closer to the new model's posterior when the posterior is symmetric in the entries' labels, as it is for a mixture. A transition down then chooses the entry to remove at the end of its bridges, in proportion to the terms of the average.
+
+A map written with `rj` can declare its routes: `rj(…, route = r, routes = cpp::f)`, where `r` is a discrete auxiliary variable of the jump to the smaller model, taking the values $0, \ldots, R - 1$ with equal probability, and `double f(const Parameters &parameters, const Data &data)` gives $R$ at the larger model's state. Then `routes = marginal` averages over `r`. This is right when `log_auxiliary` treats `r`'s probability $1/R$ the same way in both directions: included in both, or left out of both.
+
+For example, a mixture of `k` normal components with equal weights and unknown means:
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/tsmc.ilike"), sep = "\n")
+```
+
+The exact values of $\log p(y \mid k)$, from a grid, are −51.06, −31.88 and −29.87 for `k` = 1, 2, 3. Over five runs with 1000 particles, the errors at `k` = 3 were between −0.34 and +0.18 with `routes = marginal`, and between −1.11 and +0.48 with `routes = conditional`. With 4000 particles (three runs) the marginal routes' errors were all within 0.12, and the conditional routes' as large as 0.89. The marginal routes took about 10% longer here.
+
+**Mixtures of normals.** The paper's main example [@everitt2016sequential, section 3] is a mixture of $k$ normal components with unknown weights, means and precisions. Its transform splits a component into two [@richardson1997bayesian]. The file `tsmc_galaxy.ilike` in the package's `extdata` folder fits it to the galaxy data for $k = 1, \ldots, 6$:
+
+```{r, echo=FALSE, comment=""}
+galaxy = readLines(system.file("extdata", "tsmc_galaxy.ilike", package = "ilike"))
+start = which(galaxy == "cpp {"); end = which(galaxy == "algorithm smc {") - 1
+cat(c(galaxy[1:(start - 1)], "cpp {", "  // the split, the merge and their routes: see the file", "}", galaxy[(end + 1):length(galaxy)]), sep = "\n")
+```
+
+Two choices make the model fit ilike's padded variables:
+- **Weights.** They are written as $g_j / \sum_i g_i$ with independent $g_j \sim \text{Gamma}(1, 1)$. That is exactly the Dirichlet$(1, \ldots, 1)$ prior on the weights, with the total $\sum_i g_i$ an extra variable independent of them, so the weights' posterior and the evidence are unchanged. Each $g_j$ has its own statement, so births and splits can add an entry as for the means.
+- **Ordering.** The components are not ordered, as they are in the paper. With ordered means the prior is $k!$ times the unordered one on the ordered region, so the evidence is the same. The marginal routes already sum over the labels, which is what the paper's marginal weights do for its re-sorting. To summarise each component, sort the components of each particle by their means.
+
+The split's functions, written in C++ in the file, choose a component and a place for the second new component, and the merge chooses a pair, which is the declared route. With 500 particles, the errors in $\log p(y \mid k)$ over five runs, against annealed SMC at each fixed $k$ with 2000 particles, were:
+
+| transform, routes | $k = 3$ | $k = 4$ | $k = 5$ | $k = 6$ | time |
+|---|---|---|---|---|---|
+| birth (`birth_death(k, [g, mu, tau])`), conditional | −3.87 to −0.54 | −4.30 to −0.58 | −4.74 to −0.99 | −4.81 to −0.70 | 23 s |
+| split, conditional | −1.99 to −0.80 | −2.46 to −0.49 | −2.56 to −0.89 | −3.20 to −0.83 | 21 s |
+| birth, marginal | −1.62 to +0.81 | −1.74 to +0.73 | −1.80 to +0.68 | −1.78 to +0.74 | 38 s |
+| split, marginal | −0.93 to +0.68 | −0.91 to +0.63 | −0.73 to +0.74 | −0.61 to +0.65 | 63 s |
+
+As in the paper, the conditional routes' estimates are poor, the births' worst. The marginal split is the most accurate, at about three times the cost of the conditional routes: it sums over the $k(k + 1)/2$ pairs of components. Reversible-jump MCMC with the same split as a move gives the same posterior model probabilities.
+
+**Online inference.** The models need not differ in their parameters: model $k$ can be the posterior given the first $k$ observations, with one new latent variable for each. Then `k` is an index, not a random variable. It has no statement in the model, and the sequence sets it:
+
+```
+data { y = [0.3, -0.2, 0.8, 1.1, 0.4] }
+model {
+  x[1] ~ norm(0, 1)
+  for (t in 2:k) x[t] ~ norm(0.9 * x[t - 1], 1)
+  for (t in 1:k) y[t] ~ norm(x[t], 0.5)
+}
+algorithm smc {
+  for (t in 1:5) move m = metropolis(norm_rw(x[t], 0.5))
+  sequence = models(k, 1:5, transform = birth_death(k, [x], at = end))
+  target = cess(0.9)
+}
+```
+
+`birth_death(k, [x], at = end)` appends the new entry `x[k + 1]`, drawn from the statement that covers position $k + 1$ given the earlier entries (here, given `x[k]`). A death removes the last entry. Without `at = end`, a birth inserts at a random position, which needs exchangeable entries: a single statement for `x[j]` that reads neither `x` nor `j`. With entries at fixed positions there is one route, so `routes = marginal` does not apply. The bridges then anneal in the new observation's term, so with no bridges (no `target`, `bridges = 0`) each step is the bootstrap particle filter's weight, with the algorithm's moves on the whole path, as in resample-move [@gilks2001following].
+
+The `models` attribute's `log_evidence` is then $\log p(y_{1:k})$. There is no `probability` (it is `NA`), since `k` has no prior. Only an SMC algorithm with this sequence can run such a file: the other algorithms have no value for `k`. On this model with 20 observations and 1000 particles, the error in $\log p(y_{1:k})$ from the Kalman filter, over three runs, was at most 0.41 for any $k$ (0.17 with 4000 particles), and the filtering means of `x[k]` were within 0.04 of the exact ones (0.02).
+
+The moves may use gradients (for example `move w = metropolis_hastings(langevin(mu, …))` on the whole padded vector), as in annealed reversible jump: with `birth_death` they need nothing more, and with `rj` the map's derivatives are given by `gradient = …` (section \@ref(reversible-jump)). The moves must not change `k`: the sequence sets it, so a jump move in the same algorithm is refused.
+
+The model's factors may be estimates, for example a latent variable integrated out by importance sampling (`integrate v with is(…)`). The particles then carry each estimate's random numbers as part of their state, as in pseudo-marginal methods. At each transition, the new model's estimates are drawn afresh, and the random numbers of the other model's estimates are held fixed through the bridges, so that its estimate at each particle is drawn again from the same numbers wherever the particle maps back to (as annealed reversible jump does, section \@ref(reversible-jump)). The estimates of factors that the transform does not change are carried through it. Estimators that also draw from a running generator, such as the ensemble Kalman filter, are not available here yet.
+
+Waste-free chains (`SMC_with_MCMC(…, waste_free_chains = M)`, section \@ref(waste-free-smc)) can be used as in any SMC. Between the models' points the particles are kept compactly, as numbers, when the factors allow it (as for annealing: not with estimated factors), and as full particles only at the points where the transform acts. On the nested normal means with 20,000 particles this took 40% of the time and about half the memory of keeping full particles throughout; on the galaxy mixtures, whose marginal routes dominate the cost, the time was the same and the memory 15–20% lower. Not yet available: moves that use gradients with `birth_death(…, at = end)`.
+
 ## Adaptive target
 
 `target` gives the method used to choose, at each iteration, the next value of the parameter of the sequence (the power, or the tolerance). A bisection finds the value, between the current value and the next value in the schedule, that gives the desired value of the criterion. Without `target`, the sampler moves directly to the next value in the schedule. So with an adaptive target, a short schedule such as `[0, 1]` is enough: the intermediate values are chosen as the sampler runs.

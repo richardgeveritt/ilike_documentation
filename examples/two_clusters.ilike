@@ -1,4 +1,3 @@
-ilike 1.0
 // Two clusters in ten dimensions, where single-site Gibbs sticks and
 // split-merge does not (section "Split-merge on two clusters").
 // n = 200 points y_i in R^10, two clusters of 100 whose centres are 3 apart:
