@@ -11,7 +11,7 @@ These are the main limitations of the current version of the ilike language and 
 - The arguments of built-in functions are checked when an algorithm is set up, at the start of a run, rather than when compiling, and their errors do not give the position in the file.
 - A loop holds one move, and the proposals on elements are `norm_rw`, `unif_rw`, `flip` and `gibbs`.
 - `MFDS` needs a Gaussian (or log-normal, or transformed Gaussian) prior with fixed arguments, so it cannot be used with hierarchical priors, and a likelihood it can simulate (not `+=` terms, log densities written as functions, or state-space models).
-- The `hamiltonian` proposal and the `se` termination are registered but not written yet.
+- The `se` termination is registered but not written yet. (The old name `hamiltonian` was never written either: HMC is `hmc`.)
 - `convert_ilike_file()` cannot convert recipes with potential functions, proposal or ensemble Kalman transforms, or `enk_likelihood_index` blocks.
 
 ## Glaring omissions
