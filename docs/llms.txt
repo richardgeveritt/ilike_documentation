@@ -1,0 +1,30 @@
+# ilike
+
+> ilike is an R package for Bayesian computation with intractable likelihoods. Models and the settings of the inference algorithms (MCMC, importance sampling, SMC, particle filters, Kalman and ensemble Kalman filters, ABC, synthetic likelihood) are written in .ilike files, in the ilike language, and compiled with ilike::compile().
+
+The ilike language is specific to this package, so its syntax should be taken from these documents rather than guessed from Stan, BUGS or R. A model file can be checked by compiling it with ilike::compile("model.ilike"); errors give the file, line and column.
+
+## The book, as single files
+
+- [llms-core.txt](https://richardgeveritt.github.io/ilike_documentation/llms-core.txt): the language, models and running inference: what is needed to write an ilike file
+- [llms-full.txt](https://richardgeveritt.github.io/ilike_documentation/llms-full.txt): the whole book
+
+## Chapters
+
+- [ilike files](https://richardgeveritt.github.io/ilike_documentation/ilike-files.html)
+- [Models](https://richardgeveritt.github.io/ilike_documentation/models.html)
+- [State-space models](https://richardgeveritt.github.io/ilike_documentation/ssm.html)
+- [Inference algorithms](https://richardgeveritt.github.io/ilike_documentation/inference.html)
+- [Markov chain Monte Carlo](https://richardgeveritt.github.io/ilike_documentation/mcmc.html)
+- [Importance sampling and sequential Monte Carlo](https://richardgeveritt.github.io/ilike_documentation/smc.html)
+- [Writing functions](https://richardgeveritt.github.io/ilike_documentation/functions.html)
+- [Loading and visualising output](https://richardgeveritt.github.io/ilike_documentation/output.html)
+- [Examples](https://richardgeveritt.github.io/ilike_documentation/examples.html)
+- [Known issues and glaring omissions](https://richardgeveritt.github.io/ilike_documentation/bugs.html)
+- [Debugging ilike](https://richardgeveritt.github.io/ilike_documentation/debugging.html)
+- [The earlier format of ilike files](https://richardgeveritt.github.io/ilike_documentation/old-format.html)
+
+## Optional
+
+- [Package reference](https://richardgeveritt.github.io/ilike/): the R functions (with its own llms.txt)
+- [Source code](https://github.com/richardgeveritt/ilike): example model files are in inst/extdata

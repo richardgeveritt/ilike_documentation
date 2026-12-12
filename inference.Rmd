@@ -491,3 +491,17 @@ To run the evaluate function we require either:
 or:
 
 - (without observed data) functions that are sufficient to evaluate the priors used as factors in the model, with no likelihoods specified.
+
+
+## Zero-variance estimates {#zero-variance}
+
+`zero_variance(results, f, degree = 1, recipe = model)` estimates posterior expectations from an MCMC run with control variates made from the gradient of the log posterior [@baker2019control]. The plain average of `f` over the chain is corrected by a combination of terms built from the gradient. Their expectation under the posterior is zero, so the correction does not change what is estimated, and it is fitted to cancel as much of the chain's variability as possible.
+- `degree = 1` (the gradient) gives the mean of a normal posterior exactly.
+- `degree = 2` (also products of parameters and gradients) gives its second moments exactly.
+- For other posteriors the variance typically falls by a large factor.
+
+The result gives, for each element of `f`, the plain average, the zero-variance estimate, and the factor by which the variance fell.
+
+For an SMC run, `zero_variance(results, f, recipe = model, sampler = "smc")` uses the final generation's particles with their weights: the coefficients are fitted by weighted least squares, the estimates and variances are weighted, and the effective sample size is given too. The gradients are computed at the particles, as for MCMC.
+
+The gradients are computed at the stored points after the run, so give the compiled model as `recipe`. This works for any MCMC run. For stochastic gradient methods on large data, where a full gradient at every point is what is being avoided, give the Langevin move `zero_variance = true` and use `gradients = "stored"`: the gradients the move used, minibatch or control-variate estimates, are recorded during the run and used instead. The reduction is then much larger with control variates (`adapt = control_variate(…)`) than without.

@@ -40,3 +40,6 @@ vignettes/*.pdf
 docs/.DS_Store
 .DS_Store
 docs/.DS_Store
+
+# Notes for Claude Code (local only)
+/CLAUDE.md

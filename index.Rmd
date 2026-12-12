@@ -44,7 +44,7 @@ ilike files include the option to estimate the likelihood using any of the infer
 * synthetic likelihood (SL).
 <!-- * iterative ensemble Kalman inversion ABC (IEnKI-ABC). -->
 
-We begin the documentation in section \@ref(toy-example) by giving an example of how to use the package, from (a) writing the ilike file and compiling it, to (b) calling the function that runs the inference algorithm, then (c) visualising the output of the algorithm. The documentation then follows the same order, providing full details about every step: chapter \@ref(ilike-files) describes ilike files, chapters \@ref(models) and \@ref(ssm) the models that can be written in them, chapters \@ref(inference) to \@ref(smc) the inference algorithms and their settings, and chapter \@ref(functions) how to write functions in C++, R, Python and Julia. Files written in the earlier format of ilike files (with `/***…***/` headers) can still be read; appendix \@ref(old-format) describes that format and how to convert files from it.
+We begin the documentation in section \@ref(toy-example) by giving an example of how to use the package, from (a) writing the ilike file and compiling it, to (b) calling the function that runs the inference algorithm, then (c) visualising the output of the algorithm. The documentation then follows the same order, providing full details about every step: chapter \@ref(ilike-files) describes ilike files, chapters \@ref(models) and \@ref(ssm) the models that can be written in them, chapters \@ref(inference) to \@ref(smc) the inference algorithms and their settings, and chapter \@ref(functions) how to write functions in C++, R, Python and Julia. Files written in the earlier format of ilike files (with `/***…***/` headers) are no longer read, but can be converted to the ilike language with `convert_ilike_file()`; appendix \@ref(old-format) describes that format and the conversion.
 
 ## Example {#toy-example}
 
@@ -70,7 +70,7 @@ The code below gives an example of a valid ilike file, `first.ilike`.
 cat(readLines("examples/language/first.ilike"), sep = "\n")
 ```
 
-Let's not get too hung up on all of the details yet - let's instead focus on the structure of the file. After the first line, which says that the file is written in version 1.0 of the ilike language, it contains five *sections*, each of which is a keyword followed by braces `{ }`:
+Let's not get too hung up on all of the details yet - let's instead focus on the structure of the file. After the first line, a comment describing the model (comments run from `//` to the end of the line), it contains five *sections*, each of which is a keyword followed by braces `{ }`:
 
 1. `data { … }` gives the data. Here the data `y` is the result of calling the R function `get_data()`; `r::` says that `get_data` is an R function.
 
@@ -127,3 +127,13 @@ ggs_traceplot(output)
 ```
 
 ![](toy_trace.png)
+
+## Help from AI assistants {#ai-assistants}
+
+The ilike language is specific to ilike, so an AI assistant that has not read this book will guess at its syntax, and usually guess wrongly. There are several ways to give one the book:
+
+- **Your own assistant.** The book is available as plain text for AI assistants: [`llms-core.txt`](llms-core.txt) holds what is needed to write ilike files (this preface and the chapters on ilike files, models and inference), [`llms-full.txt`](llms-full.txt) the whole book, and [`llms.txt`](llms.txt) an index. Give one of these to your assistant, or its address. The R functions are described in the same way at <https://richardgeveritt.github.io/ilike/llms.txt>.
+- **AI coding agents** (Claude Code and others that read *skills*). `install_ilike_skill("~/.claude/skills")` installs a skill that tells the agent where the documentation and the example files are, and to check every file it writes with `check_ilike_model()`, which compiles the file and reports any error with its line and column.
+- **A chat assistant in R.** `ilike_assistant()` opens a chat, in the browser or the R console, with a model that has this book and the example files that come with the package, and that checks the files it writes by compiling them in your R session. It uses the [ellmer](https://ellmer.tidyverse.org) package and your own account with a model provider (Anthropic by default, or any provider ellmer supports, including local models through Ollama), so you pay the provider for what you use.
+
+Whichever you use, compile the files an assistant writes, and run them briefly before trusting them: `check_ilike_model("model.ilike")` gives a short report.

@@ -26,7 +26,7 @@ A move is written `move name = kind(proposal, options)`, where `name` is the mov
 | `independent_mh(q)` | independent of the current state | Metropolis-Hastings, with the proposal density |
 | `unadjusted(q)` | any proposal | none: the proposed state is always accepted |
 
-An unadjusted move does not target $\pi$ exactly: it is used, for example, for the unadjusted Langevin algorithm, where the proposal alone approximately preserves $\pi$, and avoids evaluating the target. The options of a move, written after the proposal, are:
+An unadjusted move does not target $\pi$ exactly: it is used, for example, for the unadjusted Langevin algorithm, where the proposal alone approximately preserves $\pi$, and avoids evaluating the target. In an SMC sampler the target is still evaluated once at the end of each particle's moves, since the weights need it; the moves themselves do not evaluate it, and the results carry the moves' bias. The options of a move, written after the proposal, are:
 
 | Option | Meaning | Section |
 |---|---|---|
@@ -128,6 +128,20 @@ $$
 $$
 where `cov` is the preconditioning matrix $\Sigma$ and `scale` is $s^2$. The presence of $\nabla \log \pi(\theta)$ in the proposal requires that the gradient of the log of each factor used by the move is available (section \@ref(user-factors)). Used in `metropolis_hastings`, this is the Metropolis-adjusted Langevin algorithm (MALA); in `unadjusted`, the unadjusted Langevin algorithm.
 
+#### Proximal MALA {#proximal-mala}
+
+When part of the log posterior is not smooth, such as an $L_1$ (Laplace) prior or a prior on a bounded interval, `langevin(theta, cov, scale, prox = …)` passes the Langevin step through a *proximity map* [@pereyra2016proximal]. Write $\log \pi = g_1 + g_2$, with $g_1$ smooth and $g_2$ the non-smooth part. The proposal is
+$$
+\theta^* \sim \mathcal{MVN}\left(\mathrm{prox}^{\lambda}_{g_2}\left(\theta + \frac{s^2}{2} \Sigma \nabla g_1(\theta)\right), s^2 \Sigma\right), \qquad \mathrm{prox}^{\lambda}_{g_2}(y) = \arg\max_u \left\{g_2(u) - \sum_i \frac{(u_i - y_i)^2}{2\lambda_i}\right\},
+$$
+with $\lambda = s^2\,\mathrm{diag}(\Sigma)/2$. The prox map pulls the point towards where $g_2$ is high: it sets small coefficients exactly to the centre of a Laplace prior, and brings points back inside an interval. In `metropolis_hastings` the move is exact whatever the prox map. In `unadjusted` it is the proximal unadjusted Langevin algorithm, which stays stable with steps at which the plain unadjusted algorithm would not.
+
+- `prox = prior` uses the prior statements of `theta` with a prox map in closed form: `laplace(m, b)` (soft-thresholding at $\lambda/b$ about $m$), `exp(rate)` ($\max(y - \lambda\,\mathrm{rate}, 0)$) and `unif(a, c)` (the projection onto $[a, c]$). Their arguments may read other parameters. The gradient of the rest of the target is used as usual.
+- `prox = user(cpp::f, factors = [names])` uses your own map for the named factors (for a total-variation or nuclear-norm prior, for instance), written in C++ as `arma::mat f(const std::string &variable, const arma::mat &y, const arma::mat &lambda, const Parameters &parameters, const Data &data)`, returning the prox map at `y` with one `lambda` per element. The named factors are then left out of the gradient.
+- The covariance must be diagonal, so that the prox map is taken coordinate by coordinate, and `transform` cannot be used with `prox`. Adapting the scale (`adapt = scale(…)`) is fine.
+
+For example, with `for (j in 1:10) beta[j] ~ laplace(0, 0.3)`: `move m = metropolis_hastings(langevin(beta, I, 0.004, prox = prior))`. On a one-dimensional Laplace prior with Gaussian data, proximal MALA accepted 53% of proposals against MALA's 42% at the same step, with lag-1 autocorrelation 0.29 against 0.42.
+
 ### Hamiltonian Monte Carlo `hmc`
 
 Hamiltonian Monte Carlo [@neal2011mcmc] proposes a point far from the current one by following the dynamics of a particle with position $\theta$ and momentum $r$ under the potential $-\log \pi(\theta)$. Each proposal draws a new momentum $r \sim \mathcal{N}(0, M)$ and makes $L$ leapfrog steps of size $\epsilon$,
@@ -145,6 +159,28 @@ move m = unadjusted(hmc(theta, step = 0.05, steps = 10))
 ```
 
 `step` is $\epsilon$; `steps` is $L$, or `length` gives $L = \max(1, \mathrm{round}(\text{length}/\epsilon))$ (give one of them); `mass` is the *inverse* mass matrix $M^{-1}$ (default the identity), which is best set to (an estimate of) the posterior covariance, like `cov` for `langevin`. The gradient is that of the factors in the move (section \@ref(statement-gradients)); every factor needs one. With one step, `hmc` is the Langevin proposal with `scale` $= \epsilon^2$. The adaptors `scale` (the step size, through $\epsilon^2$) and `scaled_am` (the step size and the mass matrix, as the covariance) apply, with the target acceptance rate 0.8 by default. Positive and bounded variables are moved on an unconstrained scale by default (`transform = auto`, section \@ref(move-transforms)). The number of steps is fixed; the No-U-Turn sampler (next section) chooses it. With `length`, `max_steps = M` caps the number of steps, $L = \max(1, \min(M, \mathrm{round}(\text{length}/\epsilon)))$, so that a small step does not make each iteration very long. `jitter = j` (between 0 and 1, default 0) draws each trajectory's step uniformly from $[\epsilon(1 - j), \epsilon(1 + j)]$, independently of the state, as Stan's `stepsize_jitter` [@neal2011mcmc]: with a fixed step and number of steps the integration time is fixed, and trajectories in directions whose period is near a multiple of it come back close to where they started; varying it breaks this. The move stays exact (a mixture of reversible kernels). On a curved posterior (the banana model of the active-subspace section, with a small adapted step), 100 steps with the step jittered by 20% kept every chain moving, where 161 steps of a fixed step left a quarter of the chains stuck.
+
+**Extra chances** [@campos2015extra]. `hmc(…, chances = c)`: when a trajectory's end would be rejected, the move continues the trajectory from there, for up to `c` more of the same length, and accepts the first end point that passes the same uniform draw. Since the leapfrog energy error oscillates along a trajectory, a later point often passes where an earlier one failed. This helps most with short trajectories. The move is exact for any `c`, and `chances = 0` is plain `hmc`. The kernel decides acceptance itself, so its step is not adapted with chances. `hug(…, chances = c)` does the same for Hug's bounce steps (not with `metric = hessian`).
+
+**A hierarchical metric** [@kailas2026hierarchical]. In hierarchical models the scale of some variables depends on others (Neal's funnel: $x_j \mid v \sim N(0, e^v)$), and no single mass matrix suits every part of the posterior. `metric = hierarchical(upper = [v], lower = [x], features = [1, v], phi = [0, -1])` gives the lower variables masses that depend on the upper ones, $M_i(v) = \exp(\phi^\top f_i(v))$, here $e^{-v}$, the conditional information of $x_i$. The upper variables have mass 1. `form = sum_exp` makes each mass a sum of two such exponentials (`features` and `phi` are then lists of two). A feature is a number, an upper variable with one element, its element `v[k]`, or `v[i]`, the element of `v` for lower element `i`. Upper variables are read on the move's scale, so the log of a positive one when it is transformed. Unlike `mass`, these are masses, not inverse masses, so `mass` is not given with the metric. The leapfrog stays explicit because the masses depend only on the upper variables (Riemannian manifold HMC with this metric), and the move is exact for any `phi`. `nuts` takes the same `metric` argument (both variants).
+
+Models with more levels can have more blocks: `metric = hierarchical(blocks = [block([a]), block([v], features = [1, a]), block([x], features = [1, v])])`. Each block's masses depend only on the other blocks' variables. A block without features has constant masses, and `upper = …, lower = …` is the two-block case. The step is then the paper's general splitting integrator, still explicit and exact for any `phi`.
+
+`adapt = score_fit()` learns `phi` during the run, starting from the values given (0 by default), one value per lower element. It also learns the upper variables' masses and adapts the step. Under the posterior, the gradient of the log density in the lower variables, given the upper ones, has mean 0 and variance their conditional information. So each mass is fitted, by stochastic approximation over the chain, as the variance of a Gaussian model of that gradient given the upper variables. Its options:
+
+In SMC, `smc_adapt = score_fit()` fits `phi` before each move to the particles' gradients at the current tempered target, by the same update run over the weighted particles (`passes`, default 3), starting from the last target's `phi`. The step is not adapted there (use `esjd(step = …)`). Features may be any expression of the other blocks' variables, such as `features = [1, log(1 + v^2)]`, with `i` for the element's position in its block. Their gradients are generated as the model's are.
+
+- `precondition = true` (the default) scales each update by the running second moment of the features, so that a feature with large values (such as `v`) does not make the fit overshoot; the paper's plain update does not, and on the funnel it can send the chain away.
+- `centre`: the paper's running-mean centring of the gradient. It is off by default, because it fails on chains that mix slowly.
+- `clip`: capping the gradient's norm.
+- `step_rule = kesten`: the paper's step adaptation, for `nuts`.
+
+Use it with `nuts`, as the paper did. With `hmc`'s fixed number of steps a run can still be lost while the metric is poor early on.
+
+```
+move m = metropolis_hastings(hmc([v, x], step = 0.2, steps = 10,
+           metric = hierarchical(upper = [v], lower = [x], features = [1, v], phi = [0, -1])))
+```
 
 ### The No-U-Turn sampler `nuts`
 
@@ -180,7 +216,12 @@ move hug_move = metropolis_hastings(hug(theta, step = 0.3, steps = 8, jitter = 0
 move hop_move = metropolis_hastings(hop(theta, lambda = 2, kappa = 0.5, cov = Sigma))
 ```
 
-The versions of both that use the Hessian (local preconditioning) are not available.
+With `metric = hessian`, both use local preconditioning instead (the paper's HugHess and HopHess): $\Sigma(\theta) = -H(\theta)^{-1}$ from the Hessian $H$ of the log posterior at each point, or, where $-H$ is not clearly positive definite, the matrix with the same eigenvectors and eigenvalues $1/(|l| + \epsilon)$ ($l$ the eigenvalues of $-H$; `epsilon`, default $10^{-3}$, the smallest curvature kept). Hug draws its velocity from $\mathcal{N}(0, \Sigma(\theta))$ and reflects with $\Sigma$ at each bounce point, so its acceptance ratio keeps the velocity's densities at the two ends; Hop proposes with $\Sigma(\theta)$ in place of `cov`, and its reverse density uses $\Sigma$ at the proposed point. This needs the second derivatives of every factor in the move (section \@ref(statement-hessians)), costs a Hessian at each of Hug's bounce points and at both ends, and pays where the posterior's curvature changes from place to place. `mass` and `cov` are then not given, and only the step (`scale`, `dual_averaging` with `mass = none`, `esjd`) is adapted. Where the Hessian changes sign quickly, Hug's ratio can vary a lot, and some trajectories are counted as divergent (on a banana-shaped target, about 5% with a step of 0.25): a smaller step, or global preconditioning, helps there.
+
+```
+move hug_move = metropolis_hastings(hug(theta, step = 0.25, steps = 6, metric = hessian))
+move hop_move = metropolis_hastings(hop(theta, lambda = 1, kappa = 0.5, metric = hessian))
+```
 
 ### Preconditioned Crank–Nicolson proposals `pcn` and `pcn_mala`
 
@@ -194,6 +235,122 @@ For a variable $u$ whose distribution is Gaussian, $N(m, C)$ — such as the ran
 move m = slice(theta, width = 1)
 move m = slice(u, lower = 0, upper = 1)
 ```
+
+### Elliptical slice sampling `elliptical` {#elliptical}
+
+`elliptical(f, mean = m, cov = S)` is a move of its own for a variable whose prior is Gaussian, or close to Gaussian, as in a Gaussian process or a latent Gaussian field [@murray2010elliptical]. It draws $\nu \sim N(0, S)$, which fixes the ellipse $f(a) = m + (f - m)\cos a + \nu \sin a$ through the current $f$. It then draws a level under $L(f) = \pi(f)/N(f; m, S)$, where $\pi$ is the move's target, and a random bracket of angles of width $2\pi$ around $a = 0$. It tries angles in the bracket, shrinking it towards 0 after each failure, until a point on the ellipse lies above the level. Every element moves at once, every update is accepted, and there is nothing to tune. Because $N(f; m, S)\,L(f) = \pi(f)$, the move leaves $\pi$ unchanged whatever Gaussian is used. It mixes best when that Gaussian is $f$'s prior, which is what it uses when `mean` and `cov` are not given and the prior is a Gaussian known when compiling (`f ~ mvnorm(m, S)`, or `for (j in 1:d) f[j] ~ norm(m, s)`). The move needs the exact density, as `slice` does. In SMC its target is the tempered one, so it can be used as an SMC move directly.
+
+```
+move m = elliptical(f)
+move m = elliptical(f, mean = [0, 0], cov = [[1, 0.5], [0.5, 1]])
+```
+
+### Multiple-try Metropolis `multiple_try` {#multiple-try}
+
+`multiple_try(q, tries = n)` is a move of its own that makes `n` proposals from the symmetric proposal `q` instead of one [@liu2000multiple]. It chooses one of them in proportion to the target's value there, then draws `n - 1` reference points from the chosen one. It accepts the chosen point with probability min(1, Σ π(tries) / Σ π(reference points, and the current point)). It costs 2n − 1 evaluations of the move's factors per iteration, and lets a large proposal step be accepted far more often than in `metropolis(q)`. `factors`, `adapt` and `smc_adapt` are as for `metropolis`. Transforms are not available.
+
+`q` may also be a proposal that is not symmetric but has a density, such as `langevin`. The tries are then weighted by $\pi(y)/q(x, y)$, the importance weights, and the acceptance probability uses the reverse tries' weights in the same way, so the move stays exact. With a Langevin proposal and 5 tries on a 3-dimensional Gaussian posterior, it moved 86% of the time against MALA's 72%, with a larger mean squared jump (1.01 against 0.79). The stopping-rule form below needs a symmetric `q`. With `parallel = true` the tries are drawn and evaluated in parallel, each on its own stream of random numbers, so the chain is the same whatever the number of threads. Factors estimated by simulation (pseudo-marginal) can be used: each try and reference point is estimated afresh, and the current point keeps its estimate.
+
+```
+move m = multiple_try(mvnorm_rw(theta, [[1, 0], [0, 1]]), tries = 5)
+```
+
+The number of tries can also be chosen as the move goes [@andrieu2020general]. `multiple_try(q, threshold = c, max_tries = N)` keeps drawing tries until the sum of the target's values at them reaches `c` times its value at the current point, with at least 2 and at most `N`. It makes fewer tries where proposals land well, and more where they do not. The acceptance probability accounts for the random number of tries in both directions, and the try that stopped the drawing is never chosen, which keeps the move exact.
+
+### Adaptive Langevin thermostat `adaptive_langevin` {#adaptive-langevin}
+
+`move m = unadjusted(adaptive_langevin(theta, step = h))` runs Langevin dynamics with momentum, in which the friction `xi` is itself a variable that adjusts until the momentum's kinetic temperature is right [@leimkuhler2016adaptive]. When the gradient is noisy, as when it is estimated from part of the data, `xi` rises until it removes the extra noise. `theta` is then distributed as the posterior in the limit of small steps, without the noise's size having to be known.
+
+- **The method is unadjusted:** there is no accept step, so the samples are biased by an amount of order h² with the default `integrator = badodab`, or of order h with `integrator = pad`, the scheme of the stochastic gradient Nosé–Hoover thermostat.
+- **Settings.** `sigma` (default 1) is the scale of the noise the method adds itself; `sigma = 0` gives the stochastic gradient Nosé–Hoover thermostat. `mu` (default 10) is the thermostat's mass: larger values make `xi` change more slowly. `mass` is the inverse mass matrix, as for `hmc`.
+- **The momentum and `xi`** are kept from one iteration to the next. `load_mcmc_diagnostics()` gives `xi` and the kinetic temperature (near 1 when sampling correctly) at each iteration. The mean of `xi` is about (sigma² + h × the gradient noise's variance)/2.
+- **Minibatches.** `subsample = m` estimates the gradient of each likelihood written as statements in loops from m of its terms, drawn at random at each iteration and scaled up: an unbiased estimate that costs m terms instead of all of them. The priors' gradients stay exact. The thermostat then removes the extra noise. `unadjusted(langevin(theta, cov, scale, subsample = m))` is stochastic gradient Langevin dynamics [@welling2011bayesian], whose samples are too spread out by that noise unless the step is small. `subsample` is available in unadjusted moves only, since an accept step needs the exact gradient. In SMC with data tempering the minibatch is drawn from the data points already in, plus the partly included one.
+- **Control variates.** `adapt = control_variate(until = iterations(n))`, given to the move with `subsample = m`, makes the minibatch estimate far less noisy near the posterior's centre [@baker2019control]. Over the warm-up's n iterations the move learns that centre (the chain's mean over the second half). Each likelihood's gradient is then estimated as its full gradient at the centre, computed once, plus the minibatch's estimate of the difference from it. The estimate stays unbiased, and its noise shrinks with the distance from the centre rather than growing with the size of the data. For example: `move m = unadjusted(langevin(theta, S, 0.1, subsample = 50), adapt = control_variate(until = iterations(1000)))`.
+- **`gradient_noise = s`** adds noise of scale `s` to the exact gradient, to see the method at work, as in Leimkuhler & Shang's own tests.
+
+### Optimisers `sgd`, `adam` and `newton` {#optimisers}
+
+`move m = sgd(theta, …)`, `adam(theta, …)` and `newton(theta, …)` do not sample: they climb. Each iteration moves `theta` uphill on the log of the move's factors. With every factor (the default) the chain ends at the posterior's mode. With `factors = [names]` and the prior left out, it ends at the likelihood's maximum. Several chains (several `initial_values`) are several restarts. The objective is never evaluated (unless blocking needs it, below), so an iteration costs one gradient. `evaluate_log()` gives the objective at the result. An optimiser is a move of its own: written inside another move (`unadjusted(adam(…))`) it is refused.
+
+- **`sgd(theta, rate = a, offset = A, decay = κ, mass = C)`** is gradient ascent [@robbins1951stochastic]: $\theta \leftarrow \theta + a_k C g$, with $a_k = a/(k + 1 + A)^\kappa$ (defaults $a = 0.1$, $A = 0$, $\kappa = 0$: a constant step, right for exact gradients). With noisy gradients take $\kappa \in (0.5, 1]$.
+- **`adam(theta, rate = α, beta1 = 0.9, beta2 = 0.999, epsilon = 1e-8, decay = 0)`** is Adam [@kingma2015adam]. It scales each coordinate's step by running averages of the gradient and its square, so coordinates on very different scales move at similar speeds. The step is $\alpha/(k+1)^{\text{decay}}$ (default $\alpha = 0.01$).
+- **`newton(theta, hessian = …)`** takes Newton steps $\theta \leftarrow \theta + a_k M(\bar H_k)^{-1} g$ [@spall2000adaptive]:
+  - `hessian = model` uses the model's exact Hessian: with `rate = 1` (the default) and exact gradients this is Newton's method.
+  - `hessian = spsa(c = …)` estimates the Hessian from gradients at two perturbed points, $\theta \pm c\Delta$, and $\bar H_k$ is the mean of the estimates (Spall's 2SG).
+  - With `gradient = spsa(…)` as well, the gradient and the Hessian are both estimated from evaluations of the objective, four per iteration (Spall's 2SPSA).
+  - `hessian_map` sets how the step uses $\bar H$, which may not be positive definite: `sqrt` (default; $(\bar H^2)^{1/2} + \delta I$), `shift` ($\bar H + \delta I$, the step refused when that is not positive definite) or `diagonal` ($|\text{diag}\,\bar H| + \delta$). $\delta$ is `regularise` (default 1e-4).
+  - `hessian_initial = h` starts $\bar H$ at $hI$. `warmup = n, warmup_rate = a` takes the first $n$ steps as gradient steps with their own gain while $\bar H$ builds up. `hessian_memory = m` weights recent estimates more after $m$ of them.
+  - Estimated Hessians are noisy, and Newton steps made with them early on can throw the path out. Spall recommends a decaying gain: `decay = 0.602` is his practical choice, and 1 is optimal in the long run. A warm-up, or the `diagonal` map, also help.
+- **`gradient = spsa(c = …)`: gradients from evaluations alone** [@spall1992multivariate]. Every coordinate is perturbed at once by $\pm c_k$ (random signs $\Delta$), and $\hat g_i = [f(\theta + c_k\Delta) - f(\theta - c_k\Delta)]/(2c_k\Delta_i)$. That is two evaluations per iteration whatever the dimension, and no gradient is needed. So it works for models with no gradient, such as functions in C++, or likelihoods estimated by a particle filter or by simulation.
+  - $c_k = c/(k+1)^\gamma$, with `decay` = $\gamma$ (default 0.101).
+  - `repeats = q` averages $q$ estimates.
+  - `measurements = 1` uses one evaluation, $\hat g_i = f(\theta + c_k\Delta)/(c_k\Delta_i)$ [@spall1997one], which is cheaper but noisier.
+  - `common = true` (the default) evaluates both points with the same random numbers. For an estimated likelihood this removes most of the estimates' noise from $\hat g$: for a particle filter's likelihood it cut the estimate's spread by more than three times.
+  - `gradient = spsa(…)` can also be given to `langevin` and `adaptive_langevin` under `unadjusted(…)`, with a fixed $c$.
+- **Blocking.** `block_step = t` refuses any step longer than $t$. `block_objective = t` refuses a step that lowers the objective by more than $t$, at the cost of two more evaluations (averaged over `block_repeats` pairs).
+- **Minibatches** (`subsample = m`, section \@ref(adaptive-langevin)) give stochastic gradient ascent. Use a decaying rate there. The average of the later iterates is then a good estimate of the optimum.
+- **Transforms** (`transform = [log(s)]`, section \@ref(move-transforms)) keep the path inside the support. The optimum found is still that of `s` itself, not of `log(s)`.
+- `load_mcmc_diagnostics()` gives each iteration's `gradient_norm` and `rate`. With blocking it also gives `blocked`, and for `newton` it gives `curvature_min` and `curvature_max`, the extreme eigenvalues of $-\bar H$'s estimate of the curvature.
+
+```
+data { y = [1.2, 0.4, 2.1, 1.7, 0.9] }
+model {
+  theta ~ norm(0, 10)
+  for (j in 1:5) y[j] ~ norm(theta, 1)
+}
+algorithm mode {
+  move m = adam(theta, rate = 0.1)
+  termination = iterations(2000)
+}
+```
+
+### Delayed rejection `delayed_rejection` {#delayed-rejection}
+
+`delayed_rejection(q1, q2)` is a Metropolis–Hastings move with a second chance [@tierney1999some]. It proposes from `q1` and accepts or rejects as usual. After a rejection, it proposes again from `q2` and accepts that with a probability that accounts for the rejected first proposal, so the move stays exact. A typical use is a bold first proposal followed by a cautious one: `delayed_rejection(mvnorm_rw(theta, S), mvnorm_rw(theta, S / 100))`. Both are built-in proposals with densities (random walks, `langevin`, `barker`, independent proposals). `factors` is as for other moves. Adaptation and transforms are not available yet.
+
+Up to four stages can be given, `delayed_rejection(q1, q2, q3, q4)`: each rejected proposal is followed by one from the next proposal, accepted with the general probability of @green2001delayed, which accounts for every earlier rejection along the way and along the reverse path. It needs no further evaluations of the target, only the proposals' densities between the points already visited. On a Gaussian posterior with a first proposal far too wide, the move's acceptance rose from 28% with two stages to 75% with four. With `adapt = am(…)` (DRAM; @haario2006dram) the first proposal's covariance is learnt from the chain, and the later stages' covariances follow it in the ratio they had at the start.
+
+### Discrete-time bouncy particle samplers `bouncy` {#bouncy}
+
+`move m = bouncy(theta, step = e)` is a gradient-based move whose momentum is kept from one iteration to the next. The chain keeps moving in one direction until the target stops it, rather than diffusing back and forth [@sherlock2017discrete; @vanetti2017piecewise].
+
+- **Each iteration** proposes `theta + e C p`, where `p` is the momentum and `C` the inverse mass (`mass`, default the identity). If that is rejected, a second proposal is made from a reflection of the momentum in the gradient. It is accepted with a delayed-rejection probability, so the move is exact. If both are rejected, the momentum is reversed.
+- **`bounce` sets the second proposal:**
+  - `outer` (the default; Sherlock & Thiery's): the momentum is reflected at the rejected point and the chain moves on from there, so it travels along the target's contours.
+  - `inner` (Vanetti et al.'s): the momentum is reflected at the current point and the point does not move.
+  - `normal`: a second point that moves along the gradient direction only. It was the default before 0.0.3.64, and files written for earlier versions keep it.
+
+  All three are exact. On correlated targets `outer` mixes best.
+- **Refreshment.** Each iteration also partly refreshes the momentum, `p <- rho p + sqrt(1 - rho^2) xi`, with `rho` given by `persistence` (default 0.9). Values near 1 give long straight runs, and 0 redraws the momentum every time.
+- No bound on the gradient is needed. `factors` is as for other moves. Adaptation and transforms are not available yet.
+- The momentum travels with each point, including through the resampling of SMC, but is not written to the output.
+
+### Piecewise-deterministic moves `zig_zag`, `bps`, `boomerang` and `local_bps` {#pdmp}
+
+`move m = zig_zag(theta, time = 1)` and `move m = bps(theta, time = 1)` run a piecewise-deterministic Markov process on `theta`, with the other parameters fixed. The state at the end of the run is the next point of the chain [@bierkens2019zig; @bouchard2018bouncy; @fearnhead2018piecewise].
+
+- **The processes.** `theta` moves in a straight line at a velocity `v`, which changes at random event times: an event becomes more likely when the target is falling in the direction of travel.
+  - *Zig-zag:* each velocity component is +1 or −1, and one component flips at each event.
+  - *Bouncy particle sampler:* `v` is Gaussian and is reflected off the gradient at each event. It is also redrawn at rate `refresh` (default 1).
+- **The velocity is kept from one iteration to the next.** This is what makes the sampler non-reversible.
+- **Event times** are simulated by thinning against a bound on the event rate over a horizon `t_max` (default 1). The bound can come from three places, chosen with `bound`:
+  - **`automatic`** (the default): the rate's maximum along the horizon, found numerically, which makes the method usable with no further input [@corbella2022automatic]. The maximiser can miss a peak, and the sampler is then not exact there.
+  - **`monotone`**: the larger of the rates at the two ends of the horizon. This is exact where the rate is monotone or convex along each straight piece of the path, for example `bps` on a log-concave target, or either process on a Gaussian.
+  - **`user(cpp::f)`**: your own bound, a C++ function `f(const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data)`, evaluated at the start of each straight piece of the path.
+    - If `f` returns a `double`, that is a constant bound on the total event rate over the next `t_max`.
+    - If it returns an `arma::mat`, the matrix's shape says what it bounds. One row bounds the total rate; for `zig_zag`, one row per coordinate bounds each coordinate's rate. One column is a constant; two columns (a, b) give the bound (a + b s)⁺ at time s along the piece.
+    - Affine bounds are the usual hand-derived kind: if the curvature of the log density is bounded, each rate grows at most linearly along the path.
+- **Bound violations.** Every proposed event where the rate is found above its bound is counted. The counts are in the `bound_violations` column of `load_mcmc_diagnostics()`, with `events` and `gradient_evaluations`, and a warning after the run reports them. A shorter `t_max`, or `safety = r` (which multiplies the bound by r), makes violations rarer.
+- **Combining with other moves.** `time = exponential(eta)` draws the run time from an exponential distribution. Then a PDMP move on some parameters, followed by any move on the others, is the Gibbs zig-zag sampler [@sachs2023posterior]: for example `move m1 = zig_zag(theta, time = exponential(1))` then `move m2 = metropolis(norm_rw(tau, 0.5))`. The two kinds of move simply alternate, so any PDMP can be combined with Gibbs, Metropolis–Hastings or HMC updates.
+- **Choosing `t_max`.** A short horizon means the bound is found often, at up to 12 gradient evaluations each time. A long one gives a loose bound, so most proposed events are rejected. Give `t_max` as a number, or write `t_max = tune(until = iterations(n), start = t0)`: during the first n iterations the horizons t0, t0/2, 2 t0, … (t0 2^k, k = -3, …, 3) take turns, and the one with the fewest gradient evaluations per unit of time is kept. While the bounds hold, the horizon only changes the cost, never the target. The diagnostics column `t_max` shows the horizon each iteration used.
+- **Speeds.** `mass = C` sets the velocity's covariance, so each coordinate moves on its own scale. For zig-zag the speeds are the square roots of C's diagonal; for `bps`, `v` is drawn from N(0, C). `adapt = am(until = iterations(n))` learns C from the chain during the first n iterations and then keeps it fixed, so the iterations after that are exact; discard the first n as warm-up.
+- **The skeleton.** With `skeleton = true` the move records the corners of its path: each run's start, every event (with the velocity after it) and its end. `load_mcmc_skeleton(results, "theta")` reads them (`load_smc_skeleton(results, "theta")` in SMC with MCMC moves, with Target and Particle columns), with columns Chain, Iteration, Time, Kind, the position `x1, …` and the velocity `v1, …`. The path is straight between corners, so averages over the path, the estimators PDMP methods are usually given with, can be computed exactly. `skeleton_average(skeleton)` gives each coordinate's time-averaged mean and sd, computed exactly. `skeleton_average(skeleton, f)` gives the time average of any function `f` of the position, by Gauss–Legendre quadrature on each straight piece (`nodes`, default 5), which is exact for polynomials of degree up to 9. Averages are per chain (MCMC) or per target (SMC) by default; `by = character(0)` pools everything.
+- **Subsampling.** `subsample = m` estimates each rate from m observations drawn at random at each proposed event, instead of all of them [@bierkens2019zig]. With the prior exact, the process stays exact provided the bound holds for every possible draw. With `adapt = control_variate(until = iterations(n))` the estimates are centred where the warm-up settled, and their noise then grows with the distance from there rather than with the size of the data. The cost per unit of time then stays roughly constant as the data grow, the property PDMPs are known for. The bound can be your own (`bound = user(…)`), which must cover every draw, or `bound = automatic`, which takes the largest rate of `bound_draws` random draws at each end of the horizon. That is a heuristic: with control variates it is rarely exceeded, but without them often, and the warning after the run says how often. `bound = monotone` cannot be used with subsampling. With control variates your own bound can be exact and tight: give `f` a fifth argument, `const Parameters &centre`, and it receives the centre (empty, `centre.is_empty()`, until the warm-up ends) together with the full gradient of the log posterior there, as `centre["ilike_gradient:theta"]` for the variable `theta`. If each observation's gradient is Lipschitz with constant Lᵢ in coordinate i, the bound on coordinate i's rate over the horizon is (−vᵢgᵢ)⁺ + nLᵢ(‖θ − θ̂‖ + t‖v‖), plus the prior's part, with g the gradient at the centre θ̂: the bound of @bierkens2019zig for their super-efficient sampler.
+- **Rotated zig-zag.** By default zig-zag moves along the coordinate axes, at speeds from C's diagonal. `rotation = cholesky` or `rotation = symmetric` runs it in rotated coordinates instead: v = M θ, with θ in {−1, 1}^d and M C's Cholesky factor or its symmetric square root [@bertazzi2022adaptive]. On a correlated target this moves faster along the correlated directions, at some cost across them.
+- **Bounded supports.** When the prior of `theta` has a bounded support known when compiling (`exp`, `gamma`, `beta`, `unif` with numbers, …), the path is reflected at the support's faces: the coordinate that reaches the face reverses its velocity [@bierkens2018restricted]. Where the density vanishes at the face, the process turns back before reaching it. On an exponential prior with data pulling towards zero, both processes gave the moments of the exact posterior to within 0.005 standard deviations. A rotation cannot be used with a bounded support. The Boomerang is reflected at the support's faces in the same way. Instead, `transform = auto` (or a list of transforms, as for `hmc`) runs any of the three on a transformed, unbounded scale.
+- **The Boomerang sampler.** `move m = boomerang(theta, mean = m, mass = C)` moves `theta` along ellipses about a reference Gaussian $N(m, C)$ rather than in straight lines, with $v \sim N(0, C)$ [@bierkens2020boomerang]. Events come only from where the target departs from the reference, so with a reference close to the posterior (a Laplace approximation, or `adapt = am()`, which learns `mean` and `mass`) there are few of them. On a logistic regression with its Laplace approximation as reference, it had 25.7 gradient evaluations per unit of time against BPS's 35.8 with the same `mass`, and lower autocorrelation. Its other options are those of `bps`; `skeleton` and bounded supports are not available with it.
+- **Local BPS.** `move m = local_bps(theta, time = 1)` treats each term of the model (each statement in a loop, of the prior or the likelihood) as a factor with its own event clock [@bouchard2018bouncy]. A bounce reflects only the velocity of the elements that term reads, and only the terms sharing an element with it need new event times. It suits models where each term reads few elements, such as chains, grids and hierarchical models. On a 20-element chain it gave the exact posterior with fewer term gradients per unit of time than `bps`. Its options are `time`, `t_max`, `safety` and `refresh`. Each factor's bound is found automatically along its window, or, with `bound = monotone`, as the larger of its rates at the window's ends, which is exact when every term is log-concave in `theta` and costs 2 evaluations instead of about 14. `refreshment = local` redraws the velocities of one term's elements at a time instead of all of them. With both, on chains of 20 and 100 elements, local BPS took less time than `bps`. `mass = C` gives each element its own speed (C diagonal; `adapt = am()` learns it). It also takes elementwise transforms (`transform = auto`, or log, logit, lower, upper), and on a variable with a bounded support each element is reflected at its faces.
+- **Limitations.** The target must be smooth with a finite gradient inside its support. Transforms are not available yet.
 
 ### The exchange algorithm `exchange` {#exchange}
 
@@ -550,6 +707,16 @@ for (j in 1:J) move m = metropolis(norm_rw(theta[j], 1), adapt = scale(averaged)
 `flip` and `gibbs` moves have no step, so they do not adapt.
 
 **Cost.** With a model written as model statements (section \@ref(model-statements)), each update of an element changes the element in place and evaluates only the terms of the model that read it (section \@ref(plates)), so an update costs about the work of those terms. A scan over all the elements then costs about as much as one evaluation of the whole model. In a hierarchical model with 2000 group means and 20000 observations, an update of one group's mean takes about half a microsecond on a laptop. This makes element-wise Metropolis-within-Gibbs and single-site Gibbs sampling practical for models with many parameters.
+
+### Informed proposals on discrete variables {#informed-discrete}
+
+For a discrete variable `z` (elements with `bern`, `categorical` or `binom` priors), three proposals use the target to choose which elements to change, rather than choosing them blindly as `gibbs` sweeps and `flip` moves do.
+
+- `move m = metropolis_hastings(locally_balanced(z))` [@zanella2020informed] considers every single-element change $y$ of the current $z$. It evaluates $\pi(y)/\pi(z)$ for each exactly, from the terms that read the element, as `gibbs` does. It then proposes one with probability proportional to $g(\pi(y)/\pi(z))$, with $g(t) = t/(1+t)$ (Barker's, the default) or $g(t) = \sqrt t$ (`balance = sqrt`). Because $g(t) = t\,g(1/t)$, the move is accepted with probability $\min(1, Z(z)/Z(y))$, the ratio of the sums of the weights at the two points. One move costs about as much as a `gibbs` sweep but changes the element the target favours; it pays where most elements are nearly fixed and a few are uncertain. The elements are those of `z`'s statement, whose loop ranges must be known when compiling.
+- `move m = metropolis_hastings(gibbs_with_gradients(z))` [@grathwohl2021oops] approximates all those ratios at once from one gradient: treating $\log\pi$ as a function of real $z$, flipping element $i$ changes it by about $d_i = \partial_i \log\pi(z)\,(1 - 2z_i)$. It flips one element, drawn with probability proportional to $\exp(d_i/2)$. It costs two gradients per move, whatever the number of elements, and the accept step makes it exact.
+- `move m = metropolis_hastings(discrete_langevin(z, step = a))` [@zhang2022langevin] flips every element independently, element $i$ with probability $\mathrm{logit}^{-1}(d_i/2 - 1/(2a))$: a discrete Langevin step of size $a$. In `unadjusted` it is not exact, and its bias grows with `step`.
+
+`gibbs_with_gradients` and `discrete_langevin` take variables of 0/1 elements (`bern`) or categorical ones. For a categorical `z`, the gradient is taken with respect to each element's one-hot vector, as in the papers: a term that reads `mu[z[i]]` contributes the vector `mu`. So `z` must be read only through indices (and its own `categorical` statement), and its number of categories must be known when compiling. On a $3 \times 3$ Ising model (`inst/extdata/lang_model_ising.ilike`), all four exact versions gave the marginals of enumerating the $2^9$ states to within 0.008. There each flip's log-ratio is linear in the element, so `gibbs_with_gradients` gave exactly the chain of `locally_balanced(s, balance = sqrt)`. The unadjusted discrete Langevin proposal was 0.11 off at `step = 0.5` and 0.04 off at `step = 0.1`.
 
 ## Sweeps {#mcmc-sweeps}
 
