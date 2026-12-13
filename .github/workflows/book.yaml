@@ -1,0 +1,75 @@
+# Publishes the book on every push to master: renders the HTML book, writes
+# the files for AI assistants (_llms.R: llms.txt, llms-core.txt,
+# llms-full.txt) next to it, and deploys the result to GitHub Pages.
+#
+# Needs, once: Settings -> Pages -> Build and deployment -> Source:
+# "GitHub Actions" (instead of "Deploy from a branch"). The site is then made
+# here, and the docs/ folder in the repository is no longer what is served.
+#
+# Rendering runs the book's R code, which needs ilike (its datasets and
+# example files), installed from GitHub as the package's own CI does, and
+# ggsmc, ggmcmc, dplyr and ggplot2 from CRAN. Installed packages are cached,
+# so ilike is compiled again only when its GitHub version changes. If
+# anything fails, nothing is deployed and the site keeps its last version.
+name: book
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install HDF5 (for ilike)
+        run: sudo apt-get install -y libhdf5-dev
+
+      # bookdown comes from the repository's DESCRIPTION (Imports, Remotes)
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: |
+            any::ggsmc
+            any::ggmcmc
+            any::dplyr
+            any::ggplot2
+            github::richardgeveritt/ilike
+
+      - name: Render the book
+        run: Rscript -e "bookdown::render_book('index.Rmd', 'bookdown::gitbook')"
+
+      - name: Write the files for AI assistants
+        run: Rscript _llms.R
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

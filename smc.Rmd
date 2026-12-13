@@ -52,6 +52,16 @@ sequence = annealing(power, [0, 0.25, 0.5, 1])
 
 The likelihood factors are raised to a power that changes along the schedule: target $t$ is $p(\theta) f(y \mid \theta)^{\phi_t}$, here with $\phi_t = 0, 0.25, 0.5, 1$. The first argument is the name given to the power, the second the schedule. The optional argument `factors = [names]` gives the factors that are raised to the power (default: all the likelihood factors). `tempering` is a synonym of `annealing`.
 
+`steps = n` adds $n$ powers between the schedule's points, equally spaced up to 1 and geometrically spaced above 1: `annealing(power, [0, 1, 1000], steps = 200)`.
+
+**Beyond power 1: optimisation.** The schedule may go above 1. As the power grows the targets concentrate on the maximum of the factors raised, so the particles end at a global maximum: a local mode cannot hold them, as it holds a single climb (section \@ref(optimisers)). `objective` says which maximum:
+
+- `objective = likelihood` (the default): $p(\theta) f(y \mid \theta)^{\phi}$, the prior at power 1 throughout. Above 1 this ends at the maximum of the likelihood (within the prior's support).
+- `objective = posterior`: the path to the posterior as above, then the prior raised with the likelihood, $[p(\theta) f(y \mid \theta)]^{\phi}$ for $\phi > 1$. This ends at the posterior's mode.
+- `objective = whole_posterior`: $[p(\theta) f(y \mid \theta)]^{\phi}$ along the whole schedule, the first target being the prior (or the proposal). Each target must then be a proper density (a Cauchy prior raised to a power below 1 is not).
+
+When the prior is the importance proposal it cancels in the weights, so the prior's extra power ($\phi - 1$) is added as a factor of its own. With a `proposal` $q$ and no factors listed, every factor is annealed from $q$, $(\ldots)^{\phi} q^{1 - \phi}$; with `objective = posterior` or `whole_posterior` $q$'s power stops at 0 above 1, rather than turning negative. Run such a section with `maximise()` (section \@ref(optimisers)). On five normal observations with a $N(0, 0.5^2)$ prior and 500 particles, `annealing(power, [0, 1, 1000])` with `target = cess(0.9)` ended at the maximum likelihood estimate 1.26, and with `objective = posterior` at the posterior mode 0.70.
+
 ### A parameter of the target `parameter`
 
 ```

@@ -39,6 +39,22 @@ There are several points that are worth highlighting about this function:
 
 * The function `dnorm` is a C++ function provided in the ilike package for use in ilike files (or for anyone writing `Rcpp` code). **Important note:** it returns the *log* of the normal density, as do all of ilike's density functions; it behaves like the R function of the same name with `log = TRUE`. More details about these functions can be found in section \@ref(ilike-cpp-functions).
 
+* **Infinity in C++.** C++ has no `Inf`: in a `cpp` section, write `arma::datum::inf` for infinity (and `arma::datum::nan` for `NaN`), from the armadillo library. A log density that is zero at a point returns `-arma::datum::inf`, for example outside the support of a prior written in C++:
+
+  ```
+  double log_prior(const Parameters &parameters)
+  {
+    double sigma = parameters["sigma"][0];
+    if (sigma <= 0.0)
+      return -arma::datum::inf;
+    return dexp(sigma, 1.0);
+  }
+  ```
+
+  (`Inf` itself is fine elsewhere in an ilike file, in model statements and settings; only C++ code needs `arma::datum::inf`. `std::numeric_limits<double>::infinity()` also works, but `arma::datum::inf` is shorter and is what ilike's own functions use.)
+
+  Other factors may be `NaN` where the prior is zero (in the example, a normal likelihood with `sigma < 0`), so the whole target there is `-Inf` plus `NaN`, which is `NaN`. ilike treats a target of `NaN` as a density of zero. MCMC rejects a move there, and a chain started there leaves it. IS and SMC give such points weight zero, and the run warns that the target was `NaN` at some points. The warning is expected in a case like this one. Elsewhere it usually means a function in the model returns `NaN` by mistake.
+
 ### Code shared between functions
 
 A `cpp` section may hold anything that C++ allows, not only the functions that ilike calls: global variables, helper functions, `#include` lines for header-only libraries. For example, a prior mean and standard deviation used by both the log density and the simulator of a prior can be written once:
@@ -137,7 +153,7 @@ double stan_log_density(const Parameters &parameters)
   // propto = false keeps the constants; jacobian = true gives the density of
   // the unconstrained parameters, which the moves change
   if (m.log_density(m.model, false, true, theta.memptr(), &lp, &error) != 0)
-    return -std::numeric_limits<double>::infinity(); // (density 0 here)
+    return -arma::datum::inf; // (density 0 here)
   return lp;
 }
 
