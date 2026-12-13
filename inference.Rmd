@@ -468,6 +468,82 @@ MFDS(compile("mfds.ilike"), results_name = "mfds", seed = 1)
 output = load_enk_output("mfds")
 ```
 
+## Optimisation: `maximise` {#inference-maximise}
+
+`maximise(recipe, algorithm = …, initial_values = …)` runs an algorithm section whose moves are optimisers, `sgd`, `adam` or `newton` (section \@ref(optimisers)). It returns a list:
+
+- `optimum`: each chain's last point (several initial values are several restarts);
+- `average`: the mean of the second half of each chain's path, for noisy gradients;
+- `objective`: the log of the moves' factors at the optimum, i.e. the log posterior, or the log likelihood when the moves have `factors = [...]` without the prior;
+- `hessian`: its Hessian at the first optimum, from the model's second derivatives;
+- `gradient_norm`, `iterations`, and `path` (the loaded output).
+
+`termination = converged(gradient = 1e-8, max_iterations = 10000)` stops each chain when its optimisers' last gradient is that small, so chains may end at different iterations.
+
+```
+algorithm mle {
+  move m = newton(theta, hessian = model, factors = [y])
+  termination = converged(gradient = 1e-10)
+}
+```
+
+## The Laplace approximation: `Laplace` {#inference-laplace}
+
+`Laplace(recipe, initial_values = …)` approximates the posterior by a Gaussian at its mode, $N(m, \Sigma)$, with $\Sigma$ the inverse of the negative Hessian of the log posterior there. It gives the Laplace approximation of the log evidence, $\log \tilde{\pi}(m) + \frac{d}{2}\log 2\pi + \frac{1}{2}\log|\Sigma|$. It is the fastest way to an approximate posterior, and is exact for a Gaussian posterior.
+
+- **The scale.** By default (`transform = auto`) each parameter is on its unconstrained scale: the log of a positive parameter, the logit of one in an interval. A Gaussian fits there far better. On a variance parameter with five observations, the error in the log evidence was 0.004 on the log scale against 0.12 on the variance itself. The mode is then that of the density on that scale, which includes the log-Jacobian. `transform = none` uses the model's scale. As for IENKI, the algorithm section's `transform = auto`, `none` or `[log(s), …]` sets it too.
+- **The mode** is found by Newton's method with the model's gradient and second derivatives, stopping at `tolerance` (1e-8) or `max_iterations` (1000). A model without them is refused unless `derivatives = "differences"` asks for central differences. If the algorithm section has optimiser moves, they are run first (`maximise`), and Newton's method starts where they end.
+- **Draws.** `draws` (10000) points from the approximation are written to `results_name` as importance sampling writes its points, so they load with `load_smc_output`. With `correct = TRUE` they are weighted by $\tilde{\pi}/q$: the output is then exact in the limit, the evidence is also estimated by importance sampling (`importance_log_evidence`), and the weights' effective sample size shows how good the Gaussian is.
+- **Returns:**
+  - `mode` and `covariance` on the model's scale (the covariance by the delta method);
+  - the Gaussian itself, `mode_transformed` and `covariance_transformed`;
+  - `log_evidence` and `importance_log_evidence`;
+  - `converged`, `iterations`, `hessian_by_differences`, `variables`.
+- **Refused:** models with estimated factors, such as particle filters, ABC or synthetic likelihoods. The mode and Hessian of a noisy objective are not a Laplace approximation.
+
+```
+algorithm lap {
+  draws = 5000
+  correct = true
+}
+```
+
+```{r, eval = FALSE}
+L = Laplace("model.ilike", algorithm = "lap", initial_values = list(s = 1), results_name = "lap")
+L$mode; L$covariance; L$log_evidence
+```
+
+## Integrated nested Laplace approximation: `INLA` {#inference-inla}
+
+`INLA(recipe, initial_values = …)` is for a model whose latent field is integrated out by the Laplace approximation (`integrate x with laplace()`, section \@ref(integrate-laplace)) [@rue2009approximate]. It approximates the posterior of the other parameters $\theta$ (the hyperparameters) and the marginals of the latent field in four steps:
+
+1. **$\theta$'s mode and Hessian** are found by `Laplace` on $\theta$, on the unconstrained scale. The integrated likelihood's gradient is exact (taken through the inner mode), but its Hessian in $\theta$ would need fourth derivatives, so it is made by central differences of the exact gradient. That must be asked for: `theta_derivatives = "differences"` is required. (With a term in C++ that has no third derivatives, the gradient is also made by differences of the value.)
+2. **The design.** $\theta$'s posterior is evaluated at points on the scale standardised by that mode and Hessian. `design = "grid"` puts points every `step` standard deviations (1), as far along each axis as the log density stays within `cut`$^2/2$ (8) of its mode, as R-INLA explores, and keeps those of the resulting box within that bound. `design = "ccd"` is a central composite design: the mode, $2m$ axial points and the cube's $2^m$ corners, at radius `f0`$\sqrt{m}$ (`f0` = 1.1), with weights exact for a Gaussian's mass and second moment. `"auto"` (the default) uses the grid for at most two hyperparameters and the CCD above.
+3. **Weights and evidence.** The points' weights are proportional to $\tilde{\pi}(\theta_k \mid y)$ times the design's volume weights. The log evidence is the integral that the points give.
+4. **The latent marginals.** At each point the inner approximation gives $N(\hat{x}_k, H_k^{-1})$. By default (`latent = "auto"`) each element's marginal there is corrected by the *simplified Laplace* approximation [@rue2009approximate]: the inner density's third-order term, integrated over the rest of the field given the element, shifts the element's mean and adds skewness, and a skew-normal with that mean, sd and skewness is fitted. The marginal is then the mixture of these over the points. With Gaussian data the correction is zero. For 25 Poisson counts with an iid prior, the largest error in the latent means fell from 0.077 (Gaussian) to 0.004, and in the 97.5% quantiles from 0.28 to 0.04. It needs third derivatives of the terms reading $x$, which ilike generates for model statements; without them `"auto"` falls back to Gaussian marginals and says why in `latent_note`, and `latent = "simplified"` stops. `latent = "gaussian"` skips it. Each element costs a pass over the model's terms at each point (a 1000-element field took 21 s rather than 2.5 s), so `elements = …` limits the correction to the elements given.
+
+The function returns:
+
+- `theta`: the points, with their weights;
+- `theta_summary`: the mean and sd of each hyperparameter;
+- `latent`: one row per element of $x$, with mean, sd, the 2.5%, 50% and 97.5% quantiles, and `method` (`simplified` or `gaussian`);
+- `log_evidence`;
+- `draws`: joint draws of $(\theta, x)$, when `draws = n` is given;
+- with `check = M`, a check of the inner Laplace approximation (below).
+
+**Checking the approximation.** `check = M` draws $M$ values of $x$ from each point's Gaussian and weights them by the inner density over the Gaussian's. The mean of the weights estimates $p(y \mid \theta_k)$ itself, with no approximation beyond Monte Carlo error. `check` has one row per point: $\theta$, the effective sample size, the Laplace and importance values of $\log p(y \mid \theta_k)$, and their difference, which is the Laplace approximation's error there. `check_theta_summary`, `check_log_evidence` and `check_latent` (each element's mean and sd) are recomputed with the importance values in place of the Laplace ones. With Gaussian data the weights are all equal and the difference is zero. For eight Poisson counts with an iid prior, the Laplace error reached 0.87 at the outer points of the grid, and the importance estimate was within 0.08 of the exact integral (2000 draws a point, 3 s in all). For a large field the weights can degenerate even when the marginals are good, since the small errors of many elements add up, so a low effective sample size there need not mean a poor approximation; a 3200-element Poisson field still had effective sample sizes of 95 to 99 out of 100.
+
+On eight Gaussian observations of a Gaussian latent field with an unknown scale, the grid gave the scale's mean and sd, the latent field's means and sds and the log evidence to within 0.0003 of their exact values. R-INLA's default bound, `cut = 2.5`, left errors of about 1% on that skewed scale. With three hyperparameters, the CCD's 15 points gave the means within 0.03 of a fine grid's and the latent marginals within 0.03. The hyperparameters' sds came out about 13% small on skewed scales, a limit of a design with so few points.
+
+```{r, eval = FALSE}
+I = INLA("model.ilike", initial_values = list(s = 1), theta_derivatives = "differences", draws = 1000)
+I$theta_summary; head(I$latent); I$log_evidence
+```
+
+The example file `lang_inla.ilike` (in `system.file("extdata", package = "ilike")`) is a worked example: 30 weekly Poisson counts with a smooth log rate, a first-order random walk summing to zero. Its comments give the `INLA` call, with `check = 1000`, and an algorithm section that runs HMC on the hyperparameters with the field integrated out and brings the field back with `sample_path(x)` (the field's first value is drawn from the Laplace approximation, so `initial_values` need not give it). The two agree: posterior means of the scale and the level 0.2455 and 0.869 from `INLA` (in 0.24 s), 0.245 and 0.870 from 2000 iterations of HMC.
+
+Latent fields above 200 elements use sparse matrices (section \@ref(integrate-laplace)). Above 3000 elements the latent field's covariance is not formed: its marginal variances come from the sparse Cholesky factor by selected inversion (Takahashi's recurrences), which gives the diagonal of the inverse without the rest. With 4000 elements, an exact sum-to-zero constraint and two hyperparameters, `INLA` took 8 s. Joint draws of the latent field (`draws > 0`) come from the same sparse factor: $\hat{x} + \Sigma b$, where $b$ is drawn with covariance equal to the precision, and an exact constraint is imposed by conditioning, so every draw keeps it. 2000 draws of a 3200-element field took about 1 s more than `INLA` without them.
+
 ## Evaluate {#inference-eval}
 
 ### Algorithm

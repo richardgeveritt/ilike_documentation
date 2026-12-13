@@ -1,4 +1,4 @@
-<!-- Generated from the ilike documentation (https://richardgeveritt.github.io/ilike_documentation) on 2026-12-12. Model files are written in the ilike language; check one with ilike::compile(). -->
+<!-- Generated from the ilike documentation (https://richardgeveritt.github.io/ilike_documentation). Model files are written in the ilike language; check one with ilike::compile(). -->
 
 
 # Preface
@@ -673,6 +673,69 @@ algorithm smc {
 ```
 
 At each outer step, each particle's inner SMC reweights its points to the new tolerance (which gives the particle's weight), then resamples and moves them; an MCMC move on $\theta$ brings a new inner SMC run through the tolerances so far. Choosing the tolerances adaptively costs only reweightings of the inner points.
+
+#### Integrating out by the Laplace approximation
+
+`integrate x with laplace()` integrates `x` out by the Laplace approximation, as INLA does for a latent Gaussian field [@rue2009approximate]. At each value of the other parameters $\theta$:
+
+- the mode $\hat{x}_\theta$ of $x$ given the data and $\theta$ is found by Newton's method;
+- the factor's value is $\log p(y, \hat{x}_\theta \mid \theta) + \frac{d}{2}\log 2\pi - \frac{1}{2}\log|H_\theta|$, where $H_\theta$ is the negative Hessian of the log density of $x$'s statements and the data reading $x$, at the mode.
+
+Properties:
+
+- **No random numbers.** The factor is a deterministic approximation of $p(y \mid \theta)$. It is exact when $x$ given $y$ and $\theta$ is Gaussian (Gaussian data with a linear predictor). Otherwise it has the Laplace approximation's error: for eight Poisson counts with log means $x_i \sim N(0, s)$ the error in $\log p(y \mid s)$ was 0.03 at $s \le 1$ and 0.1 at $s = 2$.
+- **Any algorithm on $\theta$.** MCMC, SMC and importance sampling all work, as do `maximise` (empirical Bayes) and `Laplace` on $\theta$. Gradient-based moves (`langevin`, `hmc`, `nuts`, …) work too: the factor's gradient in $\theta$ is exact, taken through the mode. It is $\partial \log p(y, \hat{x} \mid \theta)/\partial\theta$ (the mode moves, but the gradient in $x$ is zero there) minus $\frac{1}{2}\operatorname{tr}(H^{-1}\,dH/d\theta)$, the derivative of $\frac{1}{2}\log|H|$, where $dH/d\theta$ includes the mode's movement. ilike generates the third derivatives this needs for model statements, in one pass per group of columns (as for the Hessian, below) and per element of $\theta$, so its cost grows linearly with the field's length. A term written in C++ has no third derivatives, and the gradient is then refused.
+- **Cost.** Each new $\theta$ starts Newton's method from the current mode, so a move costs a few Newton steps. In one test, 2000 MCMC iterations on an 8-element field took 0.2 s.
+- **Settings:** `tolerance` (1e-8) and `max_iterations` (100) for Newton's method, and `sparse` (below).
+- **Large fields** (`sparse = auto`, the default above 200 elements; `true` or `false` to choose). The Hessian in $x$ is built exactly from its sparsity pattern, found once: each group of columns that share no row (three groups for an `rw1` field, five for `rw2`, whatever its length) comes from one pass of the generated second derivatives along the group's direction. A sparse Cholesky factor is then used. A soft sum-to-zero term, whose Hessian is dense, is handled as a rank-one part. For a 1000-element `rw2` smoother one evaluation took 0.1 s, against 1 s dense, with the same value.
+- **Second derivatives are needed.** A term reading $x$ without them (one written in C++ with only a gradient, or a vector distribution such as `mvt`) is refused, naming it. `laplace(hessian = differences)` asks for differences of the exact gradient instead.
+- **The latent field.** `move p = sample_path(x)` draws $x$ from $N(\hat{x}_\theta, H_\theta^{-1})$ at the chain's current $\theta$, so $x$ comes back with the chain. If `initial_values` do not give `x`, its first value is drawn the same way, at the starting $\theta$.
+- **Above 3000 elements** the covariance is not formed. `INLA`'s latent marginals use variances from selected inversion, and joint draws (`sample_path(x)`, `INLA(…, draws = …)`) come from the sparse Cholesky factor, keeping an exact constraint.
+
+```
+model {
+  s ~ gamma(2, 1)
+  for (i in 1:n) x[i] ~ norm(0, s)
+  for (i in 1:n) y[i] ~ pois(exp(x[i]))
+  integrate x with laplace()
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(s, 0.3))
+  move p = sample_path(x)
+  termination = iterations(10000)
+}
+```
+
+#### Structured priors for latent fields
+
+A latent field's prior can be written in one statement:
+
+| Prior | Meaning |
+|---|---|
+| `x ~ iid(s, n)` | `x[i] ~ norm(0, s)` |
+| `x ~ rw1(s, n)` | a first-order random walk: `x[i] ~ norm(x[i-1], s)` for $i \ge 2$ |
+| `x ~ rw2(s, n)` | a second-order random walk: `x[i] ~ norm(2 x[i-1] - x[i-2], s)` for $i \ge 3$ |
+| `x ~ ar1(rho, s, n)` | a stationary AR(1): `x[1] ~ norm(0, s/sqrt(1 - rho^2))`, `x[i] ~ norm(rho x[i-1], s)` |
+| `x ~ besag(E, s, n)` | the intrinsic model on a graph [@besag1991bayesian]: $\propto s^{-(n-c)} \exp(-\sum_{(a,b) \in E} (x_a - x_b)^2/(2s^2))$, with `E` a matrix of node pairs (data, one row per edge) and $c$ its number of connected parts |
+| `x ~ gmrf(Q, s)` | $N(0, s^2 Q^)$ for a precision `Q` given as data, possibly singular (its rank and pseudo-determinant are used) |
+
+`s` is a scale (a standard deviation of the increments, so the precision is $1/s^2$), as for every distribution in ilike, and `n` the length of `x`. The first four are lowered into the statements in their rows, so every algorithm has them, with generated gradients and second derivatives, moves on elements and `integrate x with laplace()`. `besag` and `gmrf` are distributions of the whole vector, with exact gradients and second derivatives; `besag` leaves out the constant generalised determinant of the graph, and an intrinsic `besag` or singular `gmrf` cannot be drawn from, so give `x` initial values.
+
+The random walks are intrinsic: their first element (two for `rw2`) has no distribution of its own, so the field's level is not identified (for `rw2`, its slope neither). That would confound the field with an intercept. By default (`constraint = soft`) a term keeps $\sum_i x_i$ near 0, $\sum_i x_i \sim N(0, 0.001\sqrt{n})$. `constraint = none` leaves it out. `constraint = exact` imposes $\sum_i x_i = 0$ exactly, as R-INLA does: it needs `integrate x with laplace()`, which finds the mode on the constraint and conditions the Gaussian approximation on it, so that `sample_path(x)` and `INLA`'s latent marginals keep it. The value is the integral against a point mass at $\sum_i x_i = 0$, the limit of the soft constraint (it differs from the soft constraint's value by about $-\log(0.001\sqrt{2\pi n})$, a constant, since the soft term is not normalised). For `rw2`, as in R-INLA, only the sum is constrained; the slope is left to the data.
+
+For example, a smoother of noisy data with its scale and level unknown, integrated by the Laplace approximation and run with `INLA` (section "Integrated nested Laplace approximation: `INLA`"):
+
+```
+model {
+  s ~ gamma(2, 4)
+  mu ~ norm(0, 5)
+  x ~ rw1(s, n)
+  for (i in 1:n) y[i] ~ norm(mu + x[i], 0.5)
+  integrate x with laplace()
+}
+```
+
+Large fields use sparse matrices in the Laplace approximation (section "Integrating out by the Laplace approximation"). `besag` adds no constraint by default; `besag(E, s, n, constraint = exact)` imposes a sum of 0 over each connected part of the graph, in the same way as `rw1`'s exact constraint, with `E` the name of a matrix in the data. An exact constraint needs data in every connected part, so that the Gaussian approximation is proper on the constraint.
 
 #### Integrating out in closed form
 
@@ -2203,6 +2266,82 @@ MFDS(compile("mfds.ilike"), results_name = "mfds", seed = 1)
 output = load_enk_output("mfds")
 ```
 
+## Optimisation: `maximise`
+
+`maximise(recipe, algorithm = …, initial_values = …)` runs an algorithm section whose moves are optimisers, `sgd`, `adam` or `newton` (section "Optimisers `sgd`, `adam` and `newton`"). It returns a list:
+
+- `optimum`: each chain's last point (several initial values are several restarts);
+- `average`: the mean of the second half of each chain's path, for noisy gradients;
+- `objective`: the log of the moves' factors at the optimum, i.e. the log posterior, or the log likelihood when the moves have `factors = [...]` without the prior;
+- `hessian`: its Hessian at the first optimum, from the model's second derivatives;
+- `gradient_norm`, `iterations`, and `path` (the loaded output).
+
+`termination = converged(gradient = 1e-8, max_iterations = 10000)` stops each chain when its optimisers' last gradient is that small, so chains may end at different iterations.
+
+```
+algorithm mle {
+  move m = newton(theta, hessian = model, factors = [y])
+  termination = converged(gradient = 1e-10)
+}
+```
+
+## The Laplace approximation: `Laplace`
+
+`Laplace(recipe, initial_values = …)` approximates the posterior by a Gaussian at its mode, $N(m, \Sigma)$, with $\Sigma$ the inverse of the negative Hessian of the log posterior there. It gives the Laplace approximation of the log evidence, $\log \tilde{\pi}(m) + \frac{d}{2}\log 2\pi + \frac{1}{2}\log|\Sigma|$. It is the fastest way to an approximate posterior, and is exact for a Gaussian posterior.
+
+- **The scale.** By default (`transform = auto`) each parameter is on its unconstrained scale: the log of a positive parameter, the logit of one in an interval. A Gaussian fits there far better. On a variance parameter with five observations, the error in the log evidence was 0.004 on the log scale against 0.12 on the variance itself. The mode is then that of the density on that scale, which includes the log-Jacobian. `transform = none` uses the model's scale. As for IENKI, the algorithm section's `transform = auto`, `none` or `[log(s), …]` sets it too.
+- **The mode** is found by Newton's method with the model's gradient and second derivatives, stopping at `tolerance` (1e-8) or `max_iterations` (1000). A model without them is refused unless `derivatives = "differences"` asks for central differences. If the algorithm section has optimiser moves, they are run first (`maximise`), and Newton's method starts where they end.
+- **Draws.** `draws` (10000) points from the approximation are written to `results_name` as importance sampling writes its points, so they load with `load_smc_output`. With `correct = TRUE` they are weighted by $\tilde{\pi}/q$: the output is then exact in the limit, the evidence is also estimated by importance sampling (`importance_log_evidence`), and the weights' effective sample size shows how good the Gaussian is.
+- **Returns:**
+  - `mode` and `covariance` on the model's scale (the covariance by the delta method);
+  - the Gaussian itself, `mode_transformed` and `covariance_transformed`;
+  - `log_evidence` and `importance_log_evidence`;
+  - `converged`, `iterations`, `hessian_by_differences`, `variables`.
+- **Refused:** models with estimated factors, such as particle filters, ABC or synthetic likelihoods. The mode and Hessian of a noisy objective are not a Laplace approximation.
+
+```
+algorithm lap {
+  draws = 5000
+  correct = true
+}
+```
+
+```r
+L = Laplace("model.ilike", algorithm = "lap", initial_values = list(s = 1), results_name = "lap")
+L$mode; L$covariance; L$log_evidence
+```
+
+## Integrated nested Laplace approximation: `INLA`
+
+`INLA(recipe, initial_values = …)` is for a model whose latent field is integrated out by the Laplace approximation (`integrate x with laplace()`, section "Integrating out by the Laplace approximation") [@rue2009approximate]. It approximates the posterior of the other parameters $\theta$ (the hyperparameters) and the marginals of the latent field in four steps:
+
+1. **$\theta$'s mode and Hessian** are found by `Laplace` on $\theta$, on the unconstrained scale. The integrated likelihood's gradient is exact (taken through the inner mode), but its Hessian in $\theta$ would need fourth derivatives, so it is made by central differences of the exact gradient. That must be asked for: `theta_derivatives = "differences"` is required. (With a term in C++ that has no third derivatives, the gradient is also made by differences of the value.)
+2. **The design.** $\theta$'s posterior is evaluated at points on the scale standardised by that mode and Hessian. `design = "grid"` puts points every `step` standard deviations (1), as far along each axis as the log density stays within `cut`$^2/2$ (8) of its mode, as R-INLA explores, and keeps those of the resulting box within that bound. `design = "ccd"` is a central composite design: the mode, $2m$ axial points and the cube's $2^m$ corners, at radius `f0`$\sqrt{m}$ (`f0` = 1.1), with weights exact for a Gaussian's mass and second moment. `"auto"` (the default) uses the grid for at most two hyperparameters and the CCD above.
+3. **Weights and evidence.** The points' weights are proportional to $\tilde{\pi}(\theta_k \mid y)$ times the design's volume weights. The log evidence is the integral that the points give.
+4. **The latent marginals.** At each point the inner approximation gives $N(\hat{x}_k, H_k^{-1})$. By default (`latent = "auto"`) each element's marginal there is corrected by the *simplified Laplace* approximation [@rue2009approximate]: the inner density's third-order term, integrated over the rest of the field given the element, shifts the element's mean and adds skewness, and a skew-normal with that mean, sd and skewness is fitted. The marginal is then the mixture of these over the points. With Gaussian data the correction is zero. For 25 Poisson counts with an iid prior, the largest error in the latent means fell from 0.077 (Gaussian) to 0.004, and in the 97.5% quantiles from 0.28 to 0.04. It needs third derivatives of the terms reading $x$, which ilike generates for model statements; without them `"auto"` falls back to Gaussian marginals and says why in `latent_note`, and `latent = "simplified"` stops. `latent = "gaussian"` skips it. Each element costs a pass over the model's terms at each point (a 1000-element field took 21 s rather than 2.5 s), so `elements = …` limits the correction to the elements given.
+
+The function returns:
+
+- `theta`: the points, with their weights;
+- `theta_summary`: the mean and sd of each hyperparameter;
+- `latent`: one row per element of $x$, with mean, sd, the 2.5%, 50% and 97.5% quantiles, and `method` (`simplified` or `gaussian`);
+- `log_evidence`;
+- `draws`: joint draws of $(\theta, x)$, when `draws = n` is given;
+- with `check = M`, a check of the inner Laplace approximation (below).
+
+**Checking the approximation.** `check = M` draws $M$ values of $x$ from each point's Gaussian and weights them by the inner density over the Gaussian's. The mean of the weights estimates $p(y \mid \theta_k)$ itself, with no approximation beyond Monte Carlo error. `check` has one row per point: $\theta$, the effective sample size, the Laplace and importance values of $\log p(y \mid \theta_k)$, and their difference, which is the Laplace approximation's error there. `check_theta_summary`, `check_log_evidence` and `check_latent` (each element's mean and sd) are recomputed with the importance values in place of the Laplace ones. With Gaussian data the weights are all equal and the difference is zero. For eight Poisson counts with an iid prior, the Laplace error reached 0.87 at the outer points of the grid, and the importance estimate was within 0.08 of the exact integral (2000 draws a point, 3 s in all). For a large field the weights can degenerate even when the marginals are good, since the small errors of many elements add up, so a low effective sample size there need not mean a poor approximation; a 3200-element Poisson field still had effective sample sizes of 95 to 99 out of 100.
+
+On eight Gaussian observations of a Gaussian latent field with an unknown scale, the grid gave the scale's mean and sd, the latent field's means and sds and the log evidence to within 0.0003 of their exact values. R-INLA's default bound, `cut = 2.5`, left errors of about 1% on that skewed scale. With three hyperparameters, the CCD's 15 points gave the means within 0.03 of a fine grid's and the latent marginals within 0.03. The hyperparameters' sds came out about 13% small on skewed scales, a limit of a design with so few points.
+
+```r
+I = INLA("model.ilike", initial_values = list(s = 1), theta_derivatives = "differences", draws = 1000)
+I$theta_summary; head(I$latent); I$log_evidence
+```
+
+The example file `lang_inla.ilike` (in `system.file("extdata", package = "ilike")`) is a worked example: 30 weekly Poisson counts with a smooth log rate, a first-order random walk summing to zero. Its comments give the `INLA` call, with `check = 1000`, and an algorithm section that runs HMC on the hyperparameters with the field integrated out and brings the field back with `sample_path(x)` (the field's first value is drawn from the Laplace approximation, so `initial_values` need not give it). The two agree: posterior means of the scale and the level 0.2455 and 0.869 from `INLA` (in 0.24 s), 0.245 and 0.870 from 2000 iterations of HMC.
+
+Latent fields above 200 elements use sparse matrices (section "Integrating out by the Laplace approximation"). Above 3000 elements the latent field's covariance is not formed: its marginal variances come from the sparse Cholesky factor by selected inversion (Takahashi's recurrences), which gives the diagonal of the inverse without the rest. With 4000 elements, an exact sum-to-zero constraint and two hyperparameters, `INLA` took 8 s. Joint draws of the latent field (`draws > 0`) come from the same sparse factor: $\hat{x} + \Sigma b$, where $b$ is drawn with covariance equal to the precision, and an exact constraint is imposed by conditioning, so every draw keeps it. 2000 draws of a 3200-element field took about 1 s more than `INLA` without them.
+
 ## Evaluate
 
 ### Algorithm
@@ -3095,6 +3234,14 @@ Adapting the scale as well as the covariance helps a chain whose initial proposa
 
 **`scale`: scale only.** Adapts only the scale $\lambda$, by the recursion of `scaled_am`, keeping the covariance given to the proposal. Arguments: `target`, `kappa`, `C`, `averaged`.
 
+**Venter's adaptive gain, `gain = venter()`.** The scale recursion converges fastest when its gain is $1/(k\,|h'|)$ [@venter1967extension]. Here $h'$ is the slope of the acceptance rate in $\log\lambda$ at the target, which is never known. With the gain $1/k$, a slope below 1/2 makes the recursion converge slowly. `adapt = scale(gain = venter())`, and likewise `scaled_am`, `acceptance_rate` and the `scale` of moves on elements, estimates the slope from the chain itself:
+
+- the moves come in pairs, at $\log\lambda + c_k$ and $\log\lambda - c_k$;
+- each pair's difference in acceptance probability, divided by $2c_k$, estimates the slope;
+- the running mean of these estimates, at least `floor`, divides the gain.
+
+The settings are `c` (0.2), `floor` (0.05) and `decay` (0.101, in $c_k = c/(k+1)^{\text{decay}}$). `kappa` defaults to 1 here (Venter's form), since with the default 0.6 the gain divided by a small slope becomes too large. There are no extra evaluations of the target. After `until` the scale is fixed without the perturbation. On a one-dimensional Gaussian aiming at acceptance 0.44, where the slope is 0.156, the mean squared error of $\log\lambda$ over the second half of 20,000 iterations was 0.0008 with Venter's gain, 0.0020 with the default gain, and 0.18 with the gain $1/k$.
+
 **`componentwise_am`: componentwise adaptive Metropolis.** For the proposal `componentwise_rw`, which moves one component $k$ at a time [@andrieu2008tutorial, Algorithm 5]: each component has its own scale, adapted only when that component is moved,
 $$
 \log \lambda^{(k)}_{i+1} = \log \lambda^{(k)}_i + \gamma_{i+1} (\alpha_{i+1} - \bar{\alpha}^*),
@@ -3141,6 +3288,26 @@ Parameters adapt(const Parameters &proposal_parameters,
 ```
 
 Here `proposal_parameters` holds the current value $\vartheta_i$ of the proposal parameters, `parameters` the current state $\theta_i$, `proposed_parameters` the proposed state $\theta^*_{i+1}$, `new_parameters` the next state $\theta_{i+1}$ (which is either the current or the proposed state), and `acceptance_probability` is $\alpha_{i+1}$. This function must be written in C++. For averaging, write `adapt = averaged(cpp::adapt)`.
+
+When the elements of $H$ differ greatly in size, `adapt = adam(cpp::adapt, rate = 0.01, decay = 0.6)` passes $H$ through Adam's direction [@kingma2015adam]. Each element's step is scaled by running averages of its own $H$ and $H^2$, so elements whose $H$ are a thousand times apart still move at similar speeds. The gain is `rate` $\times (n+1)^{-\texttt{decay}}$, where `decay` is in $(0.5, 1]$ so that the adaptation diminishes. The other settings are `beta1` (0.9), `beta2` (0.999), `epsilon` (1e-8) and `averaged` (false). Adam is not offered for the built-in adaptors. Their acceptance-rate recursions are scalar, and for a scalar Adam would only take steps of fixed size in the direction of the sign. Their mean and covariance recursions are averages of the samples, which Adam's rescaling would no longer estimate.
+
+### Tuning settings for the jump by simultaneous perturbation `spsa`
+
+`adapt = spsa()` tunes a proposal's settings along the chain to make the chain move as far as possible for its cost. It maximises the log of the expected squared jump per unit of cost, $\alpha\,|y - x|^2_D/\text{cost}$, where:
+
+- $\alpha$ is the acceptance probability and $y - x$ the proposed move, so a rejected proposal still counts in proportion to its chance;
+- $D$ is the inverse of the chain's running variances;
+- the cost is the number of leapfrog steps for `hmc`, and 1 otherwise.
+
+It needs no acceptance rate to aim for, so it can tune `hmc`'s step size and number of steps together. The tuning uses simultaneous perturbation [@spall1992multivariate], with the chain's own iterations as the measurements, so it costs no extra evaluations of the target. The chain runs `repeats` iterations (default 10) with the settings' logarithms raised by $c_k$ in random directions $\Delta$ (each $\pm 1$), then `repeats` with them lowered. The settings then move uphill along $\Delta$.
+
+- `settings` names what is tuned: `scale`, a multiplier of the step of `norm_rw`, `mvnorm_rw` and `langevin` (the default for them); `step` (the default for `hmc` and `nuts`); or `settings = [step, steps]` for `hmc`.
+- The gain is `rate` $\times (k + 1 + \texttt{offset})^{-\texttt{decay}}$, with defaults 0.05, 0 and 0.602; `decay` is in $(0.5, 1]$, so the adaptation diminishes. The perturbation is $c_k$ = `c` $\times (k+1)^{-\texttt{c\_decay}}$, with defaults 0.1 and 0.101 (Spall's practical values). Each update of a setting's logarithm is at most 0.5.
+- `measurements = 1` uses one block per update, the settings raised only [@spall1997one].
+- `until = …` stops it as for other adaptors (section "Stopping adaptation"). The settings are then fixed at their current values, without the perturbation.
+- `load_mcmc_adaptation()` gives the tuned values, as `theta.scale`, `theta.step` and `theta.steps`.
+
+On a 10-dimensional Gaussian with a random walk it found a step of 0.65, from starting steps of 0.1 and of 5. The best step for the expected jump is 0.75, and 0.65 gives 97% of its jump: the optimum is flat.
 
 ### Averaging
 

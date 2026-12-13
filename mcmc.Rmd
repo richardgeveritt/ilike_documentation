@@ -852,6 +852,14 @@ Adapting the scale as well as the covariance helps a chain whose initial proposa
 
 **`scale`: scale only.** Adapts only the scale $\lambda$, by the recursion of `scaled_am`, keeping the covariance given to the proposal. Arguments: `target`, `kappa`, `C`, `averaged`.
 
+**Venter's adaptive gain, `gain = venter()`.** The scale recursion converges fastest when its gain is $1/(k\,|h'|)$ [@venter1967extension]. Here $h'$ is the slope of the acceptance rate in $\log\lambda$ at the target, which is never known. With the gain $1/k$, a slope below 1/2 makes the recursion converge slowly. `adapt = scale(gain = venter())`, and likewise `scaled_am`, `acceptance_rate` and the `scale` of moves on elements, estimates the slope from the chain itself:
+
+- the moves come in pairs, at $\log\lambda + c_k$ and $\log\lambda - c_k$;
+- each pair's difference in acceptance probability, divided by $2c_k$, estimates the slope;
+- the running mean of these estimates, at least `floor`, divides the gain.
+
+The settings are `c` (0.2), `floor` (0.05) and `decay` (0.101, in $c_k = c/(k+1)^{\text{decay}}$). `kappa` defaults to 1 here (Venter's form), since with the default 0.6 the gain divided by a small slope becomes too large. There are no extra evaluations of the target. After `until` the scale is fixed without the perturbation. On a one-dimensional Gaussian aiming at acceptance 0.44, where the slope is 0.156, the mean squared error of $\log\lambda$ over the second half of 20,000 iterations was 0.0008 with Venter's gain, 0.0020 with the default gain, and 0.18 with the gain $1/k$.
+
 **`componentwise_am`: componentwise adaptive Metropolis.** For the proposal `componentwise_rw`, which moves one component $k$ at a time [@andrieu2008tutorial, Algorithm 5]: each component has its own scale, adapted only when that component is moved,
 $$
 \log \lambda^{(k)}_{i+1} = \log \lambda^{(k)}_i + \gamma_{i+1} (\alpha_{i+1} - \bar{\alpha}^*),
@@ -898,6 +906,26 @@ Parameters adapt(const Parameters &proposal_parameters,
 ```
 
 Here `proposal_parameters` holds the current value $\vartheta_i$ of the proposal parameters, `parameters` the current state $\theta_i$, `proposed_parameters` the proposed state $\theta^*_{i+1}$, `new_parameters` the next state $\theta_{i+1}$ (which is either the current or the proposed state), and `acceptance_probability` is $\alpha_{i+1}$. This function must be written in C++. For averaging, write `adapt = averaged(cpp::adapt)`.
+
+When the elements of $H$ differ greatly in size, `adapt = adam(cpp::adapt, rate = 0.01, decay = 0.6)` passes $H$ through Adam's direction [@kingma2015adam]. Each element's step is scaled by running averages of its own $H$ and $H^2$, so elements whose $H$ are a thousand times apart still move at similar speeds. The gain is `rate` $\times (n+1)^{-\texttt{decay}}$, where `decay` is in $(0.5, 1]$ so that the adaptation diminishes. The other settings are `beta1` (0.9), `beta2` (0.999), `epsilon` (1e-8) and `averaged` (false). Adam is not offered for the built-in adaptors. Their acceptance-rate recursions are scalar, and for a scalar Adam would only take steps of fixed size in the direction of the sign. Their mean and covariance recursions are averages of the samples, which Adam's rescaling would no longer estimate.
+
+### Tuning settings for the jump by simultaneous perturbation `spsa` {#spsa-adaptor}
+
+`adapt = spsa()` tunes a proposal's settings along the chain to make the chain move as far as possible for its cost. It maximises the log of the expected squared jump per unit of cost, $\alpha\,|y - x|^2_D/\text{cost}$, where:
+
+- $\alpha$ is the acceptance probability and $y - x$ the proposed move, so a rejected proposal still counts in proportion to its chance;
+- $D$ is the inverse of the chain's running variances;
+- the cost is the number of leapfrog steps for `hmc`, and 1 otherwise.
+
+It needs no acceptance rate to aim for, so it can tune `hmc`'s step size and number of steps together. The tuning uses simultaneous perturbation [@spall1992multivariate], with the chain's own iterations as the measurements, so it costs no extra evaluations of the target. The chain runs `repeats` iterations (default 10) with the settings' logarithms raised by $c_k$ in random directions $\Delta$ (each $\pm 1$), then `repeats` with them lowered. The settings then move uphill along $\Delta$.
+
+- `settings` names what is tuned: `scale`, a multiplier of the step of `norm_rw`, `mvnorm_rw` and `langevin` (the default for them); `step` (the default for `hmc` and `nuts`); or `settings = [step, steps]` for `hmc`.
+- The gain is `rate` $\times (k + 1 + \texttt{offset})^{-\texttt{decay}}$, with defaults 0.05, 0 and 0.602; `decay` is in $(0.5, 1]$, so the adaptation diminishes. The perturbation is $c_k$ = `c` $\times (k+1)^{-\texttt{c\_decay}}$, with defaults 0.1 and 0.101 (Spall's practical values). Each update of a setting's logarithm is at most 0.5.
+- `measurements = 1` uses one block per update, the settings raised only [@spall1997one].
+- `until = …` stops it as for other adaptors (section \@ref(adaptation-until)). The settings are then fixed at their current values, without the perturbation.
+- `load_mcmc_adaptation()` gives the tuned values, as `theta.scale`, `theta.step` and `theta.steps`.
+
+On a 10-dimensional Gaussian with a random walk it found a step of 0.65, from starting steps of 0.1 and of 5. The best step for the expected jump is 0.75, and 0.65 gives 97% of its jump: the optimum is flat.
 
 ### Averaging {#averaging}
 

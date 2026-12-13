@@ -93,7 +93,10 @@ to_markdown = function(chapter)
 }
 
 markdown = vapply(chapters, to_markdown, character(1))
-note = paste0("<!-- Generated from the ilike documentation (", site, ") on ", Sys.Date(),
+# (no date in the files: the same sources give the same files, whether they are
+# made here or by the workflow .github/workflows/llms.yaml, so the two never
+# conflict in git)
+note = paste0("<!-- Generated from the ilike documentation (", site, ")",
               ". Model files are written in the ilike language; check one with ilike::compile(). -->\n\n")
 writeLines(paste0(note, paste(markdown, collapse = "\n\n")), file.path(output_dir, "llms-full.txt"))
 writeLines(paste0(note, paste(markdown[chapters %in% core_chapters], collapse = "\n\n")),

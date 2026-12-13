@@ -225,6 +225,69 @@ algorithm smc {
 
 At each outer step, each particle's inner SMC reweights its points to the new tolerance (which gives the particle's weight), then resamples and moves them; an MCMC move on $\theta$ brings a new inner SMC run through the tolerances so far. Choosing the tolerances adaptively costs only reweightings of the inner points.
 
+#### Integrating out by the Laplace approximation {#integrate-laplace}
+
+`integrate x with laplace()` integrates `x` out by the Laplace approximation, as INLA does for a latent Gaussian field [@rue2009approximate]. At each value of the other parameters $\theta$:
+
+- the mode $\hat{x}_\theta$ of $x$ given the data and $\theta$ is found by Newton's method;
+- the factor's value is $\log p(y, \hat{x}_\theta \mid \theta) + \frac{d}{2}\log 2\pi - \frac{1}{2}\log|H_\theta|$, where $H_\theta$ is the negative Hessian of the log density of $x$'s statements and the data reading $x$, at the mode.
+
+Properties:
+
+- **No random numbers.** The factor is a deterministic approximation of $p(y \mid \theta)$. It is exact when $x$ given $y$ and $\theta$ is Gaussian (Gaussian data with a linear predictor). Otherwise it has the Laplace approximation's error: for eight Poisson counts with log means $x_i \sim N(0, s)$ the error in $\log p(y \mid s)$ was 0.03 at $s \le 1$ and 0.1 at $s = 2$.
+- **Any algorithm on $\theta$.** MCMC, SMC and importance sampling all work, as do `maximise` (empirical Bayes) and `Laplace` on $\theta$. Gradient-based moves (`langevin`, `hmc`, `nuts`, …) work too: the factor's gradient in $\theta$ is exact, taken through the mode. It is $\partial \log p(y, \hat{x} \mid \theta)/\partial\theta$ (the mode moves, but the gradient in $x$ is zero there) minus $\frac{1}{2}\operatorname{tr}(H^{-1}\,dH/d\theta)$, the derivative of $\frac{1}{2}\log|H|$, where $dH/d\theta$ includes the mode's movement. ilike generates the third derivatives this needs for model statements, in one pass per group of columns (as for the Hessian, below) and per element of $\theta$, so its cost grows linearly with the field's length. A term written in C++ has no third derivatives, and the gradient is then refused.
+- **Cost.** Each new $\theta$ starts Newton's method from the current mode, so a move costs a few Newton steps. In one test, 2000 MCMC iterations on an 8-element field took 0.2 s.
+- **Settings:** `tolerance` (1e-8) and `max_iterations` (100) for Newton's method, and `sparse` (below).
+- **Large fields** (`sparse = auto`, the default above 200 elements; `true` or `false` to choose). The Hessian in $x$ is built exactly from its sparsity pattern, found once: each group of columns that share no row (three groups for an `rw1` field, five for `rw2`, whatever its length) comes from one pass of the generated second derivatives along the group's direction. A sparse Cholesky factor is then used. A soft sum-to-zero term, whose Hessian is dense, is handled as a rank-one part. For a 1000-element `rw2` smoother one evaluation took 0.1 s, against 1 s dense, with the same value.
+- **Second derivatives are needed.** A term reading $x$ without them (one written in C++ with only a gradient, or a vector distribution such as `mvt`) is refused, naming it. `laplace(hessian = differences)` asks for differences of the exact gradient instead.
+- **The latent field.** `move p = sample_path(x)` draws $x$ from $N(\hat{x}_\theta, H_\theta^{-1})$ at the chain's current $\theta$, so $x$ comes back with the chain. If `initial_values` do not give `x`, its first value is drawn the same way, at the starting $\theta$.
+- **Above 3000 elements** the covariance is not formed. `INLA`'s latent marginals use variances from selected inversion, and joint draws (`sample_path(x)`, `INLA(…, draws = …)`) come from the sparse Cholesky factor, keeping an exact constraint.
+
+```
+model {
+  s ~ gamma(2, 1)
+  for (i in 1:n) x[i] ~ norm(0, s)
+  for (i in 1:n) y[i] ~ pois(exp(x[i]))
+  integrate x with laplace()
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(s, 0.3))
+  move p = sample_path(x)
+  termination = iterations(10000)
+}
+```
+
+#### Structured priors for latent fields {#structured-priors}
+
+A latent field's prior can be written in one statement:
+
+| Prior | Meaning |
+|---|---|
+| `x ~ iid(s, n)` | `x[i] ~ norm(0, s)` |
+| `x ~ rw1(s, n)` | a first-order random walk: `x[i] ~ norm(x[i-1], s)` for $i \ge 2$ |
+| `x ~ rw2(s, n)` | a second-order random walk: `x[i] ~ norm(2 x[i-1] - x[i-2], s)` for $i \ge 3$ |
+| `x ~ ar1(rho, s, n)` | a stationary AR(1): `x[1] ~ norm(0, s/sqrt(1 - rho^2))`, `x[i] ~ norm(rho x[i-1], s)` |
+| `x ~ besag(E, s, n)` | the intrinsic model on a graph [@besag1991bayesian]: $\propto s^{-(n-c)} \exp(-\sum_{(a,b) \in E} (x_a - x_b)^2/(2s^2))$, with `E` a matrix of node pairs (data, one row per edge) and $c$ its number of connected parts |
+| `x ~ gmrf(Q, s)` | $N(0, s^2 Q^{-})$ for a precision `Q` given as data, possibly singular (its rank and pseudo-determinant are used) |
+
+`s` is a scale (a standard deviation of the increments, so the precision is $1/s^2$), as for every distribution in ilike, and `n` the length of `x`. The first four are lowered into the statements in their rows, so every algorithm has them, with generated gradients and second derivatives, moves on elements and `integrate x with laplace()`. `besag` and `gmrf` are distributions of the whole vector, with exact gradients and second derivatives; `besag` leaves out the constant generalised determinant of the graph, and an intrinsic `besag` or singular `gmrf` cannot be drawn from, so give `x` initial values.
+
+The random walks are intrinsic: their first element (two for `rw2`) has no distribution of its own, so the field's level is not identified (for `rw2`, its slope neither). That would confound the field with an intercept. By default (`constraint = soft`) a term keeps $\sum_i x_i$ near 0, $\sum_i x_i \sim N(0, 0.001\sqrt{n})$. `constraint = none` leaves it out. `constraint = exact` imposes $\sum_i x_i = 0$ exactly, as R-INLA does: it needs `integrate x with laplace()`, which finds the mode on the constraint and conditions the Gaussian approximation on it, so that `sample_path(x)` and `INLA`'s latent marginals keep it. The value is the integral against a point mass at $\sum_i x_i = 0$, the limit of the soft constraint (it differs from the soft constraint's value by about $-\log(0.001\sqrt{2\pi n})$, a constant, since the soft term is not normalised). For `rw2`, as in R-INLA, only the sum is constrained; the slope is left to the data.
+
+For example, a smoother of noisy data with its scale and level unknown, integrated by the Laplace approximation and run with `INLA` (section \@ref(inference-inla)):
+
+```
+model {
+  s ~ gamma(2, 4)
+  mu ~ norm(0, 5)
+  x ~ rw1(s, n)
+  for (i in 1:n) y[i] ~ norm(mu + x[i], 0.5)
+  integrate x with laplace()
+}
+```
+
+Large fields use sparse matrices in the Laplace approximation (section \@ref(integrate-laplace)). `besag` adds no constraint by default; `besag(E, s, n, constraint = exact)` imposes a sum of 0 over each connected part of the graph, in the same way as `rw1`'s exact constraint, with `E` the name of a matrix in the data. An exact constraint needs data in every connected part, so that the Gaussian approximation is proper on the constraint.
+
 #### Integrating out in closed form {#integrate-conjugate}
 
 Some variables can be integrated out exactly. `integrate u with conjugate` replaces `u`, and every term that reads it, by the closed form of their integral, so that `u` is no longer a parameter. This is what a collapsed mixture model needs, where the weights and the components' means are integrated out and only the allocations are left:
