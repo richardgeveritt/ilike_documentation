@@ -1,0 +1,193 @@
+# Choosing an algorithm {#choosing}
+
+ilike has many algorithms, and most models can be run with several of them. This chapter says which to try first for each kind of model or question, and why. The recommendations rest on runs made with ilike: where a comparison was measured, its result is given. Methods that are available but have not yet been compared with the alternatives in ilike are listed as alternatives rather than first choices (section \@ref(choosing-other)).
+
+Each recommendation names an example file that compiles with the installed package. The files are in the folder given by `system.file("extdata", package = "ilike")`; start from the one closest to your model.
+
+## Summary {#choosing-summary}
+
+| Model or question | First choice | Then try | Example |
+|---|---|---|---|
+| Smooth posterior, few parameters, no gradient | `metropolis(mvnorm_rw(…), adapt = scaled_am())` | Langevin with generated gradients | `lang_gaussian_posterior.ilike` |
+| Smooth posterior, many parameters (gradient generated from statements, or written) | `nuts(…, adapt = dual_averaging(until = …, mass = diagonal))` | MALA, `metropolis_hastings(langevin(…), adapt = precondition(…))` | `lang_nuts.ilike` |
+| Hierarchical model (a funnel) | Non-centred parameterisation, or integrate the lower level out; then NUTS | NUTS with `metric = hierarchical(…)`, `adapt = score_fit()` | `lang_nuts.ilike` |
+| Several modes | SMC with MCMC moves, annealing, `target = cess(0.9)` | Waste-free SMC | `lang_gaussian_posterior.ilike` (`smc`) |
+| Marginal likelihood (evidence) | The same SMC sampler | `Laplace(…, correct = TRUE)` for a smooth, single-mode posterior | `lang_gaussian_posterior.ilike` |
+| Latent Gaussian field | `integrate x with laplace()`, then `INLA(…, check = 1000)` | MCMC on the hyperparameters with `sample_path(x)` | `lang_inla.ilike`, `lang_smoother.ilike` |
+| States of a linear-Gaussian state-space model | `KF` | | `lang_ssm_one_line.ilike` |
+| States of a nonlinear state-space model | `PF` | `EnKF` for high-dimensional states | `lang_ssm_nonlinear.ilike` |
+| Parameters of a state-space model | PMMH: MCMC with `pf(…, correlated = crank_nicolson(sd = 0.2))` | SMC² for the evidence | `lang_algorithmic_pf.ilike` |
+| Parameters and states together | A PMMH move and `conditional_smc(x, path = backward)` | `averaged(…)` (MHAAR) | `lang_algorithmic_pf.ilike` |
+| A simulator with no likelihood | ABC-SMC with adaptive tolerances | Synthetic likelihood | `lang_abc_smc.ilike` |
+| An unnormalised likelihood (Ising, Potts) | `exchange(…)` | SAV, `normaliser = sav(…)` | `lang_model_ising.ilike` |
+| Discrete parameters | `gibbs(…)` on elements | `locally_balanced(…)` for binary fields | `lang_model_binomial.ilike`, `lang_model_ising.ilike` |
+| Clusters, or a varying number of parameters | `conditional_smc(z, sequence = split_merge())`; `birth_death(…)` | Annealed versions of both | `two_clusters.ilike` (the book's examples) |
+| Many observations | SGLD with control variates and a learnt mass, started at the mode | The thermostat `adaptive_langevin` | `lang_sgld.ilike` |
+| A mode, a maximum likelihood estimate | `maximise()` with `lbfgs` or `newton(…, line_search = true)` | Annealed SMC with `maximise()` for a global maximum | `lang_optimisation.ilike` |
+| A fast approximate posterior | `Laplace()` | | `lang_optimisation.ilike` |
+
+The rest of the chapter explains each line.
+
+## Smooth posteriors with few parameters {#choosing-rw}
+
+**First choice:** a random walk Metropolis move with adaptive Metropolis, `move m = metropolis(mvnorm_rw(theta, S), adapt = scaled_am())` (section \@ref(adaptive-mcmc)).
+
+A random walk needs only the value of the target, and its efficiency depends almost entirely on its covariance. `scaled_am` learns the posterior's covariance from the chain and scales it so that about a quarter of proposals are accepted, the optimum for a random walk in several dimensions. On a two-dimensional Gaussian with correlation 0.95, started with a covariance 100 times too large or too small, the acceptance rate was 0.009 or 0.91 without adaptation. With `scaled_am` it was 0.24, and the estimated covariance was within 5 to 8% of the truth. So you do not need to tune the proposal yourself: give a rough starting covariance (a diagonal of guesses of the posterior variances) and let it adapt. Discard the iterations while it adapts, or stop adaptation with `until` (section \@ref(adaptation-until)).
+
+The random walk's cost per effective sample grows roughly in proportion to the number of parameters. Beyond about ten parameters, a gradient-based move is usually better, if the gradient is cheap (next section).
+
+`multiple_try` (section \@ref(multiple-try)) helps when one evaluation of the target is cheap and the chain moves too rarely: with five tries it moved 45% of the time against 14% for a plain random walk.
+
+## Smooth posteriors with many parameters {#choosing-gradients}
+
+**First choice:** the No-U-Turn sampler, `move m = nuts([a, b, theta], step = 0.1, adapt = dual_averaging(until = iterations(1000), mass = diagonal))`. **Then try:** MALA with a learnt mass, `move m = metropolis_hastings(langevin(theta, S, 0.5), adapt = precondition(until = iterations(1000)))`.
+
+A move that follows the gradient of the log posterior proposes points far from the current one that are still likely to be accepted, so its efficiency falls much more slowly with the dimension than a random walk's. NUTS (section \@ref(nuts)) chooses the length of each trajectory itself, and with `dual_averaging` its step and a diagonal mass matrix are adapted during a warm-up, as in Stan, so it needs almost no tuning. On a ten-dimensional normal whose standard deviations ranged from 0.01 to 10, NUTS took about 800 leapfrog steps per iteration with only the step adapted, 11 with `mass = diagonal` and 5 with `mass = dense`. So a mass matrix matters more than the step. After warm-up, check `load_mcmc_diagnostics()` for divergences: they mean the sampler is missing a region of sharp curvature.
+
+MALA (`langevin`, section \@ref(langevin), one gradient per iteration) is cheaper per iteration and is a good choice when the posterior is close to Gaussian. On a logistic regression with a hand-written gradient, MALA's effective sample size per iteration was 4.5, 9 and 33 times the random walk's for 2, 10 and 50 parameters. `precondition` learns a diagonal mass from the gradients during the warm-up. With the mass near the posterior's variances, a step (`scale`) of about 0.5 suits.
+
+**Where the gradient comes from.** Factors written as model statements get their gradients generated (section \@ref(statement-gradients)). For speed, a gradient written by hand in C++ is best, then generated gradients, then reverse mode. Finite differences and forward mode cost one evaluation per parameter, which makes MALA slower than the random walk per second (0.4 to 0.6 times its effective samples per second for 10 or 50 parameters). So with no cheap gradient, stay with the adaptive random walk.
+
+The example `lang_nuts.ilike` runs both, NUTS and MALA, on the eight schools.
+
+## Hierarchical models {#choosing-hierarchical}
+
+In a hierarchical model the scale of the lower-level parameters depends on an upper-level one (for example $\theta_j \sim N(\mu, \tau)$), and the posterior is a funnel: no single step size suits both its neck (small $\tau$) and its mouth. Every sampler with a fixed step struggles in the neck. On a 20-dimensional funnel, plain NUTS gave a mean of 0.65 for a parameter whose posterior mean is 0.
+
+**First choice:** remove the funnel from the model.
+
+- Write the model **non-centred**: $\eta_j \sim N(0, 1)$, $\theta_j = \mu + \tau \eta_j$ as a deterministic node (section \@ref(deterministic-nodes)). The sampler then moves $\eta$, whose scale does not depend on $\tau$. `lang_nuts.ilike` does this for the eight schools.
+- Or **integrate the lower level out** when the model allows it: `integrate … with conjugate` (section \@ref(integrate-conjugate)), or `with laplace()` for a latent Gaussian field (section \@ref(choosing-latent-gaussian)).
+
+**Then try:** NUTS with a hierarchical metric that learns how the lower level's scale depends on the upper level, `nuts(…, metric = hierarchical(upper = [v], lower = [x], …), adapt = score_fit())` (section \@ref(hmc)). With the metric it learnt, NUTS was right on funnels where plain NUTS was not. Use it with `nuts`: with `hmc`'s fixed number of steps, two runs in six were lost while the metric was still poor.
+
+## Several modes {#choosing-multimodal}
+
+**First choice:** an SMC sampler with MCMC moves that anneals the likelihood from the prior to the posterior (sections \@ref(inference-smc) and \@ref(smc-sequence)):
+
+```
+algorithm smc {
+  move = metropolis(mvnorm_rw(theta, S), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  resampling = ess(0.5)
+  particles = 1000
+}
+```
+
+An MCMC chain stays near the mode it finds first, because to reach another it must cross a region of low probability. SMC starts from the prior, which covers every mode, and makes the target sharper gradually, so particles in each mode stay there as the modes separate. Their weights then give each mode its share of the probability. `target = cess(0.9)` chooses each next power so that the target changes by a fixed amount, and `smc_adapt = gaussian(2.38)` sets the moves' covariance from the particles, so the sampler adapts to the problem without tuning. The same move can be used in MCMC and in SMC, so an MCMC section becomes an SMC section by adding these settings (section \@ref(smc-from-mcmc)).
+
+With `waste_free_chains` (section \@ref(waste-free-smc)), waste-free SMC keeps every state of the moves instead of only the last. At equal cost, the standard deviation of the log evidence was 4 times smaller than standard SMC's. It needs moves that do not adapt (no `adapt = …`) and `termination = iterations(n)`.
+
+ilike has no parallel tempering.
+
+## Marginal likelihoods and model choice {#choosing-evidence}
+
+**First choice:** the SMC sampler of the previous section. `SMC_with_MCMC` returns the log evidence, and its estimate of the evidence itself is unbiased. Run it a few times with different seeds to see its variability. Waste-free SMC reduces that variability.
+
+- **A quick check.** For a smooth posterior with one mode, `Laplace(recipe, initial_values = …)` (section \@ref(inference-laplace)) gives the Laplace approximation to the log evidence in a few optimiser steps, and `correct = TRUE` corrects it by importance sampling (on a test model, a log evidence of −9.7179 against the exact −9.7164). The Gaussian is fitted on the unconstrained scale: for a variance parameter it was accurate for the log of the parameter (an error of 0.004) but not for the parameter itself (0.12).
+- **Data tempering.** `sequence = data(fraction, [0, 1])` adds the data points one at a time instead of raising the whole likelihood to a power (section \@ref(smc-sequence)). It also gives the evidence and the posterior after each part of the data.
+- **Choosing among nested models.** SMC with transformations moves from each model to the next and estimates every model's evidence in one run (section \@ref(tsmc)). On a galaxy-data mixture, splitting a component was the most accurate transformation, and fixed bridges were more reliable than an adaptive target when going down to smaller models.
+- **Unadjusted moves** (`unadjusted(…)`) in SMC carry a bias of the order of their step, which also affects the evidence. Use Metropolis–Hastings moves when the evidence matters.
+
+## Latent Gaussian fields {#choosing-latent-gaussian}
+
+**First choice:** integrate the field out by the Laplace approximation, `integrate x with laplace()` in the model (section \@ref(integrate-laplace)), and run `INLA(recipe, initial_values = …, theta_derivatives = "differences", check = 1000)` (section \@ref(inference-inla)).
+
+Models with a latent Gaussian field (a smooth trend, a spatial effect, random effects) and a few hyperparameters have one parameter per observation, and MCMC on all of them mixes slowly, because the field and its scale are strongly dependent. Integrating the field out leaves a posterior on the hyperparameters alone, a few dimensions. The Laplace approximation of the integral is exact when the data are Gaussian, and accurate in most other cases. INLA then gives the hyperparameters' posterior and the field's marginals without sampling: on the Poisson example `lang_inla.ilike` it took 0.24 s and matched a long MCMC run to within 5%. `check = 1000` checks the inner approximation by importance sampling at each design point, and `check_joint = 2000` checks the whole approximation. Use them: they show when the approximation is poor, as it was at the edges of the design in one Poisson example.
+
+**Then try:** MCMC (or NUTS) on the hyperparameters, with `move p = sample_path(x)` to draw the field back from the approximation at each iteration. With the field integrated out, the gradient through the mode is exact, so gradient-based moves work.
+
+## State-space models {#choosing-ssm}
+
+**The states, with the parameters known.**
+
+- **Linear and Gaussian:** the Kalman filter, `KF` (section \@ref(inference-kf)), is exact.
+- **Otherwise:** the particle filter, `PF` (section \@ref(inference-pf)). It agreed with the Kalman filter on every linear-Gaussian model tested. A transition proposal that looks at the next observation (section \@ref(transition-proposal)) needs fewer particles than the bootstrap filter when the observations are informative.
+- **High-dimensional states with Gaussian observations:** the ensemble Kalman filter, `EnKF` (section \@ref(inference-enkf)). A particle filter needs exponentially many particles as the state's dimension grows; the EnKF needs only an ensemble of moderate size, but it is exact only for linear-Gaussian models, and biased otherwise.
+
+**The parameters.** **First choice:** particle marginal Metropolis–Hastings (PMMH): MCMC on the parameters with the likelihood estimated by a particle filter, `factor filter = pf(inner, particles = N, correlated = crank_nicolson(sd = 0.2))` (sections \@ref(algorithmic-likelihood) and \@ref(algorithmic-pf)).
+
+The filter's estimate of the likelihood is noisy, and a chain whose current estimate happens to be high gets stuck. Correlating the estimates at the current and proposed parameters cancels much of the noise in their ratio. On an AR(1) model with 50 particles, the effective sample size of the parameter rose from 235 to 944 with correlation, and on a two-dimensional model from 57 to 579, for 1.35 to 1.7 times the time per iteration. A common rule for the number of particles is that the log of the likelihood estimate should have a standard deviation of about 1 to 1.5 near the posterior mean [@doucet2015efficient]; with correlated estimates fewer particles suffice. The correlated filter is not available with `parallel = TRUE` or with transitions written as functions.
+
+**Then try:** SMC² (section \@ref(smc-sequence)), an SMC sampler over the parameters that takes the observations in one at a time, each particle carrying its own filter. It gives the evidence, and the posterior after each observation. Its cost grows with the square of the series' length, so use `move_only_after_resampling = true` (section \@ref(moves-after-resampling)): on a test model this cut the time from about 110 s to 8 s with the same accuracy. With a Kalman filter in place of the particle filter, `kf(inner)`, a step is exact and cheap.
+
+**The parameters and the states together.** Use PMMH moves on the parameters together with `conditional_smc(x, particles = N, path = backward)` on the path (section \@ref(conditional-smc)), or `sample_path(x, path = backward)` after a PMMH move (section \@ref(sample-path)). Particle Gibbs on its own (a conditional SMC move on the states and a Gibbs move on the parameters) mixes slowly when the parameters and the states are strongly dependent: the lag-one autocorrelation of the parameter was about 0.89 whatever the number of particles. Backward sampling (or ancestor sampling, `path = ancestor_sampling`) halves the autocorrelation of the path compared with tracing the ancestors. The averaged move `averaged(…, latent = x, points = M)` (MHAAR, section \@ref(averaged-moves)) gave an effective sample size of 338 against 198 for particle Gibbs at four times the time.
+
+## Simulators without a likelihood {#choosing-sbi}
+
+**First choice:** ABC-SMC with adaptive tolerances (sections \@ref(sbi) and \@ref(abc-smc-lv)): an ABC likelihood whose tolerance is the variable of the SMC sequence, starting from `Inf`:
+
+```
+sequence = parameter(epsilon, [Inf, 0.05])
+target = ess(0.5)
+termination = stable(0.01, 3)
+```
+
+ABC replaces the likelihood by the probability that data simulated at the parameters are within a tolerance of the observed data (through summaries). ABC-MCMC needs a tolerance chosen in advance and a starting point where simulations come close to the data, and mixes slowly when the tolerance is small. ABC-SMC needs neither: it starts from the prior and lowers the tolerance as far as the simulations allow, stopping when it stops falling. It also estimates the ABC evidence. `lang_abc_smc.ilike` has both, ABC-SMC and ABC-MCMC.
+
+**Then try:** the synthetic likelihood, `sbi(sl(M), …)` (section \@ref(sl)), when the summaries are approximately Gaussian. It needs no tolerance, and fewer simulations per parameter value, but its Gaussian assumption biases the posterior when the summaries are not Gaussian: on a 4 × 4 Ising model, ABC gave a posterior mean of 0.363 and the synthetic likelihood 0.349, against the exact 0.365.
+
+## Unnormalised likelihoods {#choosing-unnormalised}
+
+For a model whose likelihood has an unknown normalising constant that depends on the parameters, such as an Ising or Potts field (section \@ref(unnormalised)):
+
+**First choice:** the exchange algorithm, `move b = exchange(norm_rw(beta, 1), transform = auto)` (section \@ref(exchange)). It is exact and needs one exact simulation from the model per iteration, in place of the constant.
+
+**Then try:** the single auxiliary variable method, `x ~ ising(…, normaliser = sav(points = M, at = …))`, which estimates the constant and works in any algorithm, SMC included. With one point it gave a posterior mean of 0.369 (exact 0.365) and with five 0.366, at 1.7 times the cost. Do not use the debiasing estimators (Taylor, roulette) for this: their estimates are often negative, and the chain spends long stretches on the wrong sign.
+
+## Discrete parameters and varying dimension {#choosing-discrete}
+
+**First choice:** Gibbs moves on the elements, `move m = gibbs(n)` (section \@ref(element-moves)). Each element is drawn from its full conditional, computed exactly from the terms that read it, so every move is accepted and costs one evaluation per possible value.
+
+- **Binary fields with many elements:** an informed proposal, `metropolis_hastings(locally_balanced(z))` (section \@ref(informed-discrete)), proposes the single-element changes that the posterior favours. On a 3 × 3 Ising model it moved 59% of the time with an error of 0.006 in 0.3 s. The unadjusted discrete Langevin proposal is biased.
+- **Clustering** (mixture allocations): single-site Gibbs moves a point at a time and cannot split a cluster, since a cluster of one point is unlikely. In ten dimensions, Gibbs never left a single cluster in 1000 sweeps. The split–merge move `conditional_smc(z, particles = N, sequence = split_merge())` (section \@ref(conditional-smc)) proposes the split of a whole cluster, and its annealed form splits at once (section \@ref(two-clusters)).
+- **A varying number of components:** reversible jump, `birth_death(k, [mu], points = 5)` (section \@ref(reversible-jump)), with `bridges` and a kernel for its annealed form when a new component drawn from its prior rarely suits the data.
+
+## Many observations {#choosing-big-data}
+
+When the likelihood has so many terms that each evaluation is costly, a move can use a gradient estimated from a random minibatch of `m` terms (`subsample = m`, section \@ref(adaptive-langevin)).
+
+**First choice:** stochastic gradient Langevin dynamics (SGLD) with control variates, started at the mode found by minibatch stochastic gradient descent:
+
+```
+algorithm find {
+  move f = sgd(theta, rate = 0.0005, decay = 0.6, subsample = m)
+  termination = iterations(2000)
+}
+algorithm sgld {
+  move s = unadjusted(langevin(theta, S, 0.1, subsample = m),
+                      adapt = [control_variate(centre = start), precondition(until = iterations(1000))])
+  termination = iterations(20000)
+}
+```
+
+run with `m = maximise(recipe, algorithm = "find", …)` then `MCMC(recipe, algorithm = "sgld", initial_values = m$average)` (`lang_sgld.ilike`).
+
+SGLD has no accept step, since an accept step would need the full likelihood, so it is biased. Plain SGLD's minibatch noise inflated the posterior variance by 47% in a test. Control variates estimate the gradient as its exact value at a fixed centre near the mode plus the minibatch's estimate of the difference, so the noise shrinks near the mode, and the variance was then within 1%. `precondition` learns the mass. Without it, on a posterior whose scales differed by a factor of 100, SGLD had an effective sample size of 11 in 20,000 iterations, against 3235 with it. Check SGLD against an exact method (MALA, `mala` in the example) on a subset of the data.
+
+**Then try:** the adaptive Langevin thermostat, `unadjusted(adaptive_langevin(theta, step = h, subsample = m))` (section \@ref(adaptive-langevin)), which removes the minibatch noise without the noise's size having to be known.
+
+## Optimisation and approximations {#choosing-optimisation}
+
+**A mode or a maximum likelihood estimate.** For an exact model, `move m = lbfgs(theta)` (gradients only) or `newton(theta, hessian = model, line_search = true)`, run with `maximise()` (sections \@ref(optimisers) and \@ref(inference-maximise)). Both converge in tens of steps. `factors = [likelihood names]` leaves out the prior, for the maximum likelihood. For a likelihood that is estimated, use `sgd` or `adam` with `gradient = spsa(…)`. When there may be several local maxima, an SMC section with annealing, run with `maximise()`, looks for the global one.
+
+**A fast approximate posterior.** `Laplace(recipe, initial_values = …)` is a Gaussian at the mode, on the unconstrained scale, with the log evidence (section \@ref(inference-laplace)). It is good for a smooth posterior with one mode and many observations, and a good starting point (and covariance) for MCMC. `correct = TRUE` weights its draws to the exact posterior.
+
+## Other methods {#choosing-other}
+
+These methods are available and tested for correctness in ilike, but have not yet been compared with the recommendations above on the problems they are meant for. They may well do better in some cases.
+
+- **Barker proposal** (`barker`, section \@ref(barker)): a gradient-based proposal that is more robust than MALA to a badly chosen step.
+- **Preconditioned Crank–Nicolson** (`pcn`, `pcn_mala`): for a parameter with a Gaussian prior in high dimension (a function), where its efficiency does not fall with the dimension.
+- **Elliptical slice sampling** (`elliptical`, section \@ref(elliptical)) and **slice sampling** (`slice`): no step to tune.
+- **Piecewise-deterministic samplers** (`zig_zag`, `bps`, `boomerang`, `local_bps`, section \@ref(pdmp)) and the **discrete-time bouncy samplers** (`bouncy`, section \@ref(bouncy)): non-reversible dynamics. Their automatic bounds can be exceeded, which the run counts; set `t_max` by hand in SMC.
+- **Hug and Hop** (section \@ref(hug-hop)): for posteriors concentrated near a lower-dimensional surface.
+- **Proximal MALA** (section \@ref(proximal-mala)): for a non-smooth prior such as the Laplace. It accepted 53% of proposals against MALA's 42%.
+- **Delayed rejection** (section \@ref(delayed-rejection)) and **multiple-try Metropolis** (section \@ref(multiple-try)).
+- **Iterative ensemble Kalman inversion** and **MFDS** (sections \@ref(inference-enki) and \@ref(inference-mfds)): fast approximate inference for inverse problems with Gaussian noise.
+
+## What ilike does not have {#choosing-missing}
+
+There is no parallel tempering (population MCMC), and no thermodynamic integration or power posteriors for the evidence: use SMC with annealing for both purposes.

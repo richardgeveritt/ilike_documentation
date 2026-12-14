@@ -15,6 +15,7 @@ The ilike language is specific to this package, so its syntax should be taken fr
 - [Models](https://richardgeveritt.github.io/ilike_documentation/models.html)
 - [State-space models](https://richardgeveritt.github.io/ilike_documentation/ssm.html)
 - [Inference algorithms](https://richardgeveritt.github.io/ilike_documentation/inference.html)
+- [Choosing an algorithm](https://richardgeveritt.github.io/ilike_documentation/choosing.html)
 - [Markov chain Monte Carlo](https://richardgeveritt.github.io/ilike_documentation/mcmc.html)
 - [Importance sampling and sequential Monte Carlo](https://richardgeveritt.github.io/ilike_documentation/smc.html)
 - [Writing functions](https://richardgeveritt.github.io/ilike_documentation/functions.html)

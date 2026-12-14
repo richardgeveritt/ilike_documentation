@@ -257,6 +257,20 @@ algorithm mcmc {
 }
 ```
 
+**Several variables integrated together.** `integrate [beta, x] with laplace()` integrates a list of variables out together. The latent field is then $z = (\beta, x)$: one mode, one Hessian (with the terms that link the variables, here the data's $\beta + x_i$) and one value. This is R-INLA's practice of putting the fixed effects into the latent field with the random effects. For example, an intercept beside a random walk with `constraint = exact`:
+
+```
+model {
+  s ~ gamma(2, 4)
+  beta ~ norm(0, 2)
+  x ~ rw1(s, n, constraint = exact)
+  for (i in 1:n) y[i] ~ norm(beta + x[i], 0.3)
+  integrate [beta, x] with laplace()
+}
+```
+
+Every variable's statements and every term reading any of them make the inner model. Each variable keeps its own constraint, exact or soft. When the data see two intrinsic fields only through their sum (as `y[i] ~ norm(x[i] + w[i], …)` with two random walks), their levels are identified only by the constraints; the sparse route cannot work then, so above 200 elements ilike uses the dense route (up to 3000 elements), and `laplace(sparse = true)` is refused. `sample_path([beta, x])` draws all of them together, and `INLA`'s latent marginals list each element with its variable. With Gaussian data the value equals the exact integral over $z$, on the dense and sparse routes. Everything a single variable has works for a list: the gradient in $\theta$ through the mode (so gradient moves on $\theta$), `INLA`'s simplified latent marginals and its checks. With Poisson data a list gives exactly what the same model gives with the variables written as one stacked vector.
+
 #### Structured priors for latent fields {#structured-priors}
 
 A latent field's prior can be written in one statement:
@@ -268,11 +282,26 @@ A latent field's prior can be written in one statement:
 | `x ~ rw2(s, n)` | a second-order random walk: `x[i] ~ norm(2 x[i-1] - x[i-2], s)` for $i \ge 3$ |
 | `x ~ ar1(rho, s, n)` | a stationary AR(1): `x[1] ~ norm(0, s/sqrt(1 - rho^2))`, `x[i] ~ norm(rho x[i-1], s)` |
 | `x ~ besag(E, s, n)` | the intrinsic model on a graph [@besag1991bayesian]: $\propto s^{-(n-c)} \exp(-\sum_{(a,b) \in E} (x_a - x_b)^2/(2s^2))$, with `E` a matrix of node pairs (data, one row per edge) and $c$ its number of connected parts |
+| `x ~ besag(E, s, n, scaled = true)` | the *scaled* Besag field: each connected part's Laplacian multiplied by its scaling, so that the field's marginal variances have geometric mean $s^2$ [@sorbye2014scaling]; an isolated node is $N(0, s^2)$ |
+| `x ~ bym2(E, s, phi, n)` | the BYM2 model of areal data [@riebler2016intuitive]: $x = s(\sqrt{1-\phi}\,v + \sqrt{\phi}\,u^{*})$, with $v \sim N(0, I)$ and $u^{*}$ the scaled Besag field; `s` is the sd of the total effect and `phi` the share of its variance that is spatially structured |
 | `x ~ gmrf(Q, s)` | $N(0, s^2 Q^{-})$ for a precision `Q` given as data, possibly singular (its rank and pseudo-determinant are used) |
 
 `s` is a scale (a standard deviation of the increments, so the precision is $1/s^2$), as for every distribution in ilike, and `n` the length of `x`. The first four are lowered into the statements in their rows, so every algorithm has them, with generated gradients and second derivatives, moves on elements and `integrate x with laplace()`. `besag` and `gmrf` are distributions of the whole vector, with exact gradients and second derivatives; `besag` leaves out the constant generalised determinant of the graph, and an intrinsic `besag` or singular `gmrf` cannot be drawn from, so give `x` initial values.
 
 The random walks are intrinsic: their first element (two for `rw2`) has no distribution of its own, so the field's level is not identified (for `rw2`, its slope neither). That would confound the field with an intercept. By default (`constraint = soft`) a term keeps $\sum_i x_i$ near 0, $\sum_i x_i \sim N(0, 0.001\sqrt{n})$. `constraint = none` leaves it out. `constraint = exact` imposes $\sum_i x_i = 0$ exactly, as R-INLA does: it needs `integrate x with laplace()`, which finds the mode on the constraint and conditions the Gaussian approximation on it, so that `sample_path(x)` and `INLA`'s latent marginals keep it. The value is the integral against a point mass at $\sum_i x_i = 0$, the limit of the soft constraint (it differs from the soft constraint's value by about $-\log(0.001\sqrt{2\pi n})$, a constant, since the soft term is not normalised). For `rw2`, as in R-INLA, only the sum is constrained; the slope is left to the data.
+
+**BYM2.** `x ~ bym2(E, s, phi, n, constraint = none | exact)` is lowered into two variables whose joint precision is sparse: the structured part `x_structured ~ besag(E, 1, n, scaled = true)` and `x[i] ~ norm(s*sqrt(phi)*x_structured[i], s*sqrt(1 - phi))`. `integrate x with laplace()` then integrates both together (section \@ref(integrate-laplace), several variables), and `INLA`'s latent marginals list `x` (the total effect) and `x_structured`. The scaling is computed once per graph, part by part, as R-INLA does for disconnected graphs [@freni2018note]: a part of two or more areas is scaled on its own, and an isolated area has no structured part to scale, so its `x_structured` is $N(0, 1)$. `constraint = exact` makes `x_structured` sum to 0 over each part of two or more areas (R-INLA always does; it needs `integrate … with laplace()`). Give `phi` a prior on $(0, 1)$: `phi ~ beta(1, 1)`, or the penalised-complexity prior of @riebler2016intuitive, `phi ~ pc_bym2_phi(E, n)` (R-INLA's default for BYM2). The PC prior shrinks $\phi$ towards 0, a field with no spatial structure: the distance $d(\phi) = \sqrt{2\,\mathrm{KLD}(\phi)}$ of BYM2 from that model, computed from the eigenvalues of the scaled structure (once per graph), is given an exponential prior whose rate makes $P(\phi < u) = \alpha$. `pc_bym2_phi(E, n)` uses R-INLA's $u = 0.5$, $\alpha = 2/3$, and `pc_bym2_phi(E, n, u, alpha)` sets them. On a connected graph the distance grows only like $\sqrt{-\log(1 - \phi)}$ near 1, so about 1% of the prior's mass sits within $10^{-10}$ of 1. The companion PC prior for `s`, $P(s > U) = \alpha$, is the exponential `s ~ exp(-log(alpha)/U)`. With Gaussian data the integrated value equals the exact integral, and on 64 areas with Poisson counts `INLA` (1.4 s) and MCMC on $(s, \phi)$ agreed: $s$ 0.669 and 0.668, $\phi$ 0.711 and 0.714. An areal model of counts with offsets:
+
+```
+model {
+  s ~ gamma(2, 2)
+  phi ~ beta(1, 1)
+  mu ~ norm(0, 2)
+  x ~ bym2(E, s, phi, n, constraint = exact)
+  for (i in 1:n) y[i] ~ pois(off[i] * exp(mu + x[i]))
+  integrate [mu, x] with laplace()
+}
+```
 
 For example, a smoother of noisy data with its scale and level unknown, integrated by the Laplace approximation and run with `INLA` (section \@ref(inference-inla)):
 

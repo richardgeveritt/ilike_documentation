@@ -3,7 +3,8 @@
 #   docs/llms.txt       an index: what ilike is, and a link to each chapter
 #   docs/llms-full.txt  the whole book, as one markdown file
 #   docs/llms-core.txt  the part needed to write ilike files (the language,
-#                       models and running inference chapters), as one file
+#                       models, running inference and choosing an algorithm
+#                       chapters), as one file
 #
 # GitHub Pages serves them next to the book, so assistants can fetch
 # https://richardgeveritt.github.io/ilike_documentation/llms-full.txt, and
@@ -18,7 +19,7 @@
 
 site = "https://richardgeveritt.github.io/ilike_documentation"
 output_dir = if (length(commandArgs(TRUE)) > 0) commandArgs(TRUE)[1] else "docs"
-core_chapters = c("index.Rmd", "language.Rmd", "models.Rmd", "inference.Rmd")
+core_chapters = c("index.Rmd", "language.Rmd", "models.Rmd", "inference.Rmd", "choosing.Rmd")
 
 yml = readLines("_bookdown.yml")
 chapters = trimws(strsplit(sub(".*\\[(.*)\\].*", "\\1", grep("^rmd_files:", yml, value = TRUE)), ",")[[1]])

@@ -62,6 +62,35 @@ The likelihood factors are raised to a power that changes along the schedule: ta
 
 When the prior is the importance proposal it cancels in the weights, so the prior's extra power ($\phi - 1$) is added as a factor of its own. With a `proposal` $q$ and no factors listed, every factor is annealed from $q$, $(\ldots)^{\phi} q^{1 - \phi}$; with `objective = posterior` or `whole_posterior` $q$'s power stops at 0 above 1, rather than turning negative. Run such a section with `maximise()` (section \@ref(optimisers)). On five normal observations with a $N(0, 0.5^2)$ prior and 500 particles, `annealing(power, [0, 1, 1000])` with `target = cess(0.9)` ended at the maximum likelihood estimate 1.26, and with `objective = posterior` at the posterior mode 0.70.
 
+### Level sets `level_set`
+
+```
+sequence = level_set(gamma, objective = posterior)
+target = ess(0.1)
+termination = stable(1e-6, 3)
+```
+
+The targets are the level sets of an objective, $p(\theta)\,1\{\ell(\theta) \geq \gamma\}$, with $\gamma$ rising: the cross-entropy method [@rubinstein2004cross] as an SMC sampler (adaptive multilevel splitting, @cerou2012sequential). $\ell$ is the log of the likelihood's factors (`objective = likelihood`, the default) or of the posterior's (`posterior`). At each step the particles below the new level are dropped, so with `target = ess(ρ)` the next level is the one the elite fraction $\rho$ of the particles reaches; the survivors are resampled and spread over the level set by the moves (which must be invariant for it, and use no gradient: random walks or independence proposals, refitted by `smc_adapt = gaussian(…)`). `termination = stable(threshold, k)` ends the run when the level has risen by less than `threshold` for `k` steps: the level set has closed on the maximum. The optional schedule, `level_set(gamma, [lower, upper])`, bounds the level (default $[-10^6, 10^6]$). Run such a section with `maximise()` (section \@ref(optimisers)). On an objective with a wide peak at $-3$ and a narrow one seven times higher at 4, with 200 particles and $\rho = 0.1$ it reached 4 exactly in 9 steps (0.13 s; five seeds of five); on a five-dimensional Rastrigin-type function with many local maxima it reached the global one, within $5 \times 10^{-10}$, in 41 steps (0.4 s).
+
+### Nested sampling `nested_sampling` {#nested-sampling}
+
+```
+sequence = nested_sampling(l)
+target = ess(0.37)
+termination = remaining(1e-4)
+```
+
+Nested sampling [@skilling2006nested] as an SMC sampler, in the form of @salomone2024unbiased. The targets are the prior restricted to the likelihood's level sets, $p(\theta)\,1\{f(y \mid \theta) > L_t\}$, with $L_t$ rising, as for `level_set(…)` above with `objective = likelihood`. The posterior is split into shells between successive levels. At each step the particles that fall below the new level are kept, each with the weight $P_{t-1} W f(y \mid \theta)$, where $P_{t-1}$ is the estimated prior mass above the previous level and $W$ the particle's normalised weight. The final generation is kept with $P_T W f(y \mid \theta)$. The sum of these weights estimates the evidence, and the kept particles of every step, with their weights, are a sample from the posterior.
+
+- `target = ess(α)` keeps the fraction $\alpha$ of the particles at each step (the adaptive form, ANS-SMC). $\alpha = e^{-1} \approx 0.37$ compresses the prior by the same amount per likelihood evaluation as the original nested sampling.
+- `termination = remaining(ε)` stops when the estimated share of the evidence still to come is at most $\varepsilon$. A nested-sampling (or level-set) section with an adaptive target must have a termination.
+- The moves must leave the restricted prior invariant and use no gradient (random walks or independence proposals, refitted by `smc_adapt = gaussian(…)`).
+- `SMC_with_MCMC` returns the estimate of the log evidence, with the attributes `nested_sample` (the weighted sample), `levels` and `log_prior_mass`. `nested_sampling_weights(result)` turns the sample into a data frame of the points, their log likelihoods, the steps they were kept at and their normalised weights.
+- *Every power of the likelihood.* `nested_sampling_weights(result, beta = c(1, 0.5))` gives, from the same run, the weights of the tempered posterior $p(\theta) f(y \mid \theta)^{\beta} / Z_\beta$ and the estimate of $\log Z_\beta$ (the attribute `log_evidence`) for each $\beta$. This is accurate for $\beta \leq 1$; above 1 the weight sits in the few points at the highest levels.
+- *An unbiased estimate.* `SMC_with_MCMC(…, unbiased = TRUE)` runs the adaptive sampler, then the sampler again on its levels, now fixed (NS-SMC). The second run's estimate of the evidence is unbiased, for about twice the cost; the first run's is the attribute `log_evidence_adaptive`. A schedule of levels and no `target` gives the fixed form directly.
+
+On five normal observations with a $N(0, 1)$ prior and 1000 particles, the log evidence was within 0.03 of the exact value (ten seeds: mean $-6.934$, standard deviation 0.029, against $-6.937$), in 11 steps (0.09 s). The posterior mean was 0.971 (exact 0.967), and at $\beta = 0.5$ the log evidence was $-3.845$ (exact $-3.847$). On the paper's spike-and-slab likelihood in ten dimensions, $0.1\,\phi_{0.1}(\theta) + 0.9\,\phi_{0.01}(\theta)$ on the uniform prior on $[-1, 1]^{10}$, nested sampling with 50 random-walk moves a step gave $0.78$, $1.17$ and $0.77 \times 10^{-3}$ with three seeds, against the exact $0.98 \times 10^{-3}$, while annealing gave $1.1 \times 10^{-4}$, an order too small: annealing fails on such "phase transitions", as the paper shows. With 10 moves a step nested sampling was about twice too large, from poor mixing in the level sets, as the paper also reports for MCMC moves with few particles.
+
 ### A parameter of the target `parameter`
 
 ```
@@ -230,8 +259,23 @@ An SMC sampler stops when it reaches the last value of its sequence. `terminatio
 
 - `stable(threshold, consecutive)`: stop when the parameter of the sequence changes by at most `threshold` for `consecutive` iterations in a row. This is useful with an adaptive target: for example, in ABC-SMC with adaptive tolerances, it may become practically impossible to reduce the tolerance past a certain point.
 - `always()`: stop at the first check.
+- `remaining(epsilon)`: nested sampling's rule (section \@ref(nested-sampling)), stop when the estimated share of the evidence still to come is at most `epsilon`.
 
 An SMC algorithm section may thus have two `termination` settings: `iterations(n)` (or `adaptive_iterations(…)`, section \@ref(mcmc-termination)) for the MCMC moves, and `stable(…)` for the sampler.
+
+## The estimator of the evidence {#evidence-estimator}
+
+`SMC_with_MCMC` and `IENKI` return an estimate of the log evidence. `estimator = …` in the algorithm section (or the argument of the same name) chooses it, with the same names for both:
+
+| `estimator` | SMC with MCMC moves | IENKI |
+|---|---|---|
+| `product` (default) | the product of each step's mean incremental weight | the same, from the ensemble's weights |
+| `path` | path sampling: the trapezoidal rule, over the annealing schedule, of the expected log likelihood [@zhou2016toward] | the same, from the ensemble |
+| `corrected_path` | `path` with its variance correction | the same |
+| `gaussian` | — | from the ensemble's Gaussian approximation |
+| `unbiased_gaussian` | — | its unbiased version |
+
+Path sampling uses $\log Z = \int_0^1 \mathbb{E}_{\pi_\phi}[\log f(y \mid \theta)]\, d\phi$ (with several annealed factors, each factor's log value integrated over its own power), estimated at each step from the particles' weights before and after the reweighting. It needs an annealing sequence. With a path estimator `SMC_with_MCMC` returns the path estimate, with the product estimate as the attribute `log_evidence_product`; the run then keeps whole particles at each step (it reads their factors), which is slower for exact models than the default. On five normal observations with 1000 particles and `target = ess(0.9)`, five seeds gave means of $-6.935$ (`product`), $-6.973$ (`path`) and $-6.918$ (`corrected_path`), against $-6.937$: the trapezoidal rule's error is mostly removed by the correction. A nested-sampling section's evidence is nested sampling's.
 
 ## Settings of the run
 
