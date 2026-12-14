@@ -1,4 +1,4 @@
-// Controlled SMC (TW5, dev/algorithms/state-space.md) on a model whose
+// Controlled SMC on a model whose
 // optimal policy is not log-quadratic: counts y_t ~ Poisson(exp(x_t)) of a
 // Gaussian AR(1) state x_t = 0.9 x_{t-1} + N(0, 0.3), x_0 ~ N(0, 1).
 

@@ -1,4 +1,4 @@
-// Exact observations of an SDE (SD3, dev/algorithms/state-space.md): the
+// Exact observations of an SDE: the
 // state (y, u) follows dx = A x dt + Sigma dW, and y, a data name, is
 // observed exactly at t = 0, 1, …, 5 while u is never observed. Written
 // [y, u] ~ sde(…): the variables that are data are the observed ones. At the
@@ -28,6 +28,15 @@ algorithm filter {
 algorithm bridges {
   particles = 200
   bridges = 4
+}
+
+// controlled SMC: the policy is over (y, u); at an observation time it
+// acts on u with y at the data. On this linear model one fit gives the
+// optimal policy, so every weight is the same and the estimate is exact
+algorithm controlled {
+  particles = 20
+  bridges = 4
+  twisting = controlled(iterations = 1)
 }
 
 cpp {

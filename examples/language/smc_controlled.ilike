@@ -1,4 +1,4 @@
-// Controlled SMC for a static target (TW-S3, dev/algorithms/smc.md; Heng,
+// Controlled SMC for a static target (Heng,
 // Bishop, Deligiannidis and Doucet's static examples): SMC() with
 // weighting = backward, an unadjusted Langevin forward kernel, a fixed
 // annealing schedule, and twisting = controlled(…): pilot runs fit a

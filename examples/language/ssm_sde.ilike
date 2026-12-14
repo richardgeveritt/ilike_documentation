@@ -1,11 +1,11 @@
-// A state that follows an SDE between observations (SD1,
-// dev/algorithms/state-space.md): x ~ sde(…) states
+// A state that follows an SDE between observations:
+// x ~ sde(…) states
 // dx = (A x + gamma(x)) dt + Sigma dW, and the algorithm's scheme = … says how
 // a step of length h (the ssm's time difference) is approximated:
 // euler_maruyama(), lie_trotter() (the default) or strang().
 // Here dx = (-x - x^3) dt + 0.7 dW, observed with N(0, 0.5) noise at
 // t = 0, 1, …, 5; the flow of dx/dt = -x^3 is x / sqrt(1 + 2 x^2 h).
-// bridges = 4 (SD2) makes each filter take four steps of the scheme per
+// bridges = 4 makes each filter take four steps of the scheme per
 // observation interval (h = 1/4), each step a generation of its own.
 
 data {
@@ -45,7 +45,7 @@ algorithm euler_maruyama {
 // needs the flow, its inverse and log-Jacobian.
 
 // Lie–Trotter and Euler–Maruyama steps are Gaussian, so the filter can be
-// twisted (TW5); with bridges, the policy has a step for every bridge step
+// twisted; with bridges, the policy has a step for every bridge step
 algorithm controlled {
   particles = 100
   bridges = 4
