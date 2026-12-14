@@ -40,6 +40,37 @@ Without a `proposal`, the prior is used, and then only simulation from the prior
 
 The MCMC moves of an SMC sampler are written as in chapter \@ref(mcmc). At each iteration, each particle is moved by running the MCMC for the number of iterations given by `termination = iterations(n)`. The option `smc_adapt` (section \@ref(smc-adaptor)) sets a move's proposal from the particles before each iteration.
 
+## Weighting a move: `SMC()` and `weighting` {#smc-weighting}
+
+`SMC()` runs an SMC sampler whichever way a moved particle is weighted, chosen by `weighting` in the algorithm section (or as an argument of `SMC()`):
+
+- `weighting = invariant`: the SMC sampler with MCMC moves above (what `SMC_with_MCMC()` runs). Each step reweights, resamples, then moves; a particle is weighted at its point before the move, which assumes that the moves leave the current target unchanged. That is exact for Metropolis–Hastings moves, and approximate for unadjusted ones (`unadjusted(…)`, whose bias is of the order of their step).
+- `weighting = backward` (or `backward(reverse)`): the sampler of @del2006sequential. Each particle is drawn from a *forward kernel* $K$ around a resampled particle, given by `kernel = …` instead of moves, and weighted by $\pi(x')\,L(x \mid x')/\{\pi(x)\,K(x' \mid x)\}$, where $x$ is the particle it was drawn from and the *backward kernel* $L$ is $K$ evaluated backwards. These weights are right for any $K$ with a density, so the evidence is unbiased even when $K$ does not leave the target unchanged, as for an unadjusted Langevin step, `kernel = langevin(theta, diag(2), 0.1)`. With a symmetric $K$, such as a random walk, the two kernel densities cancel and are not evaluated.
+- `weighting = marginal`: marginal SMC (what `SMC_marginal()` runs): drawn from $K$, weighted by the target over the mixture of $K$ around the whole previous generation, with its weights.
+
+With `weighting = backward`, moves may be written beside the kernel (section `rejuvenated` of the file below): after each resampling, each particle is moved by them at the current target, and the kernel then moves it on. The moves must leave the current target unchanged (Metropolis–Hastings moves, with `termination = iterations(n)`); the backward weight uses the moved particle as the point the kernel started from. This adds MCMC's mixing to the kernel's step: on the model below, with 200 particles, the variance of the logarithm of the evidence's estimate went from 0.009 to 0.006 (and over 800 runs of 20 particles the estimates averaged 0.996 times the exact value, standard error 0.009). With `weighting = marginal`, moves beside the kernel are refused: the mixture would have to be over the moved particles.
+
+Without `weighting`, a section with `kernel = …` is run as marginal SMC and one with moves as SMC with MCMC moves. The kernels available are `norm_rw(…)`, `mvnorm_rw(…)` and `langevin(…)`, with `smc_adapt = …` to tune them from the particles. The other settings (sequence, adaptive target, resampling, termination) are those of the rest of this chapter.
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/smc_backward.ilike"), sep = "\n")
+```
+
+On this model, 30 runs of 200 particles gave estimates of the evidence whose mean was 1.02 (standard error 0.03), 0.99 (0.02) and 1.01 (0.006) times the exact value for the random walk with `weighting = backward`, the Langevin kernel with `weighting = backward`, and the Langevin kernel with `weighting = marginal`. A forward kernel that moves far makes the backward weights vary a lot: with the random walk tuned to the whole covariance of the particles (`gaussian()` instead of `gaussian(c = 0.5)`) the estimates were still unbiased but their logarithm's variance was about 0.6 instead of 0.02. `SMC_with_MCMC()` and `SMC_marginal()` remain; each refuses a section whose `weighting` it does not run.
+
+### Controlled SMC {#smc-controlled}
+
+With `weighting = backward` and a fixed schedule, the forward kernel can be *twisted* as in controlled SMC [@heng2020controlled], the static-target counterpart of the twisted particle filters of section \@ref(controlled-smc). Pilot runs fit a policy $\psi_s(x) = \exp(-x^\top A_s x - b_s^\top x - c_s)$ for each move $s$; the run then draws each move from $K(x, \cdot)\,\psi_s(\cdot)$ (normalised), the particles are weighted beforehand by its normaliser $\int K(x, x')\,\psi_s(x')\,dx'$ (a look-ahead, added after the next target is chosen and before resampling), and the backward kernel stays the untwisted kernel evaluated backwards. The estimate of the evidence is that of the last run, unbiased for any policy.
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/smc_controlled.ilike"), sep = "\n")
+```
+
+- The kernel must have Gaussian moments: `langevin(…)` with an exact gradient (an unadjusted Langevin step at the current target) or a Gaussian random walk (`norm_rw`, `mvnorm_rw`).
+- `twisting = controlled(iterations = I)` makes $I$ pilot runs and fits before the run returned; `ess = e` stops earlier, as for the filter; `diagonal = true` fits a diagonal $A_s$ (for many variables). The fit is the incremental one of @heng2020controlled: each run multiplies the policy by a fit to its own weights.
+- Twisting needs a fixed schedule (no `target = …`): there is one policy step per move. It is not available with marginal weighting, with MCMC moves (`SMC_with_MCMC()`: an MCMC kernel cannot be twisted), or with rejuvenation moves beside the kernel; `iapf(…)` and `refine = "direct"` are for particle filters.
+- On the logistic regression above, with 400 particles, three fits lowered the variance of the log-evidence estimate from 0.042 to 0.018 (from 0.015 to 0.0047 with 1000 particles), and the estimates stayed unbiased. Each controlled run costs its pilot runs as well, so on this easy two-dimensional target the untwisted sampler with the same total number of particles does as well; the gains reported by @heng2020controlled are for harder targets in many dimensions.
+
 ## SMC sequence {#smc-sequence}
 
 `sequence` gives the sequence of target distributions $\pi_0, \ldots, \pi_T$ of an SMC sampler. (The sequence of a particle filter is given by its state-space model, chapter \@ref(ssm).) There are three kinds of sequence.

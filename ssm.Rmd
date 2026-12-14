@@ -112,6 +112,37 @@ template <class T> MatrixT<T> A(const ParametersT<T> &parameters)
 }
 ```
 
+### A state that follows an SDE {#sde}
+
+A state that evolves in continuous time, by a stochastic differential equation
+$$dx = (A x + \gamma(x))\,dt + \Sigma\,dW$$
+between the times of the measurements, is written `x ~ sde(…)` beside its initial distribution. The model states the SDE; how a step of it is approximated is a setting of the algorithm, `scheme = …`, so the same file can be run with different schemes:
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/ssm_sde.ilike"), sep = "\n")
+```
+
+- `linear` ($A$) and `diffusion` ($\Sigma$) are numbers, matrices or functions of the parameters, `arma::mat f(const Parameters &parameters)`; `nonlinear` ($\gamma$) is a function of the state, `arma::colvec f(const arma::colvec &x, const Parameters &parameters)`. At least one of `linear` and `nonlinear` is given.
+- The step $h$ is the time difference of `time = ssm(…)`: `time_step` divided by `predictions_per_update` and by `bridges`. Both take several steps of the scheme between measurements, in different ways. With `predictions_per_update = 4` the four steps are made inside one step of the filter, with no weighting or resampling between them. With `bridges = 4` in the algorithm section, each step is a step of the filter of its own: its particles are weighted (by nothing but the proposal's correction, since there is no measurement), resampled when the resampling rule says so, and stored, and the measurements are evaluated only at the observation times. Between observations the index variable keeps the last observation's index, and the time variable advances by each step. `bridges` works with any transition model.
+- `scheme = euler_maruyama()` steps $x + h(Ax + \gamma(x))$ plus Gaussian noise with covariance $h\Sigma\Sigma^\top$.
+- `scheme = lie_trotter()`, the default, is a splitting scheme [@huang2025diffusions]: it follows the flow $\Gamma_h$ of $dx/dt = \gamma(x)$ for time $h$, then takes the exact step of the linear SDE $dx = Ax\,dt + \Sigma\,dW$ (an Ornstein–Uhlenbeck process): $x' \sim N(e^{Ah}\Gamma_h(x), C(h))$ with $C(h) = \int_0^h e^{As}\Sigma\Sigma^\top e^{A^\top s}ds$. The flow is the user's `flow = cpp::f`, `arma::colvec f(const arma::colvec &x, double h, const Parameters &parameters)`, when it is given; otherwise it is computed by the Runge–Kutta method with `lie_trotter(flow_steps = 10)` sub-steps.
+- `scheme = strang()` is the symmetric splitting: half the flow, the exact linear step, half the flow. Its transition density needs the flow's inverse, `inverse_flow` (the same form as `flow`), and the log of the determinant of the flow's Jacobian, `log_jacobian`, `double f(const arma::colvec &x, double h, const Parameters &parameters)`.
+- With no nonlinear part, Lie–Trotter is exact. Splitting schemes are much more accurate than Euler–Maruyama at large steps: for the model above with one step between measurements, the log-likelihood estimates were −5.49 (Lie–Trotter) and −5.27 (Strang), against −6.70 (Euler–Maruyama), with all three within 0.02 of −5.35 at 16 steps.
+- Euler–Maruyama and Lie–Trotter steps are Gaussian, so a filter with one prediction per update can use `lookahead = predictive_mean()` and `twisting = controlled(…)` (section \@ref(controlled-smc)). With `bridges`, twisting fits a policy for every step of the filter, bridge steps included [@huang2025diffusions]. For the model above, with 100 particles and four bridges, `twisting = controlled(iterations = 2)` gave a log-likelihood estimate whose variance was 0.00003, against 0.010 for the bootstrap filter, at about ten times the cost. A look-ahead of the user's or `predictive_mean()` is not available with `bridges` (it looks to the next observation, not to the next step), nor are runs conditional on a path, correlated filters and SMC$^2$.
+
+### Exact observations of an SDE {#sde-exact}
+
+When some components of an SDE's state are observed exactly, with no measurement noise, they are written as data in the state: `[y, u] ~ sde(…)`, where `y` is a data name and `u` is not. The state is the stack $(y, u)$. At the observation times `y` is its data; between them, at bridge steps, it is latent like `u`. `y ~ sde(…)`, with `y` data, observes the whole state.
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/ssm_sde_exact.ilike"), sep = "\n")
+```
+
+- At the first time, `y` is the first data and `u` is drawn from its own initial distribution (`y` has none).
+- At a step that lands on an observation time, the filter sets `y` to the data and draws `u` from its Gaussian distribution under the step conditional on that value. The particle's weight is then the density of the data under the step, $N(y_t; m_y, S_{yy})$, where $m$ and $S$ are the step's mean and covariance [@huang2025diffusions]. No measurement factor is needed. Noisy observations are written as before, with a measurement factor on a latent state.
+- With one step per interval and the whole state observed, every particle is the data, so the estimate is the exact likelihood of the scheme's model.
+- It needs a Gaussian step: `scheme = lie_trotter()` or `euler_maruyama()` (not `strang()`), and one prediction per update (use `bridges` for steps between observations). It is not yet available with twisting, a look-ahead, or a transition proposal of the user's.
+
 ### A state of several variables {#several-transitions}
 
 A state made of several variables can have one transition statement for each, each variable with its own prior on its initial value:
@@ -144,3 +175,35 @@ cat(readLines("examples/language/ssm_guided.ilike"), sep = "\n")
 - `log` evaluates the log density of the proposal: `double f(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)`.
 
 A particle filter with a transition proposal evaluates the transition model's density in its weights, so the transition model must then have `log` (or be one of the built-in transitions).
+
+## The auxiliary particle filter {#apf}
+
+In the auxiliary particle filter of @pitt1999filtering, particles are resampled at time $t$ with weights that already take account of the next measurement $y_{t+1}$, so that the particles likely to explain it are the ones carried forward. It is given in the algorithm section by `lookahead`, a function $\log H_t(x_t)$ that approximates $\log p(y_{t+1} \mid x_t)$:
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/ssm_apf.ilike"), sep = "\n")
+```
+
+- `lookahead` has a measurement's arguments, `double f(const Parameters &parameters, const Data &data)` in C++, where `parameters` holds $x_t$ and the parameters, and `data` holds the data of the *next* time, $t + 1$ (`data["y"][0]` is $y_{t+1}$). It is not evaluated at the last time.
+- Following @johansen2008note, ilike treats $H_t$ as a factor of the filter's target at time $t$ only: the weight of a particle at time $t$ gains $\log H_t(x_t) - \log H_{t-1}(x_{t-1})$, where $x_{t-1}$ is the particle's ancestor. So the resampling after time $t$ uses the auxiliary weights, and since $H$ is not used at the last time, the estimate of the likelihood is still unbiased for any $H$, so the filter can be used in particle marginal Metropolis–Hastings as before.
+- `lookahead = predictive_mean()` is the look-ahead of @pitt1999filtering built in: the measurements' density at $y_{t+1}$, evaluated at the mean of the transition from $x_t$. It needs a Gaussian transition model (`linear_gaussian` or `nonlinear_gaussian`, with numbers or functions), one prediction per update, and measurements that do not read the previous state. A measurement written as a function sees the data of time $t + 1$ but the parameters of time $t$ (the index variable is still $t$).
+- `lookahead` can be combined with any transition proposal. With $H_t = p(y_{t+1} \mid x_t)$ and the proposal $p(x_t \mid x_{t-1}, y_t)$, as above, the filter is the *fully adapted* auxiliary particle filter. For this model, with 10 particles, the variance of the log-likelihood estimate over 400 runs was 0.064, against 0.179 for the bootstrap filter, and the estimates of the likelihood averaged 1.007 times the exact value (standard error 0.012).
+- The weighted particles that ilike stores at a time $t$ before the last approximate the filtering distribution multiplied by $H_t$, not the filtering distribution itself, and the running estimate at time $t$ is that of $p(y_{0:t})$ multiplied by the mean of $H_t$. The final ones are the usual ones.
+- A look-ahead is not available with `correlated = crank_nicolson(…)` (which needs the bootstrap filter), in SMC$^2$, or in conditional runs and backward sampling (particle Gibbs); ilike stops with a message in these cases.
+
+## Controlled SMC and the iterated auxiliary particle filter {#controlled-smc}
+
+The best look-ahead is not $p(y_{t+1} \mid x_t)$ but $p(y_{t+1:T} \mid x_t)$, all the future observations. With it, and with the proposals it implies, every weight is the same and the estimate of the likelihood is exact. Controlled SMC [@heng2020controlled] and the iterated auxiliary particle filter [@guarniero2017iterated] approximate it by running the filter several times. After each run, a *policy* $\psi_t(x_t)$ is fitted, backwards in time, to the run's particles, and the next run is *twisted* by it: the transitions are drawn from $f(x_t \mid x_{t-1})\, \psi_t(x_t)$ (normalised), the first state from $\mu(x_0)\, \psi_0(x_0)$, and the look-ahead is $\int f(x_{t+1} \mid x_t)\, \psi_{t+1}(x_{t+1})\, dx_{t+1}$. The estimate returned is that of a final run, so it is unbiased for any policy, and the filter can be used in particle marginal Metropolis–Hastings. The policy is fitted afresh for each value of the parameters, from runs at that value only, which keeps the chain exact.
+
+It is given in the algorithm section by `twisting`:
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/ssm_csmc.ilike"), sep = "\n")
+```
+
+- In ilike $-\log \psi_t(x) = x^\top A_t x + b_t^\top x + c_t$, so twisting a Gaussian transition gives a Gaussian. The transition must be `linear_gaussian` or `nonlinear_gaussian`, and the state's prior a built-in `norm` or `mvnorm`; the state is one variable (a vector if needed). The coefficients are fitted by least squares on the particles' quadratic features.
+- `twisting = controlled(iterations = I)` makes $I$ pilot runs, each followed by a fit, then the run returned (so $I + 1$ runs). `refine = "incremental"` (the default, as in @heng2020controlled) multiplies the policy by a fit to the last run's weights; `refine = "direct"` refits the policy to the measurements, as @guarniero2017iterated and @huang2025diffusions do. `controlled(iterations = I, ess = 0.9)` stops earlier, when the smallest effective sample size over time, as a share of the particles, reaches 0.9 or stops improving.
+- `twisting = iapf(k = 3, tau = 0.5)` uses the stopping rule of @guarniero2017iterated: it stops when the relative standard deviation of the last $k + 1$ estimates is below `tau`, and doubles the number of particles when those estimates, made with the same number, are not increasing (at most `max_iterations` fits).
+- On a linear-Gaussian model the fitted policy is exact after one fit, so the estimate is the exact likelihood, as the Kalman filter's. On the model above (Poisson counts), with 50 particles and three fits (four runs), 200 estimates of the log-likelihood had a variance of 0.0018, against 0.040 for the bootstrap filter with 200 particles, and their exponentials averaged 1.001 times a reference estimate (standard error 0.003). A twisted run costs more than a bootstrap run with the same particles (here 3.3 times the time, from the Gaussian algebra at each particle), so at equal time the gain was about seven-fold. `iapf(k = 2, tau = 0.5)` gave a variance of 0.0012.
+- The weighted particles stored at times before the last approximate the filtering distribution multiplied by the look-ahead; the loaded output has a column `FilteringLogWeight` with the filtering weights.
+- Not available with a transition proposal, a proposal for the first state or a look-ahead of its own (the policy gives them), with `correlated = crank_nicolson(…)`, in SMC$^2$, in conditional runs, or with more than one prediction per update.

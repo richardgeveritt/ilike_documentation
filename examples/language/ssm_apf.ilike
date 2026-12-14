@@ -1,0 +1,48 @@
+// the model of ssm.ilike, filtered by the fully adapted auxiliary particle
+// filter: a look-ahead p(y_{t+1} | x_t) and the proposal p(x_t | x_{t-1}, y_t)
+
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(0.9, 0.5)
+  factor obs = linear_gaussian(y, x, 1, 1)
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm bootstrap {
+  particles = 100
+}
+
+algorithm adapted {
+  particles = 100
+  lookahead = cpp::predictive
+  transition_proposal = density(simulate = cpp::simulate_adapted, log = cpp::log_adapted)
+}
+
+cpp {
+// log p(y_{t+1} | x_t) = log N(y_{t+1}; 0.9 x_t, 0.5 + 1): data holds the
+// measurement of the next time, t + 1
+double predictive(const Parameters &parameters, const Data &data)
+{
+  return dnorm(data["y"][0], 0.9*parameters["x"][0], sqrt(1.5));
+}
+
+// p(x_t | x_{t-1}, y_t) = N(m, v), v = 1/(1/0.5 + 1/1), m = v (0.9 x_{t-1}/0.5 + y_t)
+Parameters simulate_adapted(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+{
+  double v = 1.0/(1.0/0.5 + 1.0);
+  double m = v*(0.9*parameters["x"][0]/0.5 + data["y"][0]);
+  return Parameters("x", rnorm(rng, m, sqrt(v)));
+}
+
+double log_adapted(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)
+{
+  double v = 1.0/(1.0/0.5 + 1.0);
+  double m = v*(0.9*parameters["x"][0]/0.5 + data["y"][0]);
+  return dnorm(proposed_parameters["x"][0], m, sqrt(v));
+}
+}
