@@ -207,6 +207,8 @@ head(sir_cwna_model)
 
 - `ISESS` is the estimated effective sample size of the particles at the given target distribution;
 
+- `ParetoK` is the Pareto $\hat{k}$ of the weights at the given target distribution [@vehtari2024pareto]: the shape of a generalised Pareto distribution fitted to the largest weights. Below 0.5 the weights are well behaved; above 0.7 their tail is too heavy for the estimates from them to be reliable, even when the ESS looks adequate. It is `-Inf` when the largest weights are all equal, as they are when every weight is the same;
+
 - `TargetParameters` is a string giving the parameters of the target distribution;
 
 - `Iteration` is the iteration of the of an MCMC algorithm used within the SMC algorithm. When no MCMC iterations are used, this will be equal to `1`;

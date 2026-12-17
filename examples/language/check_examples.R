@@ -26,10 +26,34 @@ run = list(
                                    PF(r, algorithm = "guided", results_path = out, results_name = "guided", seed = 1) },
   mfds.ilike = function(r) MFDS(r, results_path = out, results_name = "mfds", seed = 1),
   tsmc.ilike = function(r) SMC_with_MCMC(r, results_path = out, results_name = "tsmc", seed = 1),
+  dc_smc.ilike = function(r) { SMC(r, algorithm = "dc_sir", number_of_particles = 100, seed = 1)
+                               SMC(r, algorithm = "dc_smc", number_of_particles = 100, results_path = out,
+                                   results_name = "dc_smc", seed = 1)
+                               SMC(r, algorithm = "dc_nodes", number_of_particles = 100, seed = 1)
+                               print(dc_tree(r, "dc_automatic")) },
+  smc_rounds.ilike = function(r) SMC_with_MCMC(r, algorithm = "rounds", number_of_particles = 100, results_path = out,
+                                               results_name = "smc_rounds", seed = 1),
+  dc_pmmh.ilike = function(r) MCMC(r, results_path = out, results_name = "dc_pmmh", seed = 1,
+                                   initial_values = list(list(tau = 1, mu0 = -2))),
+  finite_state.ilike = function(r) MCMC(r, results_path = out, results_name = "finite_state", seed = 1,
+                                        initial_values = list(list(p = 0.5))),
+  energy_score.ilike = function(r) { MCMC(r, algorithm = "mcmc", results_path = out, results_name = "energy_score", seed = 1,
+                                           initial_values = list(list(theta = 2)))
+                                      SMC_with_MCMC(r, algorithm = "smc", results_path = out, results_name = "energy_score_smc", seed = 1) },
+  energy_score_gradient.ilike = function(r) MCMC(r, algorithm = "mala", results_path = out, results_name = "energy_gradient",
+                                                 seed = 1, initial_values = list(list(theta = 2))),
+  prequential.ilike = function(r) SMC_with_MCMC(r, results_path = out, results_name = "prequential", seed = 1),
+  pro.ilike = function(r) MCMC(r, results_path = out, results_name = "pro", seed = 1,
+                               initial_values = list(list(mu = c(-1, -0.5, 0.5, 1)))),
+  wasserstein_abc.ilike = function(r) SMC_with_MCMC(r, results_path = out, results_name = "wasserstein_abc", seed = 1),
+  pro_regression.ilike = function(r) MCMC(r, results_path = out, results_name = "pro_regression", seed = 1),
+  gibbs_loss.ilike = function(r) MCMC(r, results_path = out, results_name = "gibbs_loss", seed = 1,
+                                      initial_values = list(list(theta = 2))),
+  finite_state_inner.ilike = NULL,  # (compiled only: its data and p come from finite_state.ilike)
   ssm_inner.ilike = NULL  # (compiled only: its data and a come from pmmh.ilike)
 )
 files = list.files(".", pattern = "\\.ilike$")
-missing = setdiff(files, c(names(run), "ssm_inner.ilike"))
+missing = setdiff(files, c(names(run), "ssm_inner.ilike", "finite_state_inner.ilike"))
 if (length(missing) > 0) stop("no run given for: ", paste(missing, collapse = ", "))
 for (f in files)
 {

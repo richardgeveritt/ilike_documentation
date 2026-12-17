@@ -297,6 +297,7 @@ model {
   factor lik = cpp::log_likelihood                      // a likelihood written in C++
   factor sim = sbi(sl(100), simulate = cpp::simulate_y, data = y)   // a simulation-based likelihood
   factor filter = pf(inner)                             // the likelihood estimated by a particle filter
+  factor coin = bernoulli_factory(flip = cpp::flip, log_bound = cpp::log_bound)  // a likelihood known only as coin flips (MCMC chapter)
 }
 ```
 
@@ -426,6 +427,8 @@ There are several ways of writing factors, and they can be mixed in one model:
 
 State-space models, which involve a time index and a transition model, are described in chapter "State-space models".
 
+**Surrogates.** A statement `surrogate s = …`, with anything that could follow `factor s = …` (a function, a particle filter, a simulation-based likelihood), makes a cheap approximation to a likelihood that is *not* part of the model: it changes neither the posterior nor the evidence. MCMC moves use it to screen proposals before evaluating the expensive factors (delayed acceptance, section "Delayed acceptance `screen`").
+
 **Factor names.** Every factor has a name, used to refer to it elsewhere (for example, to say which factors an MCMC move needs to evaluate: section "Selecting factors"). The name is given in the statement (`factor lik = …`), or comes from the statement's variable (the factor of `y[i] ~ …` is called `y`), as described below.
 
 ## Model statements
@@ -477,7 +480,7 @@ for (i in 1:n)
     y[i, j] ~ norm(mu[j], sigma)
 ```
 
-The bounds of a loop may be numbers, constants, or expressions of them (`for (k in 1:(K - 1))`).
+The bounds of a loop may be numbers, constants, or expressions of them (`for (k in 1:(K - 1))`). They may also be the size of data given as values, `length(y)`, `nrow(y)` or `ncol(y)`. In a loop whose statements are all observations of data (`y[i] ~ …`), terms of a factor (`factor g += …`) or deterministic nodes, and which reads no parameter by the loop's index, that size is read from the data when the model runs: the same compiled model then takes more or fewer observations, as when `tune_rate` scores one test observation at a time or a run is continued with new data. Elsewhere (a loop over a parameter's elements, `theta[i] ~ …`, or one that reads `theta[i]`) the size is fixed when compiling, since the parameter's size is, and data of another size are refused there.
 
 **Names.** A name in a statement is one of: a loop index; a constant (section "Constants"); a data variable (section "Data"); a deterministic node; or, otherwise, a parameter. So in the schools model, `y` and `s` are data, `J` is a constant, `j` is a loop index, and `mu`, `tau` and `theta` are parameters. A parameter that has no `~` statement in the file is still a parameter: its prior must then be given in another way, by a `prior` statement (section "Priors and likelihoods written as functions") or in another file.
 
@@ -524,6 +527,39 @@ The distributions of model statements are named as in R, without the `d`, `r`, `
 R has no inverse gamma, half or location–scale t distributions; for these, ilike follows the usual conventions: the density of `invgamma(a, b)` is $b^a x^{-a-1} e^{-b/x} / \Gamma(a)$; `t(df, m, s)` is $m + s T$ with $T$ a standard t on `df` degrees of freedom (R's `dt` is the case $m = 0$, $s = 1$); and the half distributions are those of $\lvert x \rvert$ for the zero-centred distribution, on $x \geq 0$. The half distributions and `cauchy` are common priors for scale parameters in hierarchical models, `t` for robust regression.
 
 `mvnorm`, `mvt`, `dirichlet` and `multinom` apply to a whole vector, and `wishart`, `invwishart` and `lkj` to a whole matrix, written without an index (`beta ~ mvnorm(m, S)`, `Sigma ~ invwishart(5, S0)`); their vector and matrix arguments are variables, constants, numbers, or vector expressions as described in the next section (e.g. `y ~ mvnorm(m + X %*% beta, S)`). A row of a matrix, written with an empty second index, `x[e, ]`, may be the target of `mvnorm`, `mvt`, `dirichlet` or `multinom` and one of their vector arguments: `for (k in 1:K) theta[k, ] ~ dirichlet(beta)` gives `theta` a Dirichlet vector in each row, and `for (i in 1:n) y[i] ~ categorical(theta[z[i], ])` reads the row of the allocation. A row is a vector only there and in vector expressions (below); `gibbs` and the automatic transforms of `nuts` and `hmc` are not available yet for a variable written by Dirichlet rows, which random-walk moves or integration in closed form (below) handle. A parameter with `negbinom`, `geom`, `categorical` or `multinom` is discrete (`categorical` elements can be moved by `gibbs`, which uses the K categories). Moves on a Dirichlet, Wishart, inverse Wishart or LKJ parameter must respect its constraints (the simplex, positive definiteness, a unit diagonal): `nuts` and `hmc` move them on an unconstrained scale (the transforms `simplex`, `cov` and `corr`, chosen automatically, section "Moving on a transformed scale"), `gibbs` draws a Dirichlet parameter where it applies, and a random walk that leaves the constraints is simply rejected. The gradients of the Wishart, inverse Wishart and LKJ densities with respect to their arguments (as opposed to the matrix itself) are not available. Each of these distributions can be used for data and for parameters; a parameter with `pois`, `bern` or `binom` is discrete, and is moved by the moves of section "Moves on elements".
+
+### Spectral (Whittle) likelihoods
+
+A stationary Gaussian series can be modelled through its spectral density instead of its covariance matrix. The Whittle likelihood [@whittle1953estimation] compares the periodogram of the data, $I_k = \lvert \sum_{t=1}^n y_t e^{-i\omega_k t} \rvert^2 / (2\pi n)$ at the Fourier frequencies $\omega_k = 2\pi k/n$, with the model's spectral density $f$ on $(-\pi, \pi]$ (whose integral is the variance): each ordinate is approximately exponential with mean $f(\omega_k)$, independently of the others. The periodogram costs one fast Fourier transform, and each evaluation is then $O(n)$, against $O(n^3)$ for the exact Gaussian likelihood (or $O(n d^3)$ for a Kalman filter with a state of dimension $d$); the approximation's error in the log-likelihood stays bounded as $n$ grows, so it is accurate for long series.
+
+- `y ~ whittle(ar_spectrum(phi, s2))` and `y ~ whittle(arma_spectrum(phi, theta, s2))`: `y` is the series itself (data, written whole), an AR(p) or ARMA(p, q) process $y_t = \sum_j \phi_j y_{t-j} + \epsilon_t + \sum_j \theta_j \epsilon_{t-j}$ with innovation variance `s2`; `phi` and `theta` are numbers or vectors. Its value is the Whittle approximation of the Gaussian log-likelihood, $-\frac{n}{2}\log 2\pi - \sum_k c_k [\log 2\pi f(\omega_k) + I_k/f(\omega_k)]$ over $k = 1, \ldots, \lfloor n/2 \rfloor$ ($c_k = 1/2$ at $k = n/2$, else 1). The zero frequency is left out, so the mean of `y` does not matter. The periodogram is computed once and kept between evaluations.
+- `y ~ whittle(spectrum, mean = mu)` (or `whittle(spectrum, mu)`), with any of the spectra here: the series has mean `mu`, and the zero frequency is kept, with ordinate $I_0 = n(\bar y - \mu)^2/(2\pi)$ and weight 1/2. This is the Whittle approximation over all $n$ Fourier frequencies of $y - \mu$, $-\frac{n}{2}\log 2\pi - \frac{1}{2}\sum_{k=0}^{n-1}[\log 2\pi f(\omega_k) + I_k/f(\omega_k)]$; the other ordinates do not depend on `mu`, so the mean is informed by the sample mean, with variance $2\pi f(0)/n$. Gradients in `mu` are available.
+- `y ~ whittle(sde_spectrum(linear = A, diffusion = Sigma, observe = H, noise = R, time_step = dt))`: `y` is $y_k = H x(k\,\Delta t) + e_k$, $e_k \sim N(0, R)$, where $dx = A x\,dt + \Sigma\,dW$ is a stable linear SDE, observed every $\Delta t$ (`noise` is 0 and `time_step` 1 by default; the arguments may be given in that order without names). The spectrum is that of the sampled series, exact (aliasing included): with $\Phi = e^{A\Delta t}$ and $Q$ the covariance of the exact step, $f(\omega) = \frac{1}{2\pi}[H (I - \Phi e^{-i\omega})^{-1} Q (I - \Phi e^{-i\omega})^{-*} H' + R]$, computed from one eigendecomposition. A nonlinear SDE that stays near a stable equilibrium $x^*$ can be described by its linearisation, with `A` the Jacobian of its drift at $x^*$ [@maybank2017fast]; it is often better to take $x^*$ as a parameter and compute the parameters it determines from it, as that paper does. The likelihood is zero where the SDE is not stable. Its gradient in every argument (the elements of `A`, `Sigma`, `H`, `R`, and `dt`) is exact, computed in reverse through the spectrum and the matrix exponential; it costs about as much as one more evaluation.
+- Several series observed together: `Y ~ whittle(sde_spectrum(…))` with `Y` a matrix of one row per time and one column per series, and `observe` a matrix of one row per series (and one column per element of the state), for example `observe = [[1, 0], [0, 1]]` for both elements of a two-dimensional state. `noise` is then a variance for every series, one variance per series (a vector), or their covariance matrix, and `mean` a number or one mean per series. The likelihood is the multivariate Whittle approximation, with the cross-spectral density matrix $f(\omega)$ and the matrices of cross-periodograms $I_k = d_k d_k^*/(2\pi n)$, $d_k = \sum_t y_t e^{-i\omega_k t}$: $-\frac{np}{2}\log 2\pi - \sum_k c_k [\log\det 2\pi f(\omega_k) + \mathrm{tr}(f(\omega_k)^{-1} I_k)]$ for $p$ series, with exact gradients. In R, `sde_spectrum(…)` with such an `observe` returns the cross-spectral matrices (a complex array).
+- `S ~ whittle(f)`: `S` holds periodogram ordinates (data) and `f` the spectral density at their frequencies, a vector of the same length; each `S[k]` is exponential with mean `f[k]`. `whittle(f, w)` multiplies the log-likelihood by `w`. The ordinates and their frequencies come from the R functions `periodogram(y)` and `fourier_frequencies(n)`, which leave out the zero and Nyquist frequencies. `f` may be a vector expression (sums and products of numbers and vectors, division by a number), a deterministic node defined element by element in a loop from 1 to a number or constant known when compiling (`for (k in 1:K) f[k] <- …`, read whole), both of which have gradients, or a deterministic node computed by a C++ function (section "Deterministic nodes"), which has no gradient.
+
+An AR(1) through its spectral density, with `S` and `w` computed in R by `S <- periodogram(y)` and `w <- fourier_frequencies(length(y))`:
+
+```
+model {
+  phi ~ unif(-1, 1)
+  s2 ~ gamma(2, 1)
+  f <- cpp::ar1_spectrum(phi, s2, w)
+  S ~ whittle(f)
+}
+cpp {
+arma::mat ar1_spectrum(const arma::mat &phi, const arma::mat &s2, const arma::mat &w)
+{
+  return s2(0) / (2.0 * M_PI * (1.0 + phi(0) * phi(0) - 2.0 * phi(0) * arma::cos(w)));
+}
+}
+```
+
+**A nonlinear SDE: the FitzHugh–Nagumo model.** The example `lang_whittle_fitzhugh_nagumo.ilike` follows @maybank2017fast: $dV = [V(a - V)(V - 1) - w + I_0]\,dt$, $dw = [bV - cw + d]\,dt + \sigma\,dW$, with $V$ observed with noise. Near its stable equilibrium $(V^*, w^*)$ the drift is linear with Jacobian $J = \begin{pmatrix} -3V^{*2} + 2(a + 1)V^* - a & -1 \\ b & -c \end{pmatrix}$, written directly as the `linear` argument of `sde_spectrum`. The equilibrium $V^*$ is a parameter in place of the input $I_0$, which becomes a deterministic node (`ws <- (b * Vs + d) / c`, `I0 <- -Vs * (a - Vs) * (Vs - 1) + ws`); the data then inform $V^*$ directly. Since $V^*$ is also the mean of the series, the likelihood is written with `mean = Vs`; without it the Whittle likelihood ignores the mean, and $V^*$ would be informed only through $J$. And a series observed in one component may not identify every parameter: here the spectrum depends on the drift only through the two coefficients of $J$'s characteristic polynomial, so of $a$, $b$ and $c$ one ($c$) is taken as known. On 1,000 simulated values ($a = -5$, $b = 6000$), MCMC (20,000 iterations, 3 seconds) recovers $b$ as $6040 \pm 340$; over six simulated datasets the posterior mean of $a$ was within one posterior standard deviation (about 3) of the truth. The linearisation is accurate here because the input is small; for larger inputs, or parameters with two equilibria, a particle filter on the nonlinear SDE (`x ~ sde(…)`, section "A state that follows an SDE") is the alternative.
+
+**Is the approximation accurate?** The Whittle likelihood treats the Fourier coefficients of the series as independent; their covariances are bounded by $\phi/n$, with $\phi = \sum_h |h|\,|\gamma(h)|$ and $\gamma$ the autocovariance. @maybank2017fast found the Whittle and exact posteriors close when $\phi/n$ is below 1% of the largest value of the spectrum (without the factor $2\pi$). The R function `whittle_diagnostic(spectrum, n)` computes this ratio for a spectrum given by `ar_spectrum(phi, s2)`, `arma_spectrum(phi, theta, s2)` or `sde_spectrum(…)` (R functions of the frequency with the same arguments as in model files, also useful for plotting a fitted spectrum). Evaluate it at a few points of the posterior. It is large for short series and for processes whose autocovariance decays slowly (near a unit root, lightly damped oscillations), and it can be conservative: for the damped oscillator of `lang_whittle_sde.ilike` it is 0.025 with 1,000 values, yet the difference between the Whittle and exact log-likelihoods changed by only 0.09 across the range of plausible parameter values. For a linearised SDE it checks only the Whittle step, not the linearisation.
+
+The series form, and the ordinates form with a vector expression or a node written element by element, have gradients with respect to the spectrum's parameters, so gradient-based moves and optimisers work with them; second derivatives are not available. The example `lang_whittle_ar.ilike` (in `system.file("extdata", package = "ilike")`) fits an AR(2) series, and `lang_whittle_sde.ilike` a damped stochastic oscillator observed with noise. On an AR(2) series of 1,000 values, the Whittle and exact log-likelihoods differed by less than 0.01 per observation, and the posterior means under Whittle were within 0.03 of the exact maximum likelihood estimates.
 
 ### Expressions in statements
 
@@ -648,7 +684,7 @@ When the data are high-dimensional or the tolerance small, few draws of $u$ from
 
 For each $\theta$ the sampler starts from `particles` draws of $u$ from its distribution, and at each tolerance of its `sequence` reweights them by the kernel, resamples, and moves them (here 3 MCMC iterations per step, `termination`); its estimate of the evidence is the factor's likelihood. The settings are those of an `smc` algorithm section (section "Importance sampling and sequential Monte Carlo"): `move` (one setting per move), `sequence`, `termination`, `target` (an adaptive schedule, e.g. `target = cess(0.9)` with `sequence = parameter(epsilon, [Inf, 0.5])`) and `resampling`. `rare_event_abc(…)` is another name for `smc(…)`.
 
-With `weighting = backward` or `weighting = marginal` and `kernel = …` instead of moves, the inner sampler is the one `SMC()` runs with those settings (section "Weighting a move: `SMC()` and `weighting`"); with `weighting = backward` and a fixed schedule, `twisting = controlled(…)` makes it controlled SMC (section "Controlled SMC"), its policy fitted afresh by pilot runs at each value of the outer parameters (so the estimate depends on them only). For example `integrate u with smc(particles = 20, weighting = backward, kernel = langevin(u, 1, 0.5), sequence = annealing(power, [0, 0.25, 0.5, 0.75, 1]), twisting = controlled(iterations = 1))`. Following an outer sequence (and `anneal = inside`), `keep = true` and `parallel = TRUE` are for SMC with MCMC moves only.
+With `weighting = backward` or `weighting = marginal` and `kernel = …` instead of moves, the inner sampler is the one `SMC()` runs with those settings (section "Weighting a move: `SMC()` and `weighting`"); with `weighting = backward` and a fixed schedule, `twisting = controlled(…)` makes it controlled SMC (section "Controlled SMC"), its policy fitted afresh by pilot runs at each value of the outer parameters (so the estimate depends on them only). For example `integrate u with smc(particles = 20, weighting = backward, kernel = langevin(u, 1, 0.5), sequence = annealing(power, [0, 0.25, 0.5, 0.75, 1]), twisting = controlled(iterations = 1))`. Following an outer sequence (and `anneal = inside`), `keep = true` and `parallel = TRUE` are for SMC with MCMC moves only. With `tree = …` (a tree of `u`'s elements, or `tree = automatic`) the inner sampler is divide-and-conquer SMC (section "Divide-and-conquer SMC: `tree`"), for a `u` whose elements fall into groups, such as random effects.
 
 Moves on $u$ suited to this:
 
@@ -824,6 +860,41 @@ model {
 ```
 
 The concentration (and the discount) may be parameters with priors, moved by Metropolis moves or by gradient-based ones (section "Integrating out in closed form"). The density is kept per label, so changing one allocation updates two labels and the count of labels in use. `gibbs(z[i])` uses the fact that the labels no other point uses are interchangeable: it evaluates the labels in use and one free label, which stands for all of them [@neal2000markov, Algorithm 3], so a sweep costs the number of labels in use per point rather than $n$. On 200 points this made Gibbs sweeps 25 times faster than evaluating every label. The same rule is used for a symmetric Dirichlet with numeric concentrations. For the model above, Gibbs sampling, split–merge (section "Conditional SMC on a state-space path `conditional_smc`") and both, for the Dirichlet process and Pitman–Yor, gave the probabilities of the number of clusters and of pairs sharing a cluster that enumerating all $5^5$ labellings gives; with a gamma prior on the concentration, so did the joint posterior. An SMC sampler from the prior (4000 particles) gave the log evidence to within 0.03.
+
+#### Integrating out a hidden Markov chain
+
+A state that takes the values $1, \ldots, K$ and forms a Markov chain over $t = 1, \ldots, T$ (a hidden Markov model) can be summed out exactly by the forward algorithm (section "Forward algorithm `forward`"), with the model written as statements:
+
+```
+data { y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4]; mu = [-1, 0.5, 2]; I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+model {
+  p ~ unif(0, 1)
+  for (k in 1:3) P[k, ] <- p / 2 + (1 - 1.5 * p) * I3[k, ]
+  x[1] ~ categorical([0.5, 0.3, 0.2])
+  for (t in 2:6) x[t] ~ categorical(P[x[t - 1], ])
+  for (t in 1:6) y[t] ~ norm(mu[x[t]], 1)
+  integrate x with forward
+}
+```
+
+The statements of `x` are its first value, `x[1] ~ categorical(p)`, and its transition in a loop from 2 to $T$, `x[t] ~ categorical(…)` reading `x[t - 1]` (here a row of a matrix of transition probabilities, a deterministic node of the parameter $p$ written by rows: the chain stays where it is with probability $1 - p$); the measurements are the data statements reading `x[t]`, as for a path written as statements for conditional SMC (section "Conditional SMC on a state-space path `conditional_smc`"). $K$ is the length of the first value's probabilities, which must be known when compiling (numbers or constants, or a Dirichlet's concentrations). The statements become one factor, the exact likelihood with `x` summed out, so `x` is not a parameter: moves on the other parameters see $p(y \mid \theta)$. On this example it matches the sum over all $3^6$ paths to $10^{-10}$. Gradients are exact here too (by Fisher's identity, section "Forward algorithm `forward`"): the gradient of `categorical(q)` in its probabilities is passed back through the expression `q`, here the row `P[x[t - 1], ]` of a node written by rows, to the parameters it reads; on the example it matched central differences to $10^{-6}$, and Langevin moves on $p$ gave its exact posterior. `move s = sample_path(x)` in the algorithm makes `x` a variable of the output again, drawn exactly given the parameters at each iteration (section "Exact paths of a finite state `ffbs` and `sample_path`"), and `forward_backward()` gives the smoothing probabilities and the most probable path. Without `integrate`, `move f = ffbs(x)` on the same statements is the Gibbs step that draws `x` given the parameters. Measurements may read `x[t - 1]` too (an autoregressive hidden Markov model, `y[t] ~ norm(mu[x[t]] + 0.5 * mu[x[t - 1]], 1)` for `t` from 2). `x` may also take steps between observations: give it a value at every step and the measurements at some steps only, at times known when compiling, as `for (j in 1:M) y[j] ~ norm(mu[x[tau[j]]], 1)` with `tau` data given as values, or `x[2 * j]` for an observation every second step; such measurements may read the step before as well, `y[j] ~ norm(mu[x[tau[j]]] + 0.5 * mu[x[tau[j] - 1]], 1)`. The forward algorithm then runs over every step, with no measurement term at the steps between, and the smoothing probabilities and Viterbi path are given at every step. On an example with seven steps and observations at four of them, each reading the step before, the likelihood, its gradient and second derivative, the smoothing and pairwise probabilities, the Viterbi path and the paths drawn by `sample_path(x)` all matched the sums over the $3^7$ paths. Several variables in step are summed out together, `integrate [x, v] with forward` (each with statements `x[1] ~ categorical(…)` and `x[t] ~ categorical(…)`), and so is a row of values `for (d in 1:D) x[1, d] ~ categorical(…)`, `x[t, d] ~ categorical(P[x[t - 1, d], ])`, its elements joint values (with $K^D$ of them, at most 100,000 joint values in all); `sample_path([x, v])` and `ffbs([x, v])` draw them, and `forward_backward()` gives the Viterbi path per variable or element (columns `x[1]`, `x[2]`, …). Second derivatives are exact on this route too: the generated code differentiates `categorical(q)` through the element of `q` at the drawn value, an expression of the parameters (a row of a node is replaced by its definition), so `maximise()` gives standard errors here as well.
+
+#### Integrating out discrete allocations
+
+Independent discrete variables, such as the allocations of a mixture model, can be summed out exactly, each over its $K$ values:
+
+```
+data { y = [-1.4, 0.2, 2.3, -0.8, 1.9, 0.6] }
+model {
+  w ~ dirichlet([1, 1, 1])
+  for (k in 1:3) mu[k] ~ norm(0, 3)
+  for (i in 1:6) z[i] ~ categorical(w)
+  for (i in 1:6) y[i] ~ norm(mu[z[i]], 1)
+  integrate z with enumeration
+}
+```
+
+The model's factor is then $\sum_i \log \sum_k w_k\, p(y_i \mid z_i = k)$, with `z` no longer a parameter, so moves on `w` and `mu`, gradient moves included, see the mixture's likelihood itself (no label switching moves between allocations are needed, though the posterior of the components' labels is still symmetric). `z` has one statement, `for (i in 1:n) z[i] ~ categorical(q)`, whose probabilities may read `i` (for example `categorical(w[g[i], ])`) but not `z`; $K$ is the length of `q`, known when compiling. It is the forward algorithm of section "Integrating out a hidden Markov chain" on a chain whose transition does not read the previous value, so the same tools apply: `sample_path(z)` draws the allocations exactly given the parameters at each iteration, and `forward_backward()` gives each $p(z_i = k \mid y)$ (the "responsibilities"). On the example they, the likelihood and its gradients match the sums written out in R to $10^{-8}$ or better. Since the probabilities do not read the previous value, the transition is evaluated $K$ times per observation, not $K^2$.
 
 ### How statements become factors
 
@@ -1108,7 +1179,7 @@ Per iteration, Langevin moves were 4.5, 9 and 33 times as efficient as the rando
 
 Some moves (`hug` and `hop` with `metric = hessian`) need the Hessian of the log density, the matrix of its second derivatives. It comes from the same three places as the gradient:
 
-- *Model statements*: generated, exactly, for statements on numbers and elements, through deterministic nodes, for every distribution of a number except `tnorm` and `vonmises`. The generated gradient code is run again on dual numbers, once for each element of the variable (forward mode over the gradient), so a Hessian costs about as many gradients as the variable has elements. `mvnorm` statements have them in closed form when their covariance reads no parameters and their target and mean are each data, a constant, or a parameter or its row `x[e, ]` written by name: the Hessian is then $-\Sigma^{-1}$ in the target and in the mean, and $\Sigma^{-1}$ between them. Other statements through vectors or matrices (`%*%`, a covariance that reads parameters, the other vector and matrix distributions, row and matrix nodes) have none yet: a move that needs them stops with a message naming what is missing.
+- *Model statements*: generated, exactly, for statements on numbers and elements, through deterministic nodes, for every distribution of a number except `tnorm` and `vonmises`. The generated gradient code is run again on dual numbers, once for each element of the variable (forward mode over the gradient), so a Hessian costs about as many gradients as the variable has elements. `mvnorm` statements have them in closed form when their covariance reads no parameters and their target and mean are each data, a constant, or a parameter or its row `x[e, ]` written by name: the Hessian is then $-\Sigma^{-1}$ in the target and in the mean, and $\Sigma^{-1}$ between them. `categorical(q)`, `multinom(N, q)` and `dirichlet(alpha)` have them too when their vector is written as numbers, a column `[e1, e2, …]` of expressions, a vector of data or a vector parameter by name, a row `A[r, ]` of data, of a matrix parameter or of a node written by rows (its definition is put in), or elementwise sums, differences, products and quotients of these with each other and with scalars: the generated code works on the vector's elements, each a scalar expression (for `categorical`, only the element at the drawn value). Other statements through vectors or matrices (`%*%`, a covariance that reads parameters, the other vector and matrix distributions, a matrix node read whole) have none yet: a move that needs them stops with a message naming what is missing.
 - *Functions written by the user*: `density(log = …, gradient = …, second_gradient = cpp::h)`, with `arma::mat h(const std::string &variable1, const std::string &variable2, const Parameters &parameters[, const Data &data])` returning the block $\partial^2 \log f/\partial v_1 \partial v_2$: one row for each element of the first variable, one column for each element of the second.
 - *`second_gradient = autodiff`* for a log density written as a template on the number type (as for `gradient = autodiff`): exact, by hyper-dual numbers, one evaluation of the function for each entry of the Hessian. `second_gradient = autodiff(finite_difference)` takes central differences of the factor's gradient instead (written in C++, or generated), for other log densities; it is approximate, which `metropolis_hastings` moves allow.
 
@@ -1443,6 +1514,331 @@ Here $\sigma_i$ is a scaling used for the $i$th dimension of $s$.
 
 `gaussian_abc(number_of_points, tolerance_variable, tolerance, store_output = FALSE, scale_variable, scale, parallel = FALSE, grain_size = 100000)`, with the arguments of `euclidean_uniform_abc`.
 
+### ABC on whole data sets `wasserstein_abc`, `mmd_abc`
+
+Instead of comparing summaries, ABC can compare the whole simulated data set with the observed one, as two sets of points (the rows of the data variables, their columns side by side) [@bernton2019approximate]. The simulator returns a data set of the observed size, and the kernel is uniform ($D \le \epsilon$, `kernel = uniform`, the default) or Gaussian ($\exp\{-D^2/(2\epsilon^2)\}$, `kernel = gaussian`) in the discrepancy $D$:
+
+- `wasserstein_abc(number_of_points, tolerance_variable, tolerance, p = 1, method = exact, …)`: the Wasserstein distance $W_p = \{n^{-1} \sum_i \|y_i - z_{\sigma(i)}\|^p\}^{1/p}$, $\sigma$ the assignment of the simulated points $z$ to the observed points $y$. `method = exact` finds the optimal assignment (the Hungarian algorithm, a cost growing as $n^3$); `sort` is exact for one-dimensional rows, at the cost of sorting; `hilbert` pairs the points in their order along a Hilbert space-filling curve (an upper bound, at the cost of sorting); `swapping` improves that assignment by swapping pairs while the cost falls (between the two).
+- `mmd_abc(number_of_points, tolerance_variable, tolerance, bandwidth, …)`: the maximum mean discrepancy with a Gaussian kernel [@gretton2012kernel], its bandwidth the median distance between observations unless given.
+
+For a time series, the values alone (their marginal distribution) may say little about the parameters. Two options rewrite the rows compared, for the simulated and observed series alike: `lags = [0, 1, 2]`, a delay embedding, row $t$ becoming $(x_t, x_{t-1}, x_{t-2})$ [@alquier2026mmd]; and (for `wasserstein_abc`) `curve = λ`, curve matching, which adds $\lambda |t - s|$ to the cost of pairing times $t$ and $s$ [@bernton2019approximate].
+
+```
+// ABC on whole data sets, with no summaries: the coefficient phi of an AR(1)
+// series x[t] = phi x[t - 1] + noise, by the Wasserstein distance between
+// the simulated and observed series. The values alone (their marginal
+// distribution) say little about phi, so the rows compared are the pairs
+// (x[t], x[t - 1]) (lags = [0, 1], a delay embedding); method = swapping
+// approximates the optimal assignment quickly. mmd_abc(…) is used the same
+// way, with the maximum mean discrepancy.
+data { x = [0, 0.37, 0.893, 0.098, -1.087, 0.276, 0.565, 2.163, 1.297, 0.39,
+            1.122, -0.394, 0.282, 0.548, -0.297, 0.86, 1.611, 0.393, 0.722, 0.919] }
+model {
+  phi ~ unif(-1, 1)
+  factor sim = sbi(wasserstein_abc(number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.3,
+                                   lags = [0, 1], method = swapping),
+                   simulate = cpp::simulate_x, data = x)
+}
+algorithm abc_smc {
+  move = metropolis(norm_rw(phi, 0.2), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = parameter(epsilon, [Inf, 0.3])
+  target = ess(0.5)
+  particles = 1000
+}
+cpp {
+// an AR(1) series of the observed length, from 0
+Data simulate_x(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec x(20);
+  x[0] = 0.0;
+  for (arma::uword t = 1; t < 20; ++t)
+    x[t] = parameters["phi"][0] * x[t - 1] + rnorm(rng, 0.0, 1.0);
+  return Data("x", x);
+}
+}
+```
+
+Tolerances work as for the other ABC kernels, fixed or set by an SMC sequence (`sequence = parameter(epsilon, …)`). The kernels are not normalised, so an evidence from them is known only up to a factor depending on $\epsilon$. Summaries are not taken.
+
+## Generalised Bayes: losses, learning rates and scoring rules
+
+A generalised (or Gibbs) posterior replaces the likelihood by a loss $L(\theta)$ that measures how badly $\theta$ fits the data, with a learning rate $w > 0$ [@bissiri2016general]:
+$$
+\pi_w(\theta \mid y) \propto \pi(\theta) \exp\{-w L(\theta)\}.
+$$
+With the loss $L(\theta) = -\sum_i \log f(y_i \mid \theta)$ and $w = 1$ this is the usual posterior; other losses target the parameter that minimises the expected loss, whether or not the model is right, and can be robust to outliers. In ilike a loss is a likelihood factor whose log is $-w L(\theta)$, so every algorithm (MCMC with any move, SMC with annealing or data tempering, optimisation) works on it as on any other factor.
+
+The learning rate multiplies the loss **summed over the observations**: with $n$ observations, `rate = w` gives $\exp\{-w \sum_{i=1}^n \ell(\theta, y_i)\}$. (Some papers write $\lambda_n$ times the *average* loss; that is `rate` $= \lambda_n / n$.) It sets the spread of the posterior, not where it concentrates. It is 1 unless given.
+
+### Losses
+
+A loss written as model statements wraps each term in `loss(…)`; a line `rate name = w` gives the factor's learning rate:
+
+```
+// A generalised (Gibbs) posterior with a loss: the median theta of the data,
+// with the absolute loss sum_i |y_i - theta| in place of a likelihood. The
+// factor is exp(-w * loss); loss(…) marks each term as a loss (smaller is
+// better) and "rate med = w" gives the learning rate w (1 if omitted).
+// A loss written as a C++ function is a factor too:
+//   factor med = loss(cpp::absolute_loss, rate = w)
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+constants { int n = 10; real w = 2 }
+model {
+  theta ~ norm(0, 3)
+  for (i in 1:n) factor med += loss(abs(y[i] - theta))
+  rate med = w
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.4))
+  termination = iterations(10000)
+}
+```
+
+This is the Gibbs posterior of the median, $\pi(\theta) \exp\{-2 \sum_i |y_i - \theta|\}$. A factor is a loss when every one of its terms is `loss(…)`; a factor that mixes `loss(…)` with ordinary terms is refused. `rate name = w` applies to a factor made of `factor name += …` statements (a number, or a constant with a value when compiling). Without `loss(…)`, `rate name = w` multiplies the terms, which are then the log of the factor, by $w$.
+
+A loss written as a function (in C++, R, Python or Julia) is a factor of its own:
+
+```
+factor med = loss(cpp::absolute_loss, gradient = cpp::gradient_absolute_loss, rate = 2)
+```
+
+where `absolute_loss` returns the loss (smaller is better) and `gradient` (optional, or `gradient = autodiff`) its gradient, with the signatures of a log likelihood and its gradient (section "Priors and likelihoods written as functions"). Similarly, `factor lik = density(log = cpp::log_lik, rate = 0.5)` raises a likelihood written as a function to a fixed power (a *power posterior*). A prior has no learning rate.
+
+A likelihood written with `~` takes a learning rate the same way, on a line naming its data variable: with `for (i in 1:n) y[i] ~ norm(mu, sigma)`, the line `rate y = 0.5` gives the power posterior $\pi(	heta) \prod_i p(y_i \mid 	heta)^{0.5}$. Its value, gradient and second derivatives are multiplied by $w$, so every move and sampler works on it, including data tempering and minibatch gradients. Moves that would draw from a conjugate full conditional written for the likelihood without the rate refuse it: `gibbs` on a parameter it reads, `integrate … with conjugate`, and `conditional_smc` or `averaged` paths it measures. The ABC kernels and `whittle` (which has its own weight, `whittle(f, w)`) take no rate this way.
+
+### Choosing the learning rate
+
+The learning rate has no single right value. `calibrate_rate(recipe, factor, method = …)` proposes one for the loss factor named `factor`, by one of the rules of @bissiri2016general, from draws of the prior and without running the posterior:
+
+- `method = "reference"`, with `reference = "lik"`: the changes of the loss between two parameter values are matched with those of a reference factor $-L_{\mathrm{ref}}$ (a likelihood, or a synthetic likelihood): $w$ is the median, over pairs $(\theta, \theta')$ drawn from the prior, of $\{L_{\mathrm{ref}}(\theta) - L_{\mathrm{ref}}(\theta')\} / \{L(\theta) - L(\theta')\}$, so that the two posteriors have about the same scale [@pacchiardi2024generalized]. The reference may be in another recipe (`reference_recipe`) with the same parameters.
+- `method = "unit_information"`, with `observations = n`: one observation's expected loss is matched with the prior's information, $w = E_\pi[\log\{\pi(\hat\theta_\pi)/\pi(\theta)\}] \big/ \{L(\hat\theta)/(n - p)\}$, with $\hat\theta_\pi$ the prior's mode, $\hat\theta$ the loss's minimiser (found with `optim`, or given as `minimiser`) and $p$ the number of parameters. It assumes the loss of one observation is 0 at its own minimum (as for $|y - \theta|$ or $(y - \theta)^2$), and needs a prior that is not flat. For the squared loss and a normal prior it gives $w = 1/(2\hat\sigma^2)$, with $\hat\sigma^2$ the sample variance: the normal likelihood.
+
+- `method = "information"`: the information matching of @lyddon2019general. The generalised posterior's asymptotic precision is $w J$, and the loss-likelihood bootstrap's (the sampling variability of the loss's minimiser) is $J I^{-1} J$; matching their traces gives $w = \mathrm{tr}(J I^{-1} J^T)/\mathrm{tr}(J)$, with $J = n^{-1} \sum_i \nabla^2 \ell_i(\hat\theta)$ and $I = n^{-1} \sum_i \nabla \ell_i(\hat\theta) \nabla \ell_i(\hat\theta)^T$ at the loss's minimiser, $\ell_i$ the loss of observation $i$. For a loss written as model statements each term is one observation's loss; for a loss written as a function or a scoring rule, give the data, `data = list(y = y)` (one observation per row), and the factor is evaluated at one observation at a time. The derivatives are by central differences; for a scoring rule (evaluated with the same simulations at every point), a larger step, e.g. `step = 0.05`, smooths over the estimate's kinks. For the squared loss it gives $w = 1/(2\hat\sigma^2)$, with $\hat\sigma^2$ the mean squared residual.
+
+- `method = "coverage"`, with `data`, `algorithm` and `rates`: the general posterior calibration of @syring2019calibrating. The rate is chosen so that the posterior's credible regions of level `level` (0.95 by default) are also confidence regions of that level. For each of `bootstraps` resamples of the data's rows, one run of the SMC section `algorithm` (which anneals the loss alone, as for `tune_rate`) gives the posteriors at every rate in `rates`; a rate's coverage is the share of resamples whose credible region (the posterior's ellipsoid) contains the loss's minimiser on the whole data. The coverage falls as the rate grows, and the result is the rate where it crosses `level`, interpolated between the rates (the result's `coverage` gives each rate's estimate). This is the costliest method: one SMC run per resample. For a normal mean with a squared loss of the wrong scale it recovers the right one ($w = 1/\hat\sigma^2$), within the bootstrap's error.
+
+`current_rate` is the rate the loss was compiled with (1 by default); the result's `rate` is the rate to give it. For example,
+
+```
+r = calibrate_rate("gibbs_loss.ilike", "med", method = "unit_information", observations = 10)
+r$rate
+```
+
+**By predictions.** `tune_rate(recipe, factor, rates, test, algorithm, train = …)` chooses among candidate rates by how well each posterior predicts held-out data. Its posterior predictive, the mixture $\sum_k W_k P_{\theta_k}$ of the model over the weighted particles, is scored on the test data, and the smallest score wins. One run of SMC finds every posterior: `algorithm` names an SMC section that anneals the loss alone (`sequence = annealing(power, [0, 1], factors = [g])`), whose schedule `tune_rate` replaces by 0 and the rates, so that each rate is one of its targets. `train` and `test` are named lists of the data's variables (one observation per row). The score is
+
+- `score = "factor"` (the default), for a scoring rule: the rule's score of the predictive at the test observations, from `points` simulations at each particle, pooled with the particles' weights;
+- `score = "log"`, for a loss that is minus a log likelihood (a likelihood with `rate = w`): minus the log predictive density of the test observations. The factor is evaluated at one test observation at a time, so its data must not have a size compiled into the model (a function reading the data's length, not a loop to a constant).
+
+The scores are Monte Carlo estimates: `repeats = 2` or more runs everything again with other seeds, and the result's `score_sd` says whether two rates' scores really differ. The result also gives each rate's posterior mean and standard deviation, and its particles.
+
+### Scoring rules
+
+For a model given by a simulator (section "Simulation-based likelihoods"), the loss can be a *scoring rule* $S(P_\theta, y_i)$, which measures how well the model's distribution $P_\theta$ predicts each observation $y_i$ [@gneiting2007strictly]. The scoring rule posterior of @pacchiardi2024generalized is
+$$
+\pi_w(\theta \mid y) \propto \pi(\theta) \exp\Big\{-w \sum_{i=1}^n S(P_\theta, y_i)\Big\},
+$$
+with $S$ estimated from $M$ simulations $x^{1:M}$ from the model at $\theta$. It is written as a simulation-based likelihood with a scoring rule as its method and the learning rate as `rate`:
+
+```
+// Generalised Bayes with a scoring rule: the posterior of the mean theta of a
+// normal model (standard deviation 1), with the likelihood replaced by
+// exp(-w * sum_i S(P_theta, y_i)), S the energy score estimated from 200
+// simulations of the model at theta. The last observation is an outlier: the
+// energy score's posterior is less pulled by it than the usual posterior.
+// The kernel score and the MMD are used the same way:
+//   sbi(kernel_score(200), …) or sbi(mmd(200), …)
+// (the kernel's bandwidth is the median distance between observations unless
+// bandwidth = … is given).
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+constants { real w = 1 }
+model {
+  theta ~ norm(0, 3)
+  factor score = sbi(energy_score(200), simulate = cpp::simulate_y, data = y, rate = w)
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.6))
+  termination = iterations(10000)
+}
+algorithm smc {
+  move m = metropolis(norm_rw(theta, 0.6), smc_adapt = gaussian())
+  sequence = annealing(power, [0, 1], factors = [score])
+  target = cess(0.9)
+  particles = 500
+}
+cpp {
+// one observation from the model at theta
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(1);
+  y(0) = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+}
+```
+
+Here, unlike the other simulation-based likelihoods, **each simulation is one observation**: the observations are the rows of the data (with several data variables, their columns side by side), and the simulator returns one row. The scoring rules are
+
+- the energy score, `energy_score(number_of_points, beta = 1)`, for $\beta \in (0, 2]$:
+$$
+\hat S(x^{1:M}, y_i) = \frac{2}{M} \sum_{j=1}^M \|x^j - y_i\|^\beta - \frac{1}{M(M-1)} \sum_{j \neq k} \|x^j - x^k\|^\beta;
+$$
+- the kernel score, `kernel_score(number_of_points, bandwidth)`, with the Gaussian kernel $k(a, b) = \exp\{-\|a - b\|^2 / (2 h^2)\}$:
+$$
+\hat S(x^{1:M}, y_i) = \frac{1}{M(M-1)} \sum_{j \neq k} k(x^j, x^k) - \frac{2}{M} \sum_{j=1}^M k(x^j, y_i);
+$$
+- the maximum mean discrepancy, `mmd(number_of_points, bandwidth, statistic = u)`, whose loss is $n$ times the squared MMD [@gretton2012kernel] between the simulations and the observations,
+$$
+n \Big[\frac{1}{M(M-1)} \sum_{j \neq k} k(x^j, x^k) + \frac{1}{n(n-1)} \sum_{i \neq i'} k(y_i, y_{i'}) - \frac{2}{Mn} \sum_{j, i} k(x^j, y_i)\Big]
+$$
+(with `statistic = v`, each double sum includes its diagonal and is divided by $M^2$ or $n^2$). Its loss is the kernel score's plus a term that does not depend on $\theta$, so with the same `rate` the two give the same posterior; the MMD-Bayes posterior of @cherief2020mmd with weight $\beta$ is `rate` $= \beta / n$.
+
+The bandwidth $h$ is the median distance between two observations unless `bandwidth` is given. Each scoring rule also takes `rate`, `store_output`, `parallel` and `grain_size`, as `sl` does (the `rate` is given to `sbi(…)`), and `summaries` may reduce the observations and simulations alike.
+
+**Gradients.** Gradient-based moves (Langevin, HMC, and stochastic-gradient Langevin, `unadjusted(langevin(…))`) need the gradient of the factor. A scoring rule has the exact gradient of its estimate when its simulator is written as a *generator*: an observation is $x = h(\theta, u)$, with the noise $u$ drawn by a function of its own and $h$ a template on the number type (as for `gradient = autodiff`, section "Priors and likelihoods written as functions"), in place of `simulate`:
+
+```
+// The energy-score posterior of lang_energy_score.ilike, sampled with
+// gradients. The simulator is written as a generator: an observation is
+// x = h(theta, u), with the noise u drawn by its own function and h a
+// template on the number type, so that ilike differentiates it and the
+// scoring rule's estimate has its exact gradient. Langevin moves then
+// use that gradient: unadjusted (stochastic-gradient Langevin, no accept
+// step), or with an accept step.
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+model {
+  theta ~ norm(0, 3)
+  factor score = sbi(energy_score(200), generator = cpp::generate_y, noise = cpp::draw_u, data = y)
+}
+algorithm sgld {
+  move m = unadjusted(langevin(theta, cov = 1, scale = 0.02))
+  termination = iterations(40000)
+}
+algorithm mala {
+  move m = metropolis_hastings(langevin(theta, cov = 1, scale = 0.3))
+  termination = iterations(10000)
+}
+cpp {
+// x = theta + u, u ~ N(0, 1): one observation
+template <class T>
+std::vector<T> generate_y(const ParametersT<T> &parameters, const arma::colvec &u)
+{
+  return std::vector<T>(1, parameters["theta"][0] + u(0));
+}
+arma::colvec draw_u(RandomNumberGenerator &rng)
+{
+  return arma::colvec(1, arma::fill::value(rnorm(rng, 0.0, 1.0)));
+}
+}
+```
+
+`generator = cpp::h` names `template <class T> std::vector<T> h(const ParametersT<T> &parameters, const arma::colvec &u)`, returning one observation, and `noise = cpp::draw_u` names `arma::colvec draw_u(RandomNumberGenerator &rng)`. ilike differentiates $h$ (one evaluation per element of the parameter) and takes the gradient of the estimate through it by the chain rule, as @pacchiardi2024generalized do; the estimate's gradient is unbiased for the score's [@pacchiardi2024generalized]. With `unadjusted(langevin(…))` this is their stochastic-gradient MCMC. It needs no accept step, so it does not depend on the estimate's noise in the way pseudo-marginal MCMC does, but it is biased by its step size (above, a step of 0.02 gave the posterior's mean and standard deviation to about 1%). With an accept step (`metropolis_hastings(langevin(…))`) the move is a pseudo-marginal move with a gradient-based proposal, and targets what the other pseudo-marginal moves do.
+
+Without a generator, a move can estimate the gradient from evaluations, with `gradient = zeroth_order(…)` (chapter "Markov chain Monte Carlo"): with one or a few parameters, `directions = coordinates` (central differences, both points with the same simulations) works well, e.g. `unadjusted(langevin(theta, cov = 1, scale = 0.02, gradient = zeroth_order(mu = 0.1, directions = coordinates)))`; random directions add much more noise.
+
+**SMC over the data.** A scoring rule's observations can be taken in by an SMC sequence over the data (`sequence = data(fraction, …)`, section "SMC sequence"), in a random order (the default) or as given: at a fraction $\phi$ of $n$ observations, the first $\lfloor n\phi \rfloor$ count fully and the next with the remaining share, and the simulations' pairwise term is counted as many times as the observations taken in. (For `mmd`, the observations' own term stays that of all the data, a constant in the parameters, which changes the evidence but not the posterior.) The simulations of a particle are kept from one target to the next, so only the observation terms change. A debiased rule (`debias = …`) is not tempered.
+
+**Prequential scoring rules.** For data in time order, the prequential posterior [@sinharoy2025prequential; @dawid1984present] scores the model's one-step-ahead forecasts: the loss is $\sum_{t \ge k} S(P_\theta(\cdot \mid y_{1:t-1}), y_t)$, each term the score of $M$ forecasts of $y_t$ made from the observations before it. In place of `simulate`, `forecast = cpp::f` names `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)`, which draws one forecast of row $t$ of the data variable (rows numbered from 1, as in the model statements) using only the rows before it; `from = k` is the first row forecast (default 1). The scoring rule is `energy_score` or `kernel_score`. For example, an autoregressive model:
+
+```
+// A prequential scoring-rule posterior: an AR(1) model, y[t] = phi y[t - 1]
+// + noise, fitted by how well its one-step-ahead forecasts score, the energy
+// score of 50 forecasts of each y[t] summed over t = 2, ..., 30 (no
+// likelihood is used, only simulations of the forecasts). SMC over the data
+// takes the times in in order, in four episodes, annealing each in.
+data { y = [0, 0.37, 0.893, 0.098, -1.087, 0.276, 0.565, 2.163, 1.297, 0.39,
+            1.122, -0.394, 0.282, 0.548, -0.297, 0.86, 1.611, 0.393, 0.722, 0.919,
+            0.183, 0.684, 0.163, 0.987, 0.231, -1.044, -0.373, 0.316, 0.584, -0.138] }
+model {
+  phi ~ norm(0, 1)
+  factor s = sbi(energy_score(50), forecast = cpp::forecast_y, data = y, from = 2)
+}
+algorithm smc {
+  move m = metropolis(norm_rw(phi, 0.1), smc_adapt = gaussian())
+  sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s], order = given)
+  target = cess(0.9)
+  particles = 500
+}
+cpp {
+// one forecast of y[t] (t numbered from 1) from the rows before it
+Data forecast_y(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  arma::colvec y(1);
+  y(0) = parameters["phi"][0] * data["y"](t - 2) + rnorm(rng, 0.0, 1.0);
+  return Data("y", y);
+}
+}
+```
+
+SMC over the data (`sequence = data(fraction, …, order = given)`, section "SMC sequence") takes the terms in in time order, a schedule's fractions marking episodes of observations, each annealed in (`anneal = true`, the default) or added whole; the terms must enter in time order, so `order = given` is needed. Each particle keeps its forecasts, so the targets along the sequence are evaluated from them without new simulations, and each term's score is computed once per set of forecasts. Waste-free SMC (`waste_free_chains`) and gradient-free or gradient-based moves are used as in any SMC.
+
+**What the algorithms target.** The energy and kernel scores' estimates are unbiased: on average over the simulations they equal the score. But $\exp\{-w \hat S\}$ is not unbiased for $\exp\{-w S\}$, so MCMC and SMC with these factors (pseudo-marginal methods) target an approximation to the scoring rule posterior, which improves as the number of simulations $M$ grows [@pacchiardi2024generalized], as for synthetic likelihood (which is itself the scoring rule posterior of the log score of a Gaussian fitted to the simulations). The cost of one estimate grows with $M^2$.
+
+**The exact posterior.** `debias = block_poisson(blocks = L, mean = m, pilots = R, correlated = true)` replaces $\exp\{-w \hat S\}$ by an unbiased estimate of $\exp\{-w S\}$ itself, the block-Poisson estimator [@quiroz2021block; @yang2022correlated] built from independent estimates of the loss, each from fresh simulations: $L$ blocks, each with a Poisson($m$) number of them. It can be negative, so MCMC targets its absolute value and records each iteration's sign (the `Sign` column of `load_mcmc_output`); estimates are then averages weighted by the signs, $\sum_t s_t f(\theta_t) / \sum_t s_t$ (`signed_mean`). Importance sampling returns the signed evidence. Its lower point (below which an estimate of the loss would make a term negative) is placed $mL$ below the mean of `pilots` estimates at the same parameters, where its variance is least; negative estimates are then rare when the loss's estimates vary by much less than $\sqrt{mL}$, and $mL$, the number of estimates per evaluation, should grow with their variance. With `correlated = true` a proposal keeps the random numbers of all blocks but one, so that successive estimates are alike. For the normal location model of the example with its first 5 observations and 20 simulations per estimate, the posterior's mean and standard deviation from the debiased estimate (1.77 and 0.41) matched the exact ones (1.78 and 0.41), where the plain estimate's standard deviation was 0.47; each evaluation costs about $mL + R$ estimates of the loss.
+
+
+### Predictively oriented posteriors
+
+A Bayes or Gibbs posterior concentrates on the one parameter value that fits best, even when no value of the model fits the data well. A predictively oriented (PrO) posterior [@mclatchie2025predictively] instead scores the posterior's own predictive, the mixture $\int P_\theta \, \mathrm{d}Q(\theta)$, and so stays spread out when a mixture of the model's distributions predicts better than any one of them. Following @mclatchie2025mcmc, ilike samples it through $m$ copies $\theta_1, \ldots, \theta_m$ of the parameters, with the target
+$$
+q(\theta_{1:m}) \propto \exp\Big\{-w \sum_{i=1}^n S\Big(\frac{1}{m} \sum_{j=1}^m P_{\theta_j}, y_i\Big)\Big\} \prod_{j=1}^m \pi(\theta_j),
+$$
+whose copies, pooled, approximate the PrO posterior (the approximation improves as $m$ grows). It is written by wrapping a factor in `pro(…)`:
+
+```
+// A predictively oriented (PrO) posterior: a normal location model (sd 1)
+// for data in two clusters, which no single N(mu, 1) fits. The PrO posterior
+// scores the predictive of the posterior itself, the mixture of the model
+// over 4 copies of mu, by the log score, so that its copies can spread over
+// both clusters (the usual posterior concentrates between them). The prior
+// is given to each copy; the copies are the rows of mu in the output, and the
+// PrO posterior's sample is all of them pooled. rate = 4 is the paper's
+// learning rate lambda_n = n (rate = copies * lambda_n / n).
+data { y = [-2.3, -1.8, -2.1, -1.6, -2.4, 1.9, 2.2, 1.7, 2.5, 2.0] }
+constants { int n = 10 }
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:n) y[i] ~ norm(mu, 1)
+  factor f = pro(y, copies = 4, rate = 4)
+}
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(mu, 0.3 * diag(4)))
+  termination = iterations(20000)
+}
+```
+
+- `pro(lik, copies = m, rate = w)` takes the factor `lik` (which is then no longer a factor of its own) and scores the mixture over the copies with it: for a likelihood written as statements (`y[i] ~ d(…)`, one term per observation) the log score, $\sum_i \log\{m^{-1} \sum_j p(y_i \mid \theta_j)\}$; for a scoring rule (`sbi(energy_score(M) | kernel_score(M) | mmd(M), simulate = …)`), the rule's score of the mixture from $M$ simulations at each copy.
+- Every parameter is copied: each has a prior written as statements, which is given to each copy. A parameter may be a scalar (`mu ~ norm(0, 3)`) or a vector, by its elements (`for (k in 1:K) beta[k] ~ norm(0, 2)`) or whole (`beta ~ mvnorm(m, S)`, also `mvt` and `dirichlet`); the priors of copied parameters are written in loops of their own (not beside other statements) and may read each other (`theta[k] ~ norm(mu, tau)`). In the results a scalar has $m$ elements, one per copy, and a vector is a matrix with one row per copy; the PrO posterior's sample is all the copies pooled. Matrix parameters are not copied yet.
+- For a regression whose data come from two lines, `pro` with a vector of coefficients spreads its copies over both (the example below).
+- The likelihood reads the parameters as written (`norm(beta[1] + beta[2] * x[i], 1)`), and may read deterministic nodes computed from them (`mu[i] <- beta[1] + beta[2] * x[i]`): they are computed for each copy. A copied parameter's prior may not read such a node.
+- The rate multiplies the summed score, as elsewhere, and is the number of copies unless given. Where all the copies are equal the target is $[\pi(\theta) \exp\{(w/m) \sum_i S(P_\theta, y_i)\}]^m$, the $m$-th power of the generalised posterior at rate $w/m$; so `rate` $= m$ puts the log score on the scale of Bayes there (the paper's $\lambda_n = n$, since its learning rate $\lambda_n$ on the mean score is `rate` $= m \lambda_n / n$), and in general `rate` $= m w_G$ gives the scale of the generalised posterior at rate $w_G$. With one copy, `pro` is the Bayes (log score) or Gibbs posterior. `calibrate_rate` (section "Choosing the learning rate") works on a `pro` factor through this diagonal: its rules give $w_G$ (`gibbs_rate`) and the rate $m w_G$; for the log score with the model's own likelihood as the reference it gives exactly $m$. Coverage calibration is refused for `pro`, since a predictively oriented posterior is meant not to concentrate on one value. (Files written for versions before 0.0.144.0, when the default rate was 1, are read with `rate = 1`.)
+- Moves act on the copies together (`mvnorm_rw(mu, …)`) or one at a time. Gradient-based moves (`langevin`, `hmc`, `nuts`, stochastic-gradient moves) work too: for the log score the gradient with respect to copy $j$ is $w \sum_i r_{ij} \nabla \log p(y_i \mid \theta_j)$, with $r_{ij} = p(y_i \mid \theta_j) / \sum_k p(y_i \mid \theta_k)$ the share of copy $j$ in the mixture at $y_i$, exact wherever the likelihood's statements have generated gradients; for a scoring rule it is the exact gradient of the estimate when the simulator is written as a generator (`sbi(…, generator = cpp::h, noise = cpp::draw_u, …)`, section "Generalised Bayes: losses, learning rates and scoring rules"), each simulation differentiated at its own copy. For a normal location model with six observations and two copies, Langevin moves gave the target's mean and sd (0.806 and 0.815, against 0.794 and 0.810 by quadrature) with much less autocorrelation than the random walk. A sequence of rates is an annealing of the `pro` factor alone (`sequence = annealing(power, …, factors = [f])`, the power multiplying the rate), so `tune_rate` (section "Choosing the learning rate") chooses the rate of a PrO posterior by its predictions: with `score = "factor"` and a `pro` scoring rule, each particle's predictive is the mixture over its copies. (`score = "log"` needs the likelihood written as a function, so it is not available for `pro` of statements.) SMC over the data works with `pro` too, for the log score and for scoring rules (the share of each observation multiplies its score of the mixture); with two copies and a random order of six observations it gave the target's mean, sd and log evidence (0.769, 0.848 and $-9.649$, against 0.794, 0.810 and $-9.647$ by quadrature).
+
+```
+// A predictively oriented (PrO) posterior with a vector parameter: a
+// straight-line regression, y[i] ~ N(b[1] + b[2] x[i], 1), for data from two
+// lines (slopes 1 and -1), which no single line fits. Each of the 3 copies
+// has its own (intercept, slope): b is then a matrix with one row per copy,
+// and the PrO posterior's sample is the rows pooled. The mean is a
+// deterministic node, computed for each copy. rate = 3 is the paper's
+// learning rate lambda_n = n (rate = copies * lambda_n / n).
+data { y = [-1.9, -1.1, -0.4, 0.1, 1.0, 2.1, 1.8, 1.2, 0.4, -0.2, -1.1, -1.9]
+       x = [-2, -1, 0, 1, 2, 3, -2, -1, 0, 1, 2, 3] }
+constants { int n = 12 }
+model {
+  for (k in 1:2) b[k] ~ norm(0, 3)
+  for (i in 1:n) m[i] <- b[1] + b[2] * x[i]
+  for (i in 1:n) y[i] ~ norm(m[i], 1)
+  factor f = pro(y, copies = 3, rate = 3)
+}
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(b, 0.05 * diag(6)))
+  termination = iterations(40000)
+}
+```
+
+With 40,000 iterations the pooled slopes fall in two groups, around $-0.8$ and $0.8$ (each about half of them), where the usual posterior of a single line has its slope near 0.
+
 ## Algorithmic likelihoods
 
 For some models, the likelihood can be computed or estimated by running an algorithm. For example, the marginal likelihood of the parameters of a state-space model may be estimated by a particle filter. Such a likelihood is written as a factor that runs a filter on a model in another ilike file, imported by name (section "Importing ilike files"):
@@ -1503,7 +1899,7 @@ The inner file's model uses the outer file's parameters (here `a`) and data (her
 
 The particle filter is a recursive algorithm that estimates the state of a general state-space model and, in this context, gives an unbiased estimate of the marginal likelihood of the parameters of the model (section "Particle filters").
 
-`pf(model, particles, iterations_to_store = 1, parallel = FALSE, grain_size = 64, increase, correlated)`
+`pf(model, particles, iterations_to_store = 1, parallel = FALSE, grain_size = 64, increase, correlated, random_numbers = independent)`
 
 | Argument | Meaning |
 |---|---|
@@ -1514,8 +1910,11 @@ The particle filter is a recursive algorithm that estimates the state of a gener
 | `grain_size` | the number of particles moved and weighted together as one chunk. As for `PF` (section "Inference algorithm arguments"), each chunk has its own random number stream, so the results depend on this number but not on whether the filter runs in parallel |
 | `increase` | SMC² only (section "SMC sequence"): `increase = exchange(below = b, multiply = 2, max = M)` multiplies the filters' number of particles by `multiply` (at most up to `max`, if given) after any step whose moves changed fewer than a share `b` of the particles |
 | `correlated` | MCMC: `correlated = crank_nicolson(sd = s)` makes successive estimates of the likelihood correlated (below) |
+| `random_numbers` | where the particles' random numbers come from: `independent`, or `rqmc` (sequential quasi-Monte Carlo, below); `rqmc(scramble = shift)` chooses the cheaper randomisation |
 
 With `correlated = crank_nicolson(sd = s)` the filter is the correlated particle filter of @deligiannidis2018correlated. The standard normals behind its draws (the initial particles, the transitions, and one number per step for resampling) are stored, and a proposal replaces each $z$ by $\sqrt{1 - s^2}\,z + s\,\varepsilon$ with a new standard normal $\varepsilon$. So that the estimates at the current and proposed parameters stay close, the filter then resamples at every step, systematically, using the uniform $\Phi(z)$, after ordering the particles: by value for a scalar state, and along a Hilbert curve for a vector state (each coordinate standardised and mapped to $(0, 1)$ by the logistic function, as in @gerber2015sequential). Without the ordering, any change in the particles would change which ones are resampled. The chain targets the exact posterior, as without correlation. As for `enkf`'s `crank_nicolson`, every draw of the particles must be made by ilike's built-in Gaussian distributions (a `norm` or `mvnorm` prior on the state, `linear_gaussian` or `nonlinear_gaussian` transitions); the data model is only evaluated, so it can be any density. `parallel = TRUE` is not available with it. The gain grows with the number of observations. For a 2-d linear-Gaussian model with 100 observations and 50 particles, $s = 0.05$ raised the acceptance rate from 0.10 to 0.47 and the effective sample size from 57 to 579 in 10,000 iterations; for an AR(1) model with 200 observations and 50 particles, from 0.22 to 0.63 and from 235 to 1467 (the Kalman filter's chain, with the exact likelihood, had 1505). Ordering and storing cost time: 1.35 (scalar) and 1.7 (2-d) times as much per iteration for these very cheap models, less where the transitions or the data model cost more. With few observations a small $s$ leaves the stored normals nearly fixed and the chain explores them slowly: for 50 observations and 20 particles, $s = 0.05$ gave an effective sample size of only 100–330 in 29,000 iterations, and $s = 0.2$ gave 1050–1340, against 910–1120 without correlation.
+
+With `random_numbers = rqmc` the filter is the sequential quasi-Monte Carlo (SQMC) filter of @gerber2015sequential. It resamples at every step, ordering the particles as `correlated = crank_nicolson(…)` does (by value for a scalar state, along a Hilbert curve for a vector state), and takes its random numbers from a randomised Sobol' point set [@joe2008constructing], one point per particle at each step: the point's first coordinate chooses the particle's ancestor (by the cumulative weights, in the particles' order) and its other coordinates, mapped to standard normals, move it. The points fill the space more evenly than independent draws, so the estimate of the likelihood is much less variable for the same number of particles. In a 50-step AR(1) example the variance of the log-likelihood estimate was a thirtieth of the plain filter's with 64 particles and a hundred-and-thirtieth with 256, for 25 to 50% more time; the gain falls as the state's dimension grows (for a 2-d linear-Gaussian model, about a third). Each run randomises the points afresh, by nested scrambling [@owen1995randomly] computed by the hash-based method of @burley2020practical (or, with `rqmc(scramble = shift)`, a random digital shift, cheaper and usually less accurate), so the estimate of the likelihood stays unbiased and an MCMC chain using it targets the exact posterior. Powers of 2 particles suit the points best, though any number may be used. As for `correlated = crank_nicolson(…)`, it needs the bootstrap filter, with every draw of the particles made by ilike's built-in Gaussian distributions (a `norm` or `mvnorm` prior on the state, `linear_gaussian` or `nonlinear_gaussian` transitions); the data model is only evaluated, so it can be any density. Not available with `correlated` estimates, with `parallel = TRUE`, or in SMC² (section "SMC sequence"). `PF()` takes the same choice as `random_numbers = "rqmc"` and `scramble = "shift"`.
 
 The stored output is loaded with `load_smc_output(results_directory, nesting_level = 1, factor = k)`, where `k` is the position of the algorithmic likelihood among the model's factors, counting from 1 in the order they appear in the model section. In the result, `ExternalIndex` is the outer point (e.g. the importance point or MCMC iteration) and `LogWeight` is the outer point's normalised log weight plus the particle's normalised log weight within its filter, so the rows are a weighted sample from the joint posterior of the parameters and the states. With MCMC output, use `as.mcmc = TRUE`.
 
@@ -1531,11 +1930,87 @@ When a data model's covariance is diagonal, the filter takes the components of e
 
 `steady_state` is a tolerance, off (0) by default. For a model whose matrices do not change over time, the filter's covariances converge, after which they stay the same at every step. With `steady_state = 1e-9`, once the model's matrices are the same as at the previous step and the predicted covariance has changed by at most `1e-9` (relative to its largest element), the filter keeps the covariances fixed and updates only the mean. Each step then costs far less, which helps for long series (half the time for 2,000 observations of a 10-dimensional state). The result differs from the exact filter's by about the tolerance. If a matrix changes later (it may depend on time, section "The time index"), the filter goes back to full steps. `steady_state` can also be set in the inner file's `algorithm kalman { … }` section, or as an argument of `KF`. It is not available in SMC² (section "SMC sequence").
 
+### Forward algorithm `forward`
+
+When the state of a state-space model takes finitely many values, $1, \ldots, K$ (a hidden Markov model; section "A state with finitely many values"), the forward algorithm computes the exact marginal likelihood of the parameters, summing over every path of the state:
+$$p(y_{1:T} \mid \theta) = \sum_{x_1, \ldots, x_T} p(x_1) \, g_1(y_1 \mid x_1) \prod_{t=2}^{T} P_t(x_{t-1}, x_t) \, g_t(y_t \mid x_t),$$
+in $O(TK^2)$ operations rather than the $K^T$ of the sum written out. It is to such models what the Kalman filter is to linear-Gaussian ones: the likelihood is exact, so an MCMC chain using it is an ordinary (not pseudo-marginal) chain on the parameters alone.
+
+`forward(model, states = 0, path)`, where `model` is the imported file holding the model and `states` is $K$; `path = x` names a variable of the outer model, with one row per time, that `sample_path(x)` draws exactly from $p(x \mid y, \theta)$ (section "Exact paths of a finite state `ffbs` and `sample_path`"). `states` is needed only when the transition is written as functions (`density(simulate = …, log = …)`, whose log density is then evaluated at every pair of values); with `categorical(matrix = P)`, $K$ is the size of `P`. The state is one variable whose first value is given by a prior, usually `x ~ categorical(p)`. The measurements may be any of the factors of chapter "State-space models"; each is evaluated at every value of the state at every time.
+
+```
+// A hidden Markov model with a finite state: forward(inner) sums the three-valued
+// state of the inner model out at every time (the forward algorithm), so the factor
+// is the exact likelihood p(y | p), and MCMC moves p alone.
+import "finite_state_inner.ilike" as inner
+data { y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4] }
+model {
+  p ~ unif(0, 1)
+  factor lik = forward(inner)
+}
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  termination = iterations(10000)
+}
+```
+
+where `finite_state_inner.ilike` is
+
+```
+// The inner model of finite_state.ilike: a hidden Markov chain whose state x
+// takes the values 1, 2 and 3. x starts from categorical([0.5, 0.3, 0.2]); at each
+// step it stays where it is with probability 1 - p and otherwise moves to one of the
+// other two values with equal chance; each observation is y_t ~ N(mu[x_t], 1) with
+// mu = (-1, 0.5, 2). p is a parameter of the importing model.
+model {
+  x ~ categorical([0.5, 0.3, 0.2])
+  transition x = categorical(matrix = [[1 - p, p / 2, p / 2], [p / 2, 1 - p, p / 2], [p / 2, p / 2, 1 - p]])
+  factor obs = cpp::log_emission
+  time = ssm(i, 0, 5, t, 0, dt, 1, 1)
+}
+cpp {
+double log_emission(const Parameters &parameters, const Data &data)
+{
+  const double mu[3] = {-1.0, 0.5, 2.0};
+  const int x = int(parameters["x"][0]);
+  return dnorm(data["y"][0], mu[x - 1], 1.0);
+}
+}
+```
+
+The recursion keeps the filtering distribution $p(x_t \mid y_{1:t})$, normalised at each time, with the logarithm of each normalising constant added to the log-likelihood; before taking exponentials, each time's largest log measurement density is taken out and added back. So neither long series nor extreme observations cause underflow, and the value is exact (to rounding). On the example, it matches the sum over all $3^6$ paths written out in R to $10^{-10}$.
+
+**Smoothing and the most probable path.** `forward_backward(recipe, parameters = list(p = 0.3))` runs the forward algorithm and its backward pass at given values of the parameters, for a model with a `forward(inner, …)` factor (or with the path held by `ssm(inner, path = x)`, section "Exact paths of a finite state `ffbs` and `sample_path`"). It returns a list with the log-likelihood; `filtering` and `smoothing`, $T \times K$ matrices whose row $t$ is $p(x_t \mid y_{1:t})$ and $p(x_t \mid y_{1:T})$; `viterbi`, the most probable path $\arg\max_{x_{1:T}} p(x_{1:T} \mid y_{1:T})$ (the Viterbi algorithm, values 1 to $K$); and, with `pairwise = TRUE`, `pairwise`, a $K \times K \times (T - 1)$ array whose slice $t$ is $p(x_t = i, x_{t+1} = j \mid y_{1:T})$. All are exact, and on the example they match the sums over all paths written out in R to $10^{-10}$.
+
+Given an MCMC run instead, `forward_backward(recipe, results_directory = "results", burn_in = 1000)` averages the smoothing distributions (and pairwise ones, if asked) over the run's stored points: an estimate of $p(x_t = k \mid y)$, with the parameters integrated out, made of exact conditional probabilities (a Rao–Blackwellised estimate). The run need not have drawn any paths. Its error is then that of the chain on the parameters alone: on the example, from a chain of 20,000 iterations, it was within 0.006 of the exact posterior probabilities, about as close as the frequencies of the paths `sample_path(x)` drew exactly in the same chain (0.005), since drawing a path given the parameters adds little noise. It helps most when the run has no paths, and for probabilities too small to count reliably.
+
+**Gradients.** The likelihood's gradient in the parameters is exact, by Fisher's identity: $\nabla_\theta \log p(y \mid \theta)$ is the expectation, under the smoothing distribution, of the gradient of the complete-data log density, which is a sum of terms each reading the state at one or two times. So it is the gradient of each term (the state's first distribution, the measurements, the transition) weighted by the smoothing probabilities of its time, or for the transition by the pairwise ones; for `categorical(matrix = P)` that is one vector-Jacobian product of $P$ per time. Moves that use gradients (`langevin`, `hmc`, `nuts`, optimisers) then work on the parameters with the state summed out. It needs every term to have an exact gradient: $P$ given as numbers, as an expression of the parameters or as a C++ template on the number type, and each measurement as such a template with `gradient = autodiff` (or built from statements or built-ins with gradients); otherwise the gradient is refused, naming the term. In a measurement written as a template, read the state's value with `value_of`, for example `int x = int(value_of(parameters["x"][0]));`. On the example, the gradient in $p$ and in the measurements' means matched central differences of the log-likelihood summed over all paths to $10^{-6}$, and Langevin moves on $p$ gave its exact posterior.
+
+**Maximum likelihood.** With the gradient, the optimisers find the maximum likelihood estimate (or, without `factors`, the posterior mode) with the state summed out, for example
+
+```
+algorithm ml {
+  move a = lbfgs(p, factors = [lik])
+  move b = lbfgs(mu, factors = [lik])
+  termination = iterations(200)
+}
+```
+
+run with `maximise(recipe, algorithm = "ml", initial_values = list(list(p = 0.3, mu = c(-1, 0.5, 2))))` (sections "Optimisers `sgd`, `adam`, `newton` and `lbfgs`" and "Optimisation: `maximise`"). This is an alternative to the Baum–Welch (EM) algorithm for the same estimate, usually in fewer steps; on the example it agreed with a numerical maximum of the log-likelihood summed over all paths in R to $10^{-8}$ in the log-likelihood. **Second derivatives and standard errors.** The likelihood's second derivatives are exact too, by Louis' identity: $\nabla^2 \log p(y \mid \theta)$ is the expectation under the smoothing distribution of the complete-data log density's second derivatives plus the covariance of its gradient, both computed exactly (the covariance by a forward recursion of the gradient's first and second moments, $O(TK^2)$ in the number of parameters squared). So `maximise()` reports the Hessian and standard errors at the optimum. It needs the transition written as `categorical(matrix = P)` with $P$ as numbers, an expression of the parameters or a C++ template on the number type (their second derivatives are generated), and each measurement with second derivatives, for example a template with `second_gradient = autodiff` (`density(log = cpp::f, gradient = autodiff, second_gradient = autodiff)`); otherwise `maximise()` warns that there is no Hessian. On a model whose $P$ is nonlinear in $p$, the Hessian matched second differences of the log-likelihood summed over all paths to $10^{-5}$, with $P$ as an expression and as a template. Baum–Welch itself is not available.
+
+**A state of several variables.** The state may be several variables, each with its own first distribution and its own transition `categorical(matrix = …)` (a transition may read another variable's new value with `given = [v]`, section "A state of several variables"). The forward algorithm then runs on their joint values: $K$ is the product of their numbers of values, and a joint value is numbered with the first variable (in the order of the transition statements) varying fastest, which is the order of the columns of `smoothing` and `filtering` in `forward_backward()`; its `viterbi` is then a matrix with a column per variable, and `variables` names them. `forward(inner, path = [x, v])` with `sample_path([x, v])`, or `ssm(inner, path = [x, v])` with `ffbs([x, v])`, draw every variable's path. Gradients and second derivatives work as for one variable.
+
+**Steps between observations.** With `predictions_per_update = m` in the time index, or `bridges = B` in the inner file's algorithm section (section "A state that follows an SDE"), the state makes several transitions between observation times, at the filter's own time steps; the forward algorithm sums over the states at those steps too, and the paths drawn and the smoothing, filtering and Viterbi values reported are those at the observation times (the Viterbi values being those of the most probable path over every step). With a transition that does not change over time, two predictions per update, or two bridges, give the chain whose transition between observations is $P^2$: on the example the likelihood, its gradient and the smoothing probabilities matched that chain's sums over all paths. With `pairwise = TRUE`, the pairwise probabilities of consecutive observation times sum over the states between them.
+
+**SMC².** An SMC sampler whose `sequence = data(…)` takes in the observations one at a time (section "SMC sequence") works with `forward(inner)` as with a particle filter, the observations whole or, with `anneal = true`, in shares (the share's measurements raised to its power): the likelihood at each target is exact, so SMC² is then an SMC sampler with exact likelihoods. On the example, with 2000 particles, the evidence was within 0.1 of its exact value with whole observations and with an adaptive annealed schedule.
+
+**Measurements reading the previous state** (written as statements, `y[t] ~ norm(mu[x[t]] + 0.5 * mu[x[t - 1]], 1)`, section "Integrating out a hidden Markov chain") are summed over each pair of consecutive values; the likelihood, its gradient, the paths, the smoothing and pairwise probabilities and the Viterbi path take them into account. In an inner file such a measurement is `factor obs = density(log = cpp::f, gradient = autodiff, previous = [x])`, whose functions read `parameters["previous_x"]` (chapter "State-space models"). With steps between observations, `bridges = B` makes the previous state the step before, and `predictions_per_update = m` the state at the previous observation, so that the transition between observations is $P^m$; the likelihood, gradient, second derivatives (through $P^m$ by the product rule) and smoothing are exact in both, and on a four-observation example they matched the sums over every path. This holds for a state of several variables, each with `categorical(matrix = …)`, and for a transition written as `density(…)` with `gradient` and `second_gradient` (chapter "State-space models"), too. On statements, steps between observations are steps of the state with no measurement, and such a measurement reads the state at the step before it (section "Integrating out a hidden Markov chain").
+
 ### Ensemble Kalman filter `enkf`
 
 The ensemble Kalman filter (EnKF) estimates the marginal likelihood of the parameters of a state-space model with Gaussian observations (section "Ensemble Kalman filters").
 
-`enkf(model, ensemble_members, shifter, iterations_to_store = 0, parallel = FALSE, grain_size = 100000, increase, correlated = false, refresh = 1)`
+`enkf(model, ensemble_members, shifter, iterations_to_store = 0, parallel = FALSE, grain_size = 100000, increase, correlated = false, refresh = 1, estimator = gaussian, random_numbers = independent)`
 
 | Argument | Meaning |
 |---|---|
@@ -1546,10 +2021,16 @@ The ensemble Kalman filter (EnKF) estimates the marginal likelihood of the param
 | `parallel`, `grain_size` | whether to run in parallel, and the grain size |
 | `increase` | SMC² only (section "SMC sequence"): `increase = exchange(below = b, multiply = 2, max = M)` multiplies the ensemble size by `multiply` (at most up to `max`) after any step whose moves changed fewer than a share `b` of the particles |
 | `correlated`, `refresh` | MCMC: with `correlated = true`, a proposal keeps the random numbers of all members but `refresh` of them; with `correlated = crank_nicolson(sd = s)`, it moves all of the members' standard normals a little (below) |
+| `estimator` | each observation's density given the past: `gaussian` (the Gaussian density with the ensemble's mean and covariance) or `unbiased_gaussian` (an unbiased estimate of that density, below) |
+| `random_numbers` | where the members' random numbers come from: `independent`, or `rqmc` (randomised quasi-Monte Carlo, below); `rqmc(scramble = shift)` chooses the cheaper randomisation |
 
 In MCMC, the estimate of the likelihood from an ensemble Kalman filter is random, so the chain is a pseudo-marginal one, and it sticks when an estimate happens to be large [@drovandi2022ensemble]. With `correlated = true`, each member's random numbers (its initial draw, its transitions and its perturbed observations) come from its own seed, and a proposal keeps the seeds of all members but `refresh` of them, chosen at random, so that the estimates at the current and proposed values are correlated [@tran2016block]. The chain targets the same distribution as without correlation. @drovandi2022ensemble correlate the random numbers differently, moving all of them a little at each proposal (a Crank–Nicolson step on standard normals), which needs every draw of the model to be written in terms of standard normals; replacing whole members works with any model, at the cost of a coarser change (about $1 - k/N$ correlation between successive estimates at the same parameters, for $k$ refreshed members out of $N$). For a linear-Gaussian AR(1) model with 50 observations and 10 members, `correlated = true` raised the acceptance rate from 0.22 to 0.59 and the effective sample size 2.7 times, at the same cost per iteration; with 25 members, from 0.39 to 0.69, and the effective sample size 1.3 times (`refresh = 1`) or 1.6 times (`refresh = 3`). In each case the posterior agreed with the Kalman filter's.
 
 `correlated = crank_nicolson(sd = s)` is @drovandi2022ensemble's version: the standard normals behind every member's draws are stored, and a proposal replaces each $z$ by $\sqrt{1 - s^2}\,z + s\,\varepsilon$ with a new standard normal $\varepsilon$ (the default $s$ is 0.1). It needs every draw of the inner model to be made from standard normals by ilike's built-in Gaussian distributions: a `norm` or `mvnorm` prior on the state, `linear_gaussian` or `nonlinear_gaussian` transitions, and Gaussian measurements (whose perturbed observations the stochastic shifter draws). A model that draws otherwise, for example with a transition written in C++, stops with a message; `correlated = true` works with it. A small $s$ keeps successive estimates very close, so proposals are accepted often, but then the stored normals change slowly and the chain can take long to explore them; a larger $s$ trades the two. For the AR(1) model above with 10 members, $s = 0.1$ gave an acceptance rate of 0.71 but an effective sample size of only 195, and $s = 0.2$ an acceptance rate of 0.66 and an effective sample size of 749 (against 228 uncorrelated and 616 with `correlated = true`); with 25 members, $s = 0.4$ gave 1870 (against 1205 and 1548). Storing the normals costs about 4% more time per iteration here, and memory in proportion to the number of observations, members and dimensions.
+
+With `estimator = unbiased_gaussian`, each observation's density is estimated without bias, by the estimator of @ghurye1969unbiased, as @drovandi2022ensemble suggest. The ensemble Kalman filter's estimate of the likelihood is the product, over the observations, of a Gaussian density whose mean and covariance are those of the members' predicted measurements; plugging estimated moments into a Gaussian density gives a biased estimate of it, even when the predicted measurements are exactly Gaussian, so the posterior that MCMC targets depends on the number of members. The unbiased estimate is computed from the members' predicted measurements together with their simulated noise (a sample from the predictive distribution of the observation), and is exactly unbiased for each observation's density when that sample is Gaussian; the posterior then depends less on the number of members, which matters most with few members (for example with correlated estimates). It needs more members than the size of the measurement plus 3, and is a little more variable than the plug-in density. The same estimator is used for the synthetic likelihood (`unbiased = true`, section "Synthetic likelihood `sl`") and by `IENKI(estimator = "unbiased_gaussian")`.
+
+With `random_numbers = rqmc`, the members' random numbers are randomised quasi-Monte Carlo points, as @drovandi2022ensemble suggest: at each step, the standard normals that the members draw (for the initial state, the transition, and the perturbed observation) are the points of a Sobol' point set [@joe2008constructing], one point per member, mapped to normals. The points fill the space more evenly than independent draws, so the ensemble's mean and covariance, and so the estimate of the likelihood, are less variable. Each run randomises the points afresh, by nested scrambling [@owen1995randomly], computed by the hash-based method of @burley2020practical, so that, taken one at a time, each member's numbers are still standard normal. `rqmc(scramble = shift)` uses a random digital shift instead, which is cheaper and usually a little less accurate. The points are dealt to the members in a new random order at each step (randomly permuted array-RQMC, @lecuyer2008randomized; @gerber2015sequential). In a 50-step linear-Gaussian example with 64 members, the variance of the log-likelihood estimate was about a quarter of that with independent numbers (a sixth with 256 members), for 10 to 20% more time; the gain is larger when the transition is expensive to simulate. Powers of 2 members suit the points best, though any number may be used. As with `correlated = crank_nicolson(…)`, every draw of the inner model must be made by ilike's built-in Gaussian distributions (a `norm` or `mvnorm` prior on the state, `linear_gaussian` or `nonlinear_gaussian` transitions and measurements); otherwise the filter stops with a message. Not available with `correlated` estimates, with `estimator = unbiased_gaussian` (which is unbiased only for independent members), or in SMC² (section "SMC sequence"). `EnKF()` takes the same choice as `random_numbers = "rqmc"` and `scramble = "shift"`.
 
 ## Models written in Stan
 
@@ -1764,9 +2245,11 @@ For a comprehensive description see @chopin2020introduction.
 
 The R function `IS` implements importance sampling in ilike. The function returns the normalising constant estimator from equation "eq:is-Z", along with writing output to the specified `results_name` directory.
 
-In addition to the arguments described in section "Inference algorithm arguments", the `IS` function only has one additional argument:
+In addition to the arguments described in section "Inference algorithm arguments", the `IS` function has more arguments:
 
 - `number_of_importance_points` (required) This argument provides the number of importance points $n$ to be drawn from the proposal distribution $q$.
+- `proposal` (optional) The importance proposal, written as in an algorithm section (for example `"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"`). It replaces the section's proposal, and needs the recipe given as its file(s). With a mixture of proposals (section "Several proposals: `mixture`"), the returned log evidence has the attributes `components` and `relative_variance`.
+- `iterations` and `adapt` (optional) Several runs, the proposal adapted between them (section "Adaptive importance sampling").
 
 Section "SMC output" describes how to visualise the output of an IS algorithm after it has finished running.
 
@@ -1847,6 +2330,97 @@ To run an MCMC algorithm the user needs to provide the following in the algorith
 2. the criterion for terminating the chain (`termination = iterations(10000)`).
 
 A complete description is provided in chapter "Markov chain Monte Carlo".
+
+## Unbiased MCMC: `unbiased_MCMC`
+
+### Algorithm
+
+An MCMC average is biased by the chain's starting point: its burn-in is a guess. Unbiased MCMC removes that bias by running pairs of chains coupled so that they meet exactly after a random number of steps [@jacob2020unbiased; @atchade2024unbiased]. Each pair gives an estimate whose expectation is the posterior expectation, whatever the starting points, so the pairs can run independently (in parallel) and their average comes with a standard error from the central limit theorem over pairs.
+
+A pair has two chains $X$ and $Y$, both moving by the algorithm's moves, and three settings: a burn-in $k$, a length $l \ge k$ and a lag $L \ge 1$.
+
+-----
+
+**A lagged pair of coupled chains**
+
+| *Draw* $X_0$ *and* $Y_0$ *independently from the starting distribution.*
+| *Move* $X$ *alone for* $L$ *steps.*
+| *Then move the pair* $(X_t, Y_{t-L})$ *jointly, by the coupled moves, until* $X_t = Y_{t-L}$: *the meeting time* $\tau$.
+| *Then move* $X$ *alone until time* $l$.
+| **OUTPUT:** $H_{k:l} = \frac{1}{l-k+1}\sum_{t=k}^{l} h(X_t) + \sum_{t=k+L}^{\tau-1} v_t \{h(X_t) - h(Y_{t-L})\}$, *with* $v_t = \frac{\lfloor (t-k)/L\rfloor - \lceil \max(L, t-l)/L\rceil + 1}{l-k+1}$.
+
+-----
+
+The first term is the usual MCMC average after a burn-in; the second cancels its bias, and is zero when the chains meet early ($\tau - L \le k$). Replacing $h$ by point masses gives a weighted sample whose weights sum to one, some of them negative (a *signed measure*): any $h$ can be chosen after the run.
+
+The coupled move of a pair draws the two chains' proposals jointly so that they can be equal, and accepts or rejects both with one common uniform. Each chain on its own still moves exactly as by the move. The proposals are coupled as follows (`coupling = …` on a move chooses):
+
+- a Gaussian random walk, `norm_rw` or `mvnorm_rw`, and a Langevin proposal: the reflection-maximal coupling (`coupling = reflection`, the default), whose meeting times grow slowly with the dimension;
+- `unif_rw`, `mirror`, `barker` and proposals written as functions with a density: the maximal coupling (`coupling = maximal`, or `maximal(eta = e)` with $0 < e \le 1$, which bounds the variance of its cost);
+- independent proposals (`independent_mh`): one draw for both chains;
+- `coupling = common`: the same random numbers for both chains, which brings them closer but cannot make them meet; a sweep with such a move needs another move that can meet.
+- `hmc(…)` (in `metropolis_hastings`) and `nuts`: a common momentum and common random numbers for both chains [@heng2019unbiased]. With a strongly log-concave target this brings the chains close, but they never meet exactly, so the algorithm needs a move that can meet as well: a random walk with small steps, in a random sweep chosen about one time in ten to twenty, or in a deterministic sweep:
+
+```
+move h = metropolis_hastings(hmc(mu, step = 0.15, steps = 5))
+move r = metropolis(norm_rw(mu, 0.05))
+weights = [0.9, 0.1]
+```
+
+  How fast HMC brings the chains together depends on its integration time (`step` times `steps`): an integration time near half a period of the posterior (for a Gaussian of standard deviation $s$, about $\pi s$) hardly brings them together at all, so try a shorter one if the meeting times are long. An algorithm whose moves cannot make the chains meet is refused.
+
+A likelihood that is an estimate (an inner particle filter, `pf(inner)`, as in particle marginal Metropolis–Hastings; a latent variable integrated out by importance sampling; a simulator) makes the chain's state the parameters *and* the estimate, so two chains meet only if their estimates are equal too. Both chains' estimates are therefore drawn from the same random numbers at each step: when their proposals coincide, so do their estimates [@middleton2020unbiased]. The example `lang_unbiased_pseudo_marginal.ilike` does this with importance sampling. The `exchange` and `averaged` moves couple in the same way (their auxiliary draws from common random numbers); since their auxiliary draws are not kept in the state, the chains meet when both accept the same proposal.
+
+`gibbs` moves and moves on elements (section "Moves on elements") are coupled element by element: each element's two draws, over its states, from its normal, gamma, inverse gamma or beta full conditional, or by a random-walk step, come from a maximal coupling of the two chains' laws [@jacob2020unbiased]. With discrete states the chains can meet even when the conditionals differ a little, since equal draws have positive probability.
+
+`conditional_smc` on the latent path of a state-space model (particle Gibbs) is coupled as coupled conditional particle filters [@jacob2020smoothing; @lee2020coupled]: the two chains' particle filters use the same random numbers, and their ancestors, their final particle and (with `path = backward`) their backward draws come from maximal couplings, so the chains' paths can become equal. This needs `resampling_scheme = multinomial` (each ancestor an independent draw; `path = ancestor_sampling` uses it already); backward sampling usually meets much sooner on long series. The example `lang_unbiased_smoothing.ilike` couples a random walk on a parameter with conditional SMC on the path.
+
+The moves are `metropolis`, `metropolis_hastings` (with the proposals above and `hmc`), `independent_mh`, `nuts`, `exchange`, `averaged`, `gibbs` and `conditional_smc` moves, moves on elements, and sweeps of them. Moves that adapt, unadjusted moves, `gibbs` with free labels, locally balanced moves, moves on elements limited by a model indicator, `conditional_smc` on a model variable or on a kept pseudo-marginal run, moves whose step makes a new state (`multiple_try`, latent-variable and jump moves), other kinds of moves, moves on a transformed scale (except with `coupling = common`) and estimates whose random numbers the coupling cannot reach are refused for now, with the reason.
+
+### Running it
+
+`unbiased_MCMC` takes the arguments of section "Inference algorithm arguments", and:
+
+- `pairs` The number of pairs.
+- `burn_in`, `length` and `lag` The settings $k$, $l$ and $L$ (defaults 0, `burn_in` and 1).
+- `initial_values` (optional) One initial value for every chain, or one per chain (two per pair, $X$ then $Y$). Without it each chain starts at an independent draw from the importance proposal or the prior.
+
+In a file, the algorithm section gives them:
+
+```
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.5))
+  estimator = unbiased(burn_in = 50, length = 500, lag = 50)
+  pairs = 100
+}
+```
+
+`MCMC()` refuses such a section. The example `lang_unbiased_mcmc.ilike` (in `system.file("extdata", package = "ilike")`) has this section and a sweep. The results are read with
+
+```r
+unbiased_MCMC(recipe, results_name = "u", algorithm = "unbiased")
+output = load_unbiased_mcmc_output("u")   # Pair, Chain (X or Y), Time, Weight, ParameterName, Dimension, Value
+unbiased_estimate(output, "mu")            # the posterior mean of mu: Estimate, StandardError, Lower, Upper, Pairs
+unbiased_estimate(output, "mu", h = function(x) x^2)
+meeting_times(output)                      # each pair's meeting time and cost
+```
+
+`unbiased_estimate` gives each pair's estimate (attribute `per_pair`), their mean and its standard error.
+
+### Choosing the settings
+
+The settings change the cost and the variance, never the expectation. A guideline [@atchade2024unbiased]: run a few hundred pairs with `lag = 1`, `burn_in = 0` and `length = 0`, and look at the meeting times; set `burn_in` to a large quantile (say 99%) of $\tau - L$, `lag = burn_in` and `length = 10 * burn_in`. The estimator is then nearly as efficient as MCMC. Small settings give unbiased estimates with a much larger variance (heavy tails when the chains start far apart). `tune_unbiased_MCMC` runs that pilot (writing nothing) and returns the suggested settings, with the pilot's meeting times and bound:
+
+```r
+t = tune_unbiased_MCMC(recipe, algorithm = "unbiased", pairs = 200)   # quantile = 0.99 by default
+unbiased_MCMC(recipe, results_name = "u", algorithm = "unbiased", burn_in = t$burn_in, length = t$length, lag = t$lag)
+```
+
+### Convergence bounds
+
+The meeting times also bound how far the chain at time $k$ is from the posterior, for every $k$ at once [@biswas2019estimating; @atchade2024unbiased]: the total variation distance is at most the average over pairs of $\max(0, \lceil (\tau - L - k)/L \rceil)$, and the 1-Wasserstein distance (Euclidean, over the stored variables) at most the average of $\sum_{j \ge 1,\, k + jL < \tau} |X_{k+jL} - Y_{k+(j-1)L}|$. `coupling_bounds("u")` gives both as a data frame with columns `k`, `TV`, `TVBound` (capped at 1) and `W1`; given what `unbiased_MCMC` returns, it gives the total variation bound alone. These bounds say how long a burn-in an ordinary MCMC run needs from the same start. A larger lag usually gives tighter bounds.
+
+Three cautions. A variable that no move changes must start at the same value in both chains of a pair (give it in `initial_values`): otherwise the chains can never meet, and the run does not end. Every pair must run to the end: averaging only the pairs that finish first biases the estimate, since an estimate and its cost are related. And with a multimodal target and every chain started in one mode, meeting times can look short while the estimate is poor and the bounds wrong; start the chains spread out.
 
 ## SMC with MCMC moves
 
@@ -2001,7 +2575,7 @@ Section "Ensemble Kalman output" describes how to visualise the output of the En
 
 ### ilike recipe requirements
 
-The EnKF requires the specification of an SSM, following chapter "State-space models". The transition model may be given in any way, but the measurement model must be a Gaussian data model, `linear_gaussian(…)` or `nonlinear_gaussian(…)` (section "Gaussian data models"). The algorithm section may hold the number of ensemble members (`ensemble_members = 500`) and the shifter (`shifter = stochastic()`, `sqrt()` or `adjustment()`: the method for moving the ensemble at each update). When the model has several measurement factors, `likelihood = [obs1, obs2]` in the algorithm section names those whose likelihood the update uses (the others are left out of the run, as if they were not in the model); the default is every factor. The same setting applies to `IENKI`.
+The EnKF requires the specification of an SSM, following chapter "State-space models". The transition model may be given in any way, but the measurement model must be a Gaussian data model, `linear_gaussian(…)` or `nonlinear_gaussian(…)` (section "Gaussian data models"). The algorithm section may hold the number of ensemble members (`ensemble_members = 500`) and the shifter (`shifter = stochastic()`, `sqrt()` or `adjustment()`: the method for moving the ensemble at each update), and `estimator = unbiased_gaussian` for an unbiased estimate of each observation's Gaussian density in place of the plug-in one (also an argument of `EnKF`, and of the `enkf` factor: section "Ensemble Kalman filter `enkf`"). When the model has several measurement factors, `likelihood = [obs1, obs2]` in the algorithm section names those whose likelihood the update uses (the others are left out of the run, as if they were not in the model); the default is every factor. The same setting applies to `IENKI`.
 
 ## Iterative ensemble Kalman inversion
 
@@ -2304,7 +2878,7 @@ Models with a latent Gaussian field (a smooth trend, a spatial effect, random ef
 
 **The parameters.** **First choice:** particle marginal Metropolis–Hastings (PMMH): MCMC on the parameters with the likelihood estimated by a particle filter, `factor filter = pf(inner, particles = N, correlated = crank_nicolson(sd = 0.2))` (sections "Algorithmic likelihoods" and "Particle filter `pf`").
 
-The filter's estimate of the likelihood is noisy, and a chain whose current estimate happens to be high gets stuck. Correlating the estimates at the current and proposed parameters cancels much of the noise in their ratio. On an AR(1) model with 50 particles, the effective sample size of the parameter rose from 235 to 944 with correlation, and on a two-dimensional model from 57 to 579, for 1.35 to 1.7 times the time per iteration. A common rule for the number of particles is that the log of the likelihood estimate should have a standard deviation of about 1 to 1.5 near the posterior mean [@doucet2015efficient]; with correlated estimates fewer particles suffice. The correlated filter is not available with `parallel = TRUE` or with transitions written as functions.
+The filter's estimate of the likelihood is noisy, and a chain whose current estimate happens to be high gets stuck. Correlating the estimates at the current and proposed parameters cancels much of the noise in their ratio. On an AR(1) model with 50 particles, the effective sample size of the parameter rose from 235 to 944 with correlation, and on a two-dimensional model from 57 to 579, for 1.35 to 1.7 times the time per iteration. A common rule for the number of particles is that the log of the likelihood estimate should have a standard deviation of about 1.2 near the posterior mean [@doucet2015efficient]. @sherlock2024variance shows that what matters is the relative variance of the estimate itself, $\mathrm{var}(\hat Z)/E(\hat Z)^2$, and recommends about 1.5; the two rules agree when the log estimate is close to normal, and where they differ (an estimate with heavy tails, whose log can look well behaved while the chain's averages have infinite variance) the relative variance is the safer guide. `estimate_variability(recipe, parameters = list(…))` repeats the estimate at a point, with a new seed each time, and reports the relative variance, the standard deviation of the log estimate, and `scale`, the factor by which to multiply the number of particles to bring the relative variance to 1.5 (assuming the log estimate's variance falls as one over the number of particles; a large relative variance cannot be measured from a hundred or so replicates, which seldom contain the rare large estimates behind it, so far from the target `scale` falls back on the variance of the log estimate); with `criterion = "log_sd"`, `scale` aims instead at a standard deviation of the log estimate of 1.2, and `target` changes either aim; it warns when a few estimates dominate the rest, a sign of heavy tails. The same helper serves any estimated factor: the members of an `enkf`, or the simulations of a synthetic likelihood `sl`. With correlated estimates fewer particles suffice. The correlated filter is not available with `parallel = TRUE` or with transitions written as functions.
 
 **Then try:** SMC² (section "SMC sequence"), an SMC sampler over the parameters that takes the observations in one at a time, each particle carrying its own filter. It gives the evidence, and the posterior after each observation. Its cost grows with the square of the series' length, so use `move_only_after_resampling = true` (section "Moving only after resampling"): on a test model this cut the time from about 110 s to 8 s with the same accuracy. With a Kalman filter in place of the particle filter, `kf(inner)`, a step is exact and cheap.
 

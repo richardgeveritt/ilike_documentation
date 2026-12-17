@@ -264,6 +264,16 @@ Parameters copied_parameters(parameters);
 Parameters another_copied_parameters = parameters;
 ```
 
+**Copies share their variables.** A copy made this way is cheap because it does not copy the matrices: the copy and the original hold the same ones. So writing into a variable of the copy (`copied_parameters["theta"](0) = 1.0;`) also changes the original, even when the original was received as `const Parameters &`. The same holds for the result of `merge` (below), for `duplicate()`, and for the matrices reached through the iterators (`vector_begin()`, …). In a log density or simulator this silently changes the particle's parameters and makes the run wrong, with no error. To change values, make a copy with matrices of its own first:
+
+```{Rcpp,eval=FALSE}
+// a copy with its own matrices: changing it leaves "parameters" alone
+Parameters changed = parameters.deep_copy();
+changed["theta"](0) = 1.0;
+```
+
+Replacing a variable with a new matrix through `[]` is a write too, so it needs a deep copy in the same way; adding a variable that the original does not have is safe. The results of `pow(parameters, k)` and `scale * parameters` have matrices of their own.
+
 #### Combining
 
 ```{Rcpp,eval=FALSE}

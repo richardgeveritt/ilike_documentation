@@ -36,6 +36,82 @@ A built-in proposal is one of `norm(variable, mean, sd)`, `mvnorm(variable, mean
 
 Without a `proposal`, the prior is used, and then only simulation from the prior is needed (section \@ref(requirements-is)). MCMC chains started without initial values also start at draws from the proposal.
 
+### Several proposals: `mixture` {#is-mixture}
+
+When no single proposal covers the target well, for example when the target has several modes, importance sampling can draw its points from several proposals $q_1, \ldots, q_J$, each placed where it is useful. This is *multiple importance sampling* [@veach1995optimally; @elvira2019generalized]:
+
+```
+proposal = mixture([norm(theta, -4, 1), norm(theta, 4, 1)])
+proposal = mixture([norm(theta, -4, 1), norm(theta, 4, 1)], weights = [1, 3],
+                   allocation = systematic, heuristic = balance, label = component)
+proposal = mixture(k in 1:K, mvnorm(theta, centres[k, ], Sigma))   // an indexed family
+```
+
+The components are built-in proposals of the same variables. In the indexed form, `K` must be known when compiling. Each point records which component drew it, in a variable named by `label` (default `component`), which is written with the points.
+
+- `weights` (default: equal) gives the proportion $\alpha_j$ of points drawn from each component (normalised to sum to one).
+- `allocation` says how the components of the $n$ points are chosen:
+  - `systematic` (the default), `stratified` or `residual`: the number of points $n_j$ from component $j$ is within one of $n\alpha_j$ (with `systematic`, exactly $\lfloor n\alpha_j\rfloor$ or $\lceil n\alpha_j\rceil$);
+  - `multinomial`: each point's component is drawn independently.
+- `heuristic` says how each point is weighted, through a weight $\omega_j(\theta)$ that shares the point among the components [@veach1995optimally]:
+  - `balance` (the default): the weight is $\tilde\pi(\theta)/\psi(\theta)$, where $\psi(\theta) = \sum_j c_j q_j(\theta)$, with $c_j = n_j/n$ for the stratified allocations and $c_j=\alpha_j$ for `multinomial`. This is the *balance heuristic* or *deterministic mixture* weight. With `multinomial` it is ordinary importance sampling from the mixture;
+  - `power(k)`: $\omega_j \propto (c_j q_j)^k$, Veach's power heuristic ($k = 2$ is usual);
+  - `maximum`: each point is counted only by the component with the largest $c_j q_j(\theta)$ there;
+  - `none`: each point is weighted by its own component alone, $\tilde\pi(\theta)/q_\ell(\theta)$ for a point from component $\ell$ ($\omega_j = c_j$, constant). This is the standard multiple importance sampling estimator, usually the worst.
+
+Every choice gives an unbiased estimate of the normalising constant. `balance` usually has the smallest variance, and is the only one whose weight does not depend on the component that drew the point. The cost of weighting a point is the evaluation of all $J$ components (except with `none`), so $nJ$ evaluations in all. When every component is a Gaussian (`norm`, `mvnorm`) of the same variables, the $J$ densities at a point are computed together, which is much faster than one at a time (about eight times, for 729 components in three dimensions).
+
+With many components, `groups` cuts this cost with the *partial* balance heuristic [@elvira2015efficient]: the components are split into groups, and each point is weighted over its own group only, $\tilde\pi(\theta)/\psi_g(\theta)$ with $\psi_g$ the mixture of its group's components. This is still unbiased, at $nJ/P$ evaluations for $P$ groups. Each group's mixture must cover the target on its own, so the groups should be spread out. `groups = P` makes $P$ groups of sizes within one, each a fixed, spread-out selection of the components. `groups = [1, 2, 1, 2]` gives each component's group. Groups usually raise the variance, so they pay only when the components are expensive to evaluate. Groups are only for `heuristic = balance`, and since a point's weight then depends on its group, annealing from such a mixture needs the label named (below).
+
+`IS()` then returns two more attributes with the log evidence (section \@ref(inference-is)):
+
+- `components`: a data frame of each component's number of points, its share of the normalised weight, and its contribution to the log evidence. This shows which proposals the target uses.
+- `relative_variance`: an estimate of $\mathrm{var}(\hat Z)/Z^2$ from the run. For the stratified allocations it is computed within the components; for `multinomial` it is $(n\sum_i (w^i)^2 - 1)/(n - 1)$.
+
+An SMC sampler with MCMC moves draws its first generation from the mixture in the same way. With `sequence = annealing(…)` the path then starts at the mixture: the targets are $\psi(\theta)^{1-\beta}\,\tilde\pi(\theta)^{\beta}$, so the particles of each component are carried towards the target from where they were drawn, and adaptive targets (`target = cess(…)`) and resampling work as usual. Without a named label this needs `heuristic = balance` (the default), the only weighting whose $\psi$ is a density of the point alone; the others are refused with annealing unless the label is named (below). The returned log evidence then has the attribute `components` (the share of the final weight carried by the particles drawn from each component), but not `relative_variance`, whose formulas are those of importance sampling.
+
+Naming the label (`label = component`) chooses another path, on the point and the component that drew it together [@medina2025annealing]. Each particle keeps its component $\ell$, and its target at power $\beta$ is
+$$
+\eta_\beta(\theta, \ell) \propto \left(c_\ell q_\ell(\theta)\right)^{1-\beta} \left(\tilde\pi(\theta)\,\omega_\ell(\theta)\right)^{\beta},
+$$
+where $\omega_\ell(\theta)$ is the component's share of $\theta$ under the heuristic ($c_\ell q_\ell/\psi$ for `balance`). Since the shares sum to one, the evidence at $\beta = 1$ is still that of $\tilde\pi$, and it splits into one part per component (the `components` attribute). The moves leave the component alone, so each particle is annealed from its own proposal towards the part of the target its component covers. The incremental weights are those of the path from the mixture; what changes is the moves' targets. Any heuristic may be used on this path. Three versions from the paper:
+
+```
+algorithm adaptive {          // adaptive targets and resampling
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.99)
+  resampling = ess(0.5)       // ess(1): resample at every step
+}
+algorithm ais {               // a fixed schedule and no resampling: annealed importance sampling
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.01, 0.03, 0.1, 0.3, 0.6, 1])
+  resampling = ess(0)
+}
+```
+
+Gradient-based moves (`langevin`, `hmc`, …) work on both paths from a mixture of Gaussian components. They read the gradient of the mixture's density and, on this path, of the component's share. Annealing from a single Gaussian importance proposal also allows them.
+
+On this path the component may also be moved, with a Gibbs move that draws it given the point at the current target. This is not in the paper, but it is valid, and it lets a particle change component as it is annealed:
+
+```
+move g = gibbs(component, values = [1, 2])    // the label's name, and the components' numbers
+```
+
+The paper's annealed importance sampling uses the schedule chosen by an adaptive run. `SMC_with_MCMC(…, record_schedule = TRUE)` returns that run's schedule as the attribute `schedule` (the start, then each step's value of the sequence variable). Another run can then use it as a fixed schedule, `sequence = annealing(power, betas)`, with `betas` a constant given in `model_parameter_list`:
+
+```r
+run = SMC_with_MCMC(file, algorithm = "adaptive", number_of_particles = 500, record_schedule = TRUE)
+SMC_with_MCMC(file, algorithm = "ais", number_of_particles = 500,
+              model_parameter_list = list(betas = attr(run, "schedule")))
+```
+
+The proposal may also be given in R, which replaces the section's: `IS("model.ilike", proposal = "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])", number_of_importance_points = 1000)`, and likewise for `SMC_with_MCMC()`. This needs the recipe as its file(s). An example is in `system.file("extdata", "lang_mis.ilike", package = "ilike")`.
+
 ## Moves
 
 The MCMC moves of an SMC sampler are written as in chapter \@ref(mcmc). At each iteration, each particle is moved by running the MCMC for the number of iterations given by `termination = iterations(n)`. The option `smc_adapt` (section \@ref(smc-adaptor)) sets a move's proposal from the particles before each iteration.
@@ -57,6 +133,53 @@ cat(readLines("examples/language/smc_backward.ilike"), sep = "\n")
 ```
 
 On this model, 30 runs of 200 particles gave estimates of the evidence whose mean was 1.02 (standard error 0.03), 0.99 (0.02) and 1.01 (0.006) times the exact value for the random walk with `weighting = backward`, the Langevin kernel with `weighting = backward`, and the Langevin kernel with `weighting = marginal`. A forward kernel that moves far makes the backward weights vary a lot: with the random walk tuned to the whole covariance of the particles (`gaussian()` instead of `gaussian(c = 0.5)`) the estimates were still unbiased but their logarithm's variance was about 0.6 instead of 0.02. `SMC_with_MCMC()` and `SMC_marginal()` remain; each refuses a section whose `weighting` it does not run.
+
+### Adaptive importance sampling {#adaptive-is}
+
+`IS()` can also run importance sampling several times, adapting the proposal from the weighted points between runs, with `iterations` and `adapt` in the section (or as arguments of `IS()`):
+
+```
+algorithm apis {                 // adaptive population importance sampling
+  proposal = mixture([norm(theta, -2, 2.5), norm(theta, 2, 2.5)])
+  iterations = 5
+  adapt = means
+}
+algorithm amis {                 // adaptive multiple importance sampling
+  proposal = norm(theta, 0, 5)
+  iterations = 5
+  adapt = amis
+}
+```
+
+- `adapt = means` [@martino2015adaptive]: the proposal is a mixture of Gaussians. After each run, each component's mean moves to the weighted mean of the points it drew. Each run's estimate of the evidence is unbiased given its proposal, and `IS()` returns the log of their average, with the attributes `iterations` (each run's log estimate) and `component_means`.
+- `adapt = amis` [@cornuet2012adaptive]: after each run, a Gaussian fitted to all the weighted points so far is the next run's proposal. Every point of every run is then weighted by the target over the mixture of all the proposals used, each with its share of the points. The estimate is consistent but not unbiased, since the proposals depend on the points. The attribute `weighted_sample` holds every point and its normalised log weight. The cost of the reweighting grows with the square of the number of runs.
+
+The proposals are Gaussians (`norm`, `mvnorm`) of one variable, or a mixture of them with `heuristic = balance`. The results written to file are those of the last run. On the two-mode model of section \@ref(is-mixture), five runs of 200 points gave estimates with mean 0.998 times the exact value and variance 0.0023 for `adapt = means`, starting from components at $\pm 2$ that moved to the modes at $\pm 4$. One broad proposal with 1000 points gave variance 0.0042. `adapt = amis` from one broad Gaussian (mean 1.009, variance 0.0044) did no better there, since one Gaussian cannot fit two modes.
+
+*Layered adaptive importance sampling* [@martino2017layered] places the mixture's components at the states of MCMC chains: run `MCMC()` with several chains, take their states with `mixture_centres()`, and give them to the model as the centres of an indexed mixture.
+
+```r
+MCMC(file, algorithm = "chains", number_of_chains = 4, results_name = "chains")
+centres = mixture_centres(load_mcmc_output("chains"), "theta", burn_in = 100, thin = 20)
+recipe = compile(file, model_parameter_list = list(centres = centres, K = nrow(centres)))
+IS(recipe, algorithm = "grid", number_of_importance_points = 2000)  # proposal = mixture(k in 1:K, mvnorm(theta, centres[k, ], S))
+```
+
+On the three-dimensional example `system.file("extdata", "lang_mis_grid.ilike", package = "ilike")`, 40 centres from four short chains gave estimates of the evidence with variance 0.00015 times its square, against 0.0085 for a fixed grid of 729 components with the same number of points.
+
+### Population Monte Carlo {#pmc}
+
+Marginal SMC at a target that does not change is *population Monte Carlo* with deterministic-mixture weights [@cappe2004population; @elvira2017improving]. `sequence = repeat(T)` runs $T$ generations at the target itself:
+
+```
+algorithm pmc {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)])   // optional: the first generation's proposal
+  kernel = norm_rw(theta, 1)
+  sequence = repeat(5)
+}
+```
+
+The first generation is drawn from the proposal (or the prior). At each later generation, every particle is drawn from the kernel around a resampled particle, and weighted by the target over the mixture of the kernel around the whole previous generation. Each generation's estimate of the evidence is unbiased. `SMC_marginal()` returns the log of their average, also unbiased and less variable, with the attribute `iterations` giving each generation's log estimate. On the two-mode model of section \@ref(is-mixture), 40 runs of 200 particles over five generations, the average's variance was about half the last generation's alone.
 
 ### Controlled SMC {#smc-controlled}
 
@@ -169,7 +292,20 @@ The same works with a Kalman filter, `factor filter = kf(inner)`, or an ensemble
 
 The filters need more particles as more observations are taken in: for the moves on the parameters to be accepted often enough, the number of particles should grow roughly in proportion to the number of observations [@chopin2013smc2]. With `pf(inner, increase = exchange(below = 0.2, multiply = 2, max = 1000))`, after any step whose moves changed fewer than 20% of the particles, every particle gets a new filter with twice as many particles (at most 1000), run through the observations so far, and its weight is multiplied by the ratio of the new filter's estimate of the likelihood to the old one's (the exchange step of @chopin2013smc2). This keeps the estimates exact. It happens only at whole observations. The filters' sizes and the acceptance rates at each step are read with `load_smc_inner_particles(results_directory)`. The same setting works for an ensemble Kalman filter, `enkf(inner, ensemble_members = 10, shifter = "stochastic", increase = exchange(below = 0.6, max = 200))`, which then grows its ensembles. Because the ensemble filter's estimate of the likelihood is not unbiased, the posterior it targets depends on the ensemble size; each exchange moves the particles from the target with the old size to the one with the new size, and the results at the end are those for the final size. It is a way of not having to choose the number of particles in advance; when a good fixed number is known, a fixed number can be cheaper (in the example above, filters of 100 particles throughout gave a more accurate evidence in less time than filters starting from 10 and growing to 400).
 
-Gradient-based moves (`langevin`, `hmc`, `nuts`, the bouncy and piecewise-deterministic moves) can be used with data tempering: the gradient is that of the current target, the data points already in plus the next one at its fractional power, and it costs only the points already in. Second derivatives, and minibatch gradients (`subsample = m`), are not available with data tempering yet, and data tempering cannot be combined with another sequence.
+Gradient-based moves (`langevin`, `hmc`, `nuts`, the bouncy and piecewise-deterministic moves) can be used with data tempering: the gradient is that of the current target, the data points already in plus the next one at its fractional power, and it costs only the points already in. Minibatch gradients (`subsample = m`) work with data tempering too: the minibatch is drawn from the data points already in, scaled up to their number, plus the partly included point at its power, an unbiased estimate of the current target's gradient. Control variates (`adapt = control_variate(…)`) are not available with it, since their full gradient at the centre would change as data points enter, and neither are second derivatives. Data tempering cannot be combined with another sequence.
+
+### Continuing a run when new data arrive {#continue-smc}
+
+A run over the data in the given order (`sequence = data(fraction, …, order = given)`) ends with the posterior given the data so far. When new observations arrive, `continue_SMC` carries on from its final generation instead of starting again:
+
+```r
+recipe = compile("model.ilike") # with, in its SMC section, sequence = data(fraction, [0, 1], order = given)
+SMC_with_MCMC(recipe, results_name = "day1", seed = 1)
+z = continue_SMC("day1", data = list(y = new_y), recipe, results_name = "day2", seed = 2)
+attr(z, "log_evidence") # log p(all the data); z itself is log p(new data | old data)
+```
+
+The new rows are appended to the data of the run continued, and an SMC over the data starts where that run ended (the old data's share of all the data) and takes in the new rows with the section's moves and settings (`schedule` gives other fixed points). The stored final generation is resampled to equal weights and each particle evaluated once at the old target. Continuations chain: each keeps, beside its results, the data it used and the total log evidence, and the next continues from it. The likelihood must loop over its data's size, `for (i in 1:length(y))`, which is read when the model runs (section \@ref(model-statements)); a prequential scoring rule (section \@ref(scoring-rules)) continues exactly: each particle's estimates of the old rows' terms are written with every generation and put back, and only the new rows are forecast, so the continuation targets what one long run would (for an AR(1) fitted to 8 observations and continued with 8 more, the posterior and total log evidence agreed with one run over all 16, and with quadrature when the forecasts had no noise). Gradient-based moves on a continued prequential factor use the particle's own forecasts of the old rows for the gradient, while its value is the stored estimate. Other factors that are estimated (simulation-based likelihoods, filters) cannot be continued yet, since a particle's estimate is part of its state and is not written. For a normal mean with 15 observations taken in five at a time, the third run's posterior mean and sd and the total log evidence (1.077, 0.258 and $-18.321$) agreed with one run over all the data (1.080, 0.265, $-18.320$) and with the exact values (1.075, 0.256, $-18.301$).
 
 ### A sequence of models `models` {#tsmc}
 
@@ -255,18 +391,72 @@ The model's factors may be estimates, for example a latent variable integrated o
 
 Waste-free chains (`SMC_with_MCMC(…, waste_free_chains = M)`, section \@ref(waste-free-smc)) can be used as in any SMC. Between the models' points the particles are kept compactly, as numbers, when the factors allow it (as for annealing: not with estimated factors), and as full particles only at the points where the transform acts. On the nested normal means with 20,000 particles this took 40% of the time and about half the memory of keeping full particles throughout; on the galaxy mixtures, whose marginal routes dominate the cost, the time was the same and the memory 15–20% lower. Not yet available: moves that use gradients with `birth_death(…, at = end)`.
 
+## Divide-and-conquer SMC: `tree` {#dc-smc}
+
+```
+tree = node(mu0, nodes(mu))
+```
+
+Divide-and-conquer SMC [@lindsten2017divide; @kuntz2021divide] splits the model into a tree of smaller models and runs an SMC sampler on each, from the leaves up. Each node of the tree holds some of the model's variables, or elements of them. `node(v, w[2], child, …)` holds the variables and elements listed and has the children given, and `nodes(v)` is one leaf for each element of `v`. Every element of every variable must be in exactly one node.
+
+A node's target is made of the model's terms that read only the variables in its subtree (the node and its descendants). A term goes to the lowest node whose subtree holds everything it reads: in a hierarchical model, a group's data go to the group's leaf, and the statement `mu[j] ~ norm(mu0, 1)` goes to the root. A node below the root also has an artificial prior on its own variables, since their real prior reads variables above it. ilike fits it to draws of the model's prior: a normal, or a lognormal for a variable whose draws are all positive. Each node runs an SMC with MCMC moves. Its first generation is its children's populations, each resampled and joined, with the node's own variables drawn from their artificial prior (at the root, from a distribution fitted the same way). Its sequence anneals its own terms in and the children's artificial priors out, with the section's `sequence = annealing(power, …)` (or `target = cess(…)`) as the schedule of every node. At the root the target is the model's posterior.
+
+A node runs the moves on variables in its subtree: a leaf moves its own `mu[j]`, and the root moves `mu0` and every `mu[j]`, which rejuvenates the leaves' particles after they are joined. With `sequence = annealing(power, [0, 1])` and no moves, this is the paper's basic algorithm: each node reweights its joined particles once.
+
+The estimate of the evidence is the product of the nodes' own estimates, and it is unbiased [@kuntz2021divide]. `SMC()` returns it with an attribute `nodes`, a data frame with each node's parent, its variables and the log evidence of its subtree's target. The root's generations are written as an SMC's (`load_smc_output`).
+
+**The tree built from the model.** With `tree = automatic` the tree is built from the model statements: the root holds the variables whose priors read no other variable (`mu0`), and what is left splits into the parts that no statement links (each group's `mu[j]` with its data), each of which is built the same way. A hierarchical model gives one subtree per group, at as many levels as the model has. `dc_tree(recipe, algorithm)` returns the tree a section would use, written or automatic, without running it: each node, its parent, its variables and the number of the model's terms it anneals in. An automatic tree's nodes take the section's settings; to give them settings of their own, copy the tree into a written one.
+
+**Settings of a node.** `node(…)` and `nodes(…)` take settings after the variables and children:
+
+- `prior = d(a, b)`: the artificial prior of each element the node holds, in place of the fitted one: `norm(mean, sd)`, `lnorm(meanlog, sdlog)`, `gamma(shape, rate)` or `unif(lower, upper)`, with numbers or constants. Not at the root, whose target is the model's.
+- `proposal = d(…)`: the distribution the node draws its own elements from, in place of its artificial prior (at the root, of the fitted distribution); it is annealed out as the node's terms come in. With numbers it is any of the four above; for a node holding one variable or element it may also read other variables, as a model statement does, for example the children's: `proposal = norm(sum(j in 1:4, mu[j]) / 4, 0.5)` draws `mu0` near the leaves' mean. The closer it is to the node's posterior of its elements given its children, the better [@kuntz2021divide].
+- `moves = [m1, m2]`: the section's moves the node runs (by default, every move on variables in its subtree). Each must change something in the node's subtree.
+- `particles = n` and `schedule = [0, …, 1]`: the node's own number of particles and annealing schedule.
+- `weighting = backward` or `weighting = marginal` with `kernel = k`: the node is the sampler of section \@ref(smc-weighting) with that weighting, its kernel K the proposal of the section's move `k`, which must be of the form `metropolis_hastings(…)` (for example `move k = metropolis_hastings(langevin(mu0, 1, 0.3))`) and change only variables in the node's subtree. With `backward`, the node's `moves = […]` rejuvenate its particles after resampling; `marginal` takes no moves beside its kernel. The other nodes stay SMC with MCMC moves, so one tree may mix weightings. A section's own `weighting` or `kernel` is not used with a tree. The evidence stays unbiased with `backward`; with `marginal` it is consistent, as for `SMC_marginal`.
+- `mixture = k`: mixture resampling at the node's merge [@lindsten2017divide]. Instead of joining its children's draws as they come, the node forms k times its number of particles of them, each with its own draw of the node's own variables, weighs them by its target at the first point of its schedule after 0, and keeps its number of particles, drawn by those weights; its run then goes on from that point. Combinations of the children's variables that fit together under the node's terms are kept more often, at the cost of k times the evaluations of the node's target at the merge; the moves are not run on all of them. With the schedule `[0, 1]` the node simply runs with k times its particles. The default, 1, is the ordinary merge. The evidence stays unbiased.
+
+A node can be written on its own line and used by name, in the tree or in another node:
+
+```
+node groups = nodes(mu, prior = norm(0, 10), particles = 500)
+tree = node(mu0, groups)
+```
+
+For example, four groups of five points, each group with its own mean around an overall mean:
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/dc_smc.ilike"), sep = "\n")
+```
+
+The exact log evidence is −31.467. With `dc_backward` (the root's mean drawn by a Langevin kernel with the backward weighting) and 500 particles, the mean of $\hat{Z}/Z$ over 100 runs was 0.96 (standard error 0.024). With `dc_sir` and 500 particles, the mean of $\hat{Z}/Z$ over 40 runs was 1.01 (standard error 0.08). With `dc_smc` and 2000 particles, the log evidence was −31.464, and the posterior means and standard deviations of `mu0` and `mu[j]` matched the exact ones. With `dc_mixture` (`mixture = 4` at the root) and 500 particles, the mean of $\hat{Z}/Z$ over 200 runs was 0.98 (standard error 0.017), and the standard deviation of $\log \hat{Z}$ was 0.25, against 0.27 for `dc_smc`, at the same time per run: on this model the root's terms all read `mu0`, which is drawn afresh for each combination, so choosing among more combinations helps little. With `dc_nodes` (500 particles at the root), the mean of $\hat{Z}/Z$ over 30 runs was 0.92 (standard error 0.045), and the standard deviation of $\log \hat{Z}$ was 0.27, against 0.52 for `dc_sir`: the root's proposal from the leaves' mean helps.
+
+**Inside a factor.** `tree = …` can also be given to `integrate u with smc(…)` (section \@ref(integrate)): the factor's estimate of $p(y \mid \theta)$ is then a tree's evidence over the elements of `u`, given the other parameters. It is unbiased [@kuntz2021divide], so pseudo-marginal MCMC on $\theta$ has the exact posterior as its target. The artificial priors are fitted afresh at each $\theta$, to draws of `u`'s prior given $\theta$. With `tree = automatic`, elements that no statement links given $\theta$ (random effects independent given their hyperparameters) each become a leaf under a root that holds nothing. For example, the group means integrated out, the chain on their mean and spread:
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/dc_pmmh.ilike"), sep = "\n")
+```
+
+The chain's means and standard deviations of `tau` and `mu0` were 1.44 (0.53) and −2.50 (0.80), against 1.40 (0.51) and −2.45 (0.77) by a grid. Not available inside a factor yet: `keep = true`, following an outer sequence (or `anneal = inside`), weightings other than `invariant`, and moves that use the estimate's gradient.
+
+**Parallel runs.** With `SMC(…, parallel = TRUE)`, nodes of which none is an ancestor of another run at the same time: the leaves first, then the nodes above them, and so on; the root runs last, its particles in parallel. Each node draws from its own random numbers, so the results are the same as those of a run without `parallel`. On a model with 16 groups of 20 points, 3000 particles and ten moves per step, a run took 1.2 s in parallel against 6.3 s, on 15 cores. Models with functions written in R, Python or Julia cannot run in parallel.
+
+Not available with a tree yet: data tempering, `sweep`, and twisting (controlled SMC) at a node. The variables must be continuous, and a factor that is not written as model statements (a `density(…)` with your own function) is placed at the root.
+
 ## Adaptive target
 
 `target` gives the method used to choose, at each iteration, the next value of the parameter of the sequence (the power, or the tolerance). A bisection finds the value, between the current value and the next value in the schedule, that gives the desired value of the criterion. Without `target`, the sampler moves directly to the next value in the schedule. So with an adaptive target, a short schedule such as `[0, 1]` is enough: the intermediate values are chosen as the sampler runs.
 
 - `cess(proportion)`: the next target is chosen so that the conditional effective sample size [@zhou2016toward] is the given proportion of the number of particles.
 - `ess(proportion)`: the next target is chosen so that the effective sample size [@kong1994sequential] is the given proportion of the number of particles. As described in @zhou2016toward, the conditional effective sample size is a more appropriate criterion for adaptive SMC when resampling is not performed at every iteration.
+- `khat(threshold)`: the next target is chosen so that the Pareto $\hat{k}$ of the weights [@vehtari2024pareto] equals `threshold` (0.7 if left out). $\hat{k}$ is the shape of a generalised Pareto distribution fitted to the largest fifth of the weights (at most $3\sqrt{N}$ of them), so it looks at the weights' tail, which the effective sample size, itself estimated from the same weights, can miss. Above 0.7 the weights give unreliable estimates, and below 0.5 they are well behaved; `khat(0.5)` is a cautious choice. It is noisier than the CESS, and needs at least 25 particles. Unlike the CESS, it reads the weights accumulated since the last resampling, so use it with resampling at every step (`resampling = ess(1)`): if the weights are not resampled, they already have $\hat{k}$ equal to `threshold` after a step, and the next target can hardly move. The column `ParetoK` of `load_smc_output()` gives each target's $\hat{k}$ (section \@ref(is-smc-output)), with any criterion.
 
 ## Adaptive resampling
 
 `resampling` gives the method used to decide when to resample.
 
 - `ess(proportion)`: resample when the effective sample size [@kong1994sequential] falls below the given proportion of the number of particles.
+- `khat(threshold)`: resample when the Pareto $\hat{k}$ of the weights [@vehtari2024pareto] exceeds `threshold` (0.7 if left out), that is when the weights' tail becomes too heavy. It needs at least 25 particles.
 
 Without `resampling`, the particles are resampled whenever the ESS falls below the number of particles.
 
@@ -294,6 +484,26 @@ An SMC sampler stops when it reaches the last value of its sequence. `terminatio
 
 An SMC algorithm section may thus have two `termination` settings: `iterations(n)` (or `adaptive_iterations(…)`, section \@ref(mcmc-termination)) for the MCMC moves, and `stable(…)` for the sampler.
 
+## Rounds: an unbiased evidence from a tuned schedule {#smc-rounds}
+
+An adaptive target chooses each step from the current particles, so the estimate of the evidence it gives is not exactly unbiased, and its schedule depends on the run. `rounds = K` (in the algorithm section, or the argument of `SMC_with_MCMC()`) runs SMC in rounds [@syed2024optimised]. Round 1 is the section as written, usually with an adaptive target. Each later round is SMC on a fixed schedule with twice as many steps as the round before (`round_growth = 2`; more steps for a larger value), placed by the previous round: each step's loss of effective sample size, $D_t = \log N - \log \mathrm{CESS}_t$, gives the barrier $\Lambda = \sum_t \sqrt{D_t}$, and the new schedule's points are at equal increments of $\Lambda$, so that each step loses about the same share of the particles. The schedule keeps round 1's start and end, so a last tolerance chosen by `stable(…)` stays.
+
+```
+algorithm rounds {
+  move m = metropolis(norm_rw(theta, 0.3), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.5)       // round 1
+  rounds = 3               // then fixed schedules of 2 and 4 times round 1's steps
+}
+```
+
+A fixed schedule alone is not enough for an unbiased estimate when the moves are tuned from the particles (`smc_adapt = …`): the tuning then depends on the run's own particles. In each round from the second, each step's moves are therefore tuned on the previous round's particles, at its target nearest to the step's (nearest in $\Lambda$). Each round's moves are then fixed before it starts, and its estimate of the evidence is unbiased.
+
+The value is the last round's estimate, with the attributes `rounds` (each round's number of steps, log evidence and barrier), `schedules` (each round's schedule) and `log_evidence_adaptive` (round 1's estimate). With `results_name`, the last round is written to the results folder, where `load_smc_output()` reads it, and the earlier rounds to its subfolders `round_1`, `round_2`, …. An example is `system.file("extdata", "lang_smc_rounds.ilike", package = "ilike")`, five normal means with 100 observations, whose evidence is known. With 200 particles and three rounds (about 12, 24 and 48 steps), the last round's estimate of the evidence averaged 1.012 times the exact value over 1000 runs (standard error 0.008), and the standard deviation of its logarithm was 0.25. With 500 particles, a fixed schedule of 40 steps whose moves were tuned within the run averaged 1.037 times it (standard error 0.012, 200 runs): that is the bias the rounds remove.
+
+Rounds need one `annealing(…)` or `parameter(…)` sequence (an ABC tolerance from `Inf` included). They are not available with moves that adapt within a step (`adapt = …`), with the `esjd` and `score_fit` tunings (which tune on the particles being moved), with subspaces or transformations estimated from the particles, with waste-free SMC, nested sampling, `models(…)`, `tree = …` or `fixed_parameter_list`.
+
 ## The estimator of the evidence {#evidence-estimator}
 
 `SMC_with_MCMC` and `IENKI` return an estimate of the log evidence. `estimator = …` in the algorithm section (or the argument of the same name) chooses it, with the same names for both:
@@ -307,6 +517,26 @@ An SMC algorithm section may thus have two `termination` settings: `iterations(n
 | `unbiased_gaussian` | — | its unbiased version |
 
 Path sampling uses $\log Z = \int_0^1 \mathbb{E}_{\pi_\phi}[\log f(y \mid \theta)]\, d\phi$ (with several annealed factors, each factor's log value integrated over its own power), estimated at each step from the particles' weights before and after the reweighting. It needs an annealing sequence. With a path estimator `SMC_with_MCMC` returns the path estimate, with the product estimate as the attribute `log_evidence_product`; the run then keeps whole particles at each step (it reads their factors), which is slower for exact models than the default. On five normal observations with 1000 particles and `target = ess(0.9)`, five seeds gave means of $-6.935$ (`product`), $-6.973$ (`path`) and $-6.918$ (`corrected_path`), against $-6.937$: the trapezoidal rule's error is mostly removed by the correction. A nested-sampling section's evidence is nested sampling's.
+
+### The variance of the evidence estimate from one run {#evidence-variance}
+
+`IS()`, `SMC_with_MCMC()` (and so `SMC()` with MCMC moves) and `PF()` return, with the product estimate $\hat Z$ of the evidence, an estimate from the same run of its relative variance $\operatorname{var}(\hat Z)/Z^2$, as the attribute `relative_variance` [@lee2018variance]. It uses each final particle's initial ancestor: the particle of the first generation it descends from. With $W_i$ the normalised final weights, $S_e$ the sum of the $W_i$ of the particles descending from initial particle $e$, and $N$ particles resampled at $n$ steps,
+$$
+\widehat{\operatorname{var}}(\hat Z)/\hat Z^2 = 1 - \Big(\frac{N}{N-1}\Big)^{n+1}\Big(1 - \sum_e S_e^2\Big).
+$$
+It costs almost nothing: the ancestors are carried with the particles, and the sum is made once at the end. With multinomial resampling at every step $\hat Z^2$ times it is an unbiased estimate of $\operatorname{var}(\hat Z)$ whatever the number of particles, and $N$ times it converges to the asymptotic variance, also when the targets or the moves are tuned from the particles [@du2021variance]. Steps without resampling (`resampling = ess(p)`) are counted as one step with the previous one, and `waste_free_chains = M` counts each chain as one particle (with $M$ in place of $N$ where it resamples chains); neither is covered by the papers, but both were exact in checks. Without resampling (`IS()`) it is the usual $(N\sum_i W_i^2 - 1)/(N - 1)$.
+
+The estimate needs multinomial resampling: `resampling_scheme = multinomial`. The other schemes give a particle whose weight is about $1/N$ exactly one copy, so two particles share a parent far less often than the formula allows for, and the estimate is much too small (on average close to zero with the default, stratified). After resampling by another scheme `relative_variance` is therefore `NA`, with the attribute `variance_note` saying so. On an annealed Gaussian model with 20 particles, over 4000 runs, $\hat Z^2$ times the estimate averaged 0.99 times the variance of $\hat Z$ across the runs with multinomial resampling at every step, and 0.98 with `resampling = ess(0.5)`; with stratified, systematic and residual resampling at every step it averaged $-0.02$, $-0.13$ and $0.23$ times the variance.
+
+```
+algorithm smc {
+  resampling = ess(0.5)
+  resampling_scheme = multinomial
+  ...
+}
+```
+
+The attribute `distinct_ancestors` is the number of initial particles the final particles descend from. When it is 1 (common in long runs with few particles, since resampling makes the lines coalesce) every particle has the same ancestor and the estimate is exactly 1 whatever the run: it says nothing, and `variance_note` says so. The estimate can be negative with few particles; it is not returned for a path or nested-sampling estimate, for `SMC_marginal` (whose weights depend on the whole previous generation), or for conditional runs.
 
 ## Settings of the run
 

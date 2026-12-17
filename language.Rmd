@@ -148,6 +148,7 @@ model {
   factor lik = cpp::log_likelihood                      // a likelihood written in C++
   factor sim = sbi(sl(100), simulate = cpp::simulate_y, data = y)   // a simulation-based likelihood
   factor filter = pf(inner)                             // the likelihood estimated by a particle filter
+  factor coin = bernoulli_factory(flip = cpp::flip, log_bound = cpp::log_bound)  // a likelihood known only as coin flips (MCMC chapter)
 }
 ```
 

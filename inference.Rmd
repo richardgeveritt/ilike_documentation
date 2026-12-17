@@ -188,9 +188,11 @@ For a comprehensive description see @chopin2020introduction.
 
 The R function `IS` implements importance sampling in ilike. The function returns the normalising constant estimator from equation \@ref(eq:is-Z), along with writing output to the specified `results_name` directory.
 
-In addition to the arguments described in section \@ref(inference-arguments), the `IS` function only has one additional argument:
+In addition to the arguments described in section \@ref(inference-arguments), the `IS` function has more arguments:
 
 - `number_of_importance_points` (required) This argument provides the number of importance points $n$ to be drawn from the proposal distribution $q$.
+- `proposal` (optional) The importance proposal, written as in an algorithm section (for example `"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"`). It replaces the section's proposal, and needs the recipe given as its file(s). With a mixture of proposals (section \@ref(is-mixture)), the returned log evidence has the attributes `components` and `relative_variance`.
+- `iterations` and `adapt` (optional) Several runs, the proposal adapted between them (section \@ref(adaptive-is)).
 
 Section \@ref(smc-output) describes how to visualise the output of an IS algorithm after it has finished running.
 
@@ -271,6 +273,97 @@ To run an MCMC algorithm the user needs to provide the following in the algorith
 2. the criterion for terminating the chain (`termination = iterations(10000)`).
 
 A complete description is provided in chapter \@ref(mcmc).
+
+## Unbiased MCMC: `unbiased_MCMC` {#inference-unbiased-mcmc}
+
+### Algorithm
+
+An MCMC average is biased by the chain's starting point: its burn-in is a guess. Unbiased MCMC removes that bias by running pairs of chains coupled so that they meet exactly after a random number of steps [@jacob2020unbiased; @atchade2024unbiased]. Each pair gives an estimate whose expectation is the posterior expectation, whatever the starting points, so the pairs can run independently (in parallel) and their average comes with a standard error from the central limit theorem over pairs.
+
+A pair has two chains $X$ and $Y$, both moving by the algorithm's moves, and three settings: a burn-in $k$, a length $l \ge k$ and a lag $L \ge 1$.
+
+-----
+
+**A lagged pair of coupled chains**
+
+| *Draw* $X_0$ *and* $Y_0$ *independently from the starting distribution.*
+| *Move* $X$ *alone for* $L$ *steps.*
+| *Then move the pair* $(X_t, Y_{t-L})$ *jointly, by the coupled moves, until* $X_t = Y_{t-L}$: *the meeting time* $\tau$.
+| *Then move* $X$ *alone until time* $l$.
+| **OUTPUT:** $H_{k:l} = \frac{1}{l-k+1}\sum_{t=k}^{l} h(X_t) + \sum_{t=k+L}^{\tau-1} v_t \{h(X_t) - h(Y_{t-L})\}$, *with* $v_t = \frac{\lfloor (t-k)/L\rfloor - \lceil \max(L, t-l)/L\rceil + 1}{l-k+1}$.
+
+-----
+
+The first term is the usual MCMC average after a burn-in; the second cancels its bias, and is zero when the chains meet early ($\tau - L \le k$). Replacing $h$ by point masses gives a weighted sample whose weights sum to one, some of them negative (a *signed measure*): any $h$ can be chosen after the run.
+
+The coupled move of a pair draws the two chains' proposals jointly so that they can be equal, and accepts or rejects both with one common uniform. Each chain on its own still moves exactly as by the move. The proposals are coupled as follows (`coupling = …` on a move chooses):
+
+- a Gaussian random walk, `norm_rw` or `mvnorm_rw`, and a Langevin proposal: the reflection-maximal coupling (`coupling = reflection`, the default), whose meeting times grow slowly with the dimension;
+- `unif_rw`, `mirror`, `barker` and proposals written as functions with a density: the maximal coupling (`coupling = maximal`, or `maximal(eta = e)` with $0 < e \le 1$, which bounds the variance of its cost);
+- independent proposals (`independent_mh`): one draw for both chains;
+- `coupling = common`: the same random numbers for both chains, which brings them closer but cannot make them meet; a sweep with such a move needs another move that can meet.
+- `hmc(…)` (in `metropolis_hastings`) and `nuts`: a common momentum and common random numbers for both chains [@heng2019unbiased]. With a strongly log-concave target this brings the chains close, but they never meet exactly, so the algorithm needs a move that can meet as well: a random walk with small steps, in a random sweep chosen about one time in ten to twenty, or in a deterministic sweep:
+
+```
+move h = metropolis_hastings(hmc(mu, step = 0.15, steps = 5))
+move r = metropolis(norm_rw(mu, 0.05))
+weights = [0.9, 0.1]
+```
+
+  How fast HMC brings the chains together depends on its integration time (`step` times `steps`): an integration time near half a period of the posterior (for a Gaussian of standard deviation $s$, about $\pi s$) hardly brings them together at all, so try a shorter one if the meeting times are long. An algorithm whose moves cannot make the chains meet is refused.
+
+A likelihood that is an estimate (an inner particle filter, `pf(inner)`, as in particle marginal Metropolis–Hastings; a latent variable integrated out by importance sampling; a simulator) makes the chain's state the parameters *and* the estimate, so two chains meet only if their estimates are equal too. Both chains' estimates are therefore drawn from the same random numbers at each step: when their proposals coincide, so do their estimates [@middleton2020unbiased]. The example `lang_unbiased_pseudo_marginal.ilike` does this with importance sampling. The `exchange` and `averaged` moves couple in the same way (their auxiliary draws from common random numbers); since their auxiliary draws are not kept in the state, the chains meet when both accept the same proposal.
+
+`gibbs` moves and moves on elements (section \@ref(element-moves)) are coupled element by element: each element's two draws, over its states, from its normal, gamma, inverse gamma or beta full conditional, or by a random-walk step, come from a maximal coupling of the two chains' laws [@jacob2020unbiased]. With discrete states the chains can meet even when the conditionals differ a little, since equal draws have positive probability.
+
+`conditional_smc` on the latent path of a state-space model (particle Gibbs) is coupled as coupled conditional particle filters [@jacob2020smoothing; @lee2020coupled]: the two chains' particle filters use the same random numbers, and their ancestors, their final particle and (with `path = backward`) their backward draws come from maximal couplings, so the chains' paths can become equal. This needs `resampling_scheme = multinomial` (each ancestor an independent draw; `path = ancestor_sampling` uses it already); backward sampling usually meets much sooner on long series. The example `lang_unbiased_smoothing.ilike` couples a random walk on a parameter with conditional SMC on the path.
+
+The moves are `metropolis`, `metropolis_hastings` (with the proposals above and `hmc`), `independent_mh`, `nuts`, `exchange`, `averaged`, `gibbs` and `conditional_smc` moves, moves on elements, and sweeps of them. Moves that adapt, unadjusted moves, `gibbs` with free labels, locally balanced moves, moves on elements limited by a model indicator, `conditional_smc` on a model variable or on a kept pseudo-marginal run, moves whose step makes a new state (`multiple_try`, latent-variable and jump moves), other kinds of moves, moves on a transformed scale (except with `coupling = common`) and estimates whose random numbers the coupling cannot reach are refused for now, with the reason.
+
+### Running it
+
+`unbiased_MCMC` takes the arguments of section \@ref(inference-arguments), and:
+
+- `pairs` The number of pairs.
+- `burn_in`, `length` and `lag` The settings $k$, $l$ and $L$ (defaults 0, `burn_in` and 1).
+- `initial_values` (optional) One initial value for every chain, or one per chain (two per pair, $X$ then $Y$). Without it each chain starts at an independent draw from the importance proposal or the prior.
+
+In a file, the algorithm section gives them:
+
+```
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.5))
+  estimator = unbiased(burn_in = 50, length = 500, lag = 50)
+  pairs = 100
+}
+```
+
+`MCMC()` refuses such a section. The example `lang_unbiased_mcmc.ilike` (in `system.file("extdata", package = "ilike")`) has this section and a sweep. The results are read with
+
+```{r, eval = FALSE}
+unbiased_MCMC(recipe, results_name = "u", algorithm = "unbiased")
+output = load_unbiased_mcmc_output("u")   # Pair, Chain (X or Y), Time, Weight, ParameterName, Dimension, Value
+unbiased_estimate(output, "mu")            # the posterior mean of mu: Estimate, StandardError, Lower, Upper, Pairs
+unbiased_estimate(output, "mu", h = function(x) x^2)
+meeting_times(output)                      # each pair's meeting time and cost
+```
+
+`unbiased_estimate` gives each pair's estimate (attribute `per_pair`), their mean and its standard error.
+
+### Choosing the settings
+
+The settings change the cost and the variance, never the expectation. A guideline [@atchade2024unbiased]: run a few hundred pairs with `lag = 1`, `burn_in = 0` and `length = 0`, and look at the meeting times; set `burn_in` to a large quantile (say 99%) of $\tau - L$, `lag = burn_in` and `length = 10 * burn_in`. The estimator is then nearly as efficient as MCMC. Small settings give unbiased estimates with a much larger variance (heavy tails when the chains start far apart). `tune_unbiased_MCMC` runs that pilot (writing nothing) and returns the suggested settings, with the pilot's meeting times and bound:
+
+```{r, eval = FALSE}
+t = tune_unbiased_MCMC(recipe, algorithm = "unbiased", pairs = 200)   # quantile = 0.99 by default
+unbiased_MCMC(recipe, results_name = "u", algorithm = "unbiased", burn_in = t$burn_in, length = t$length, lag = t$lag)
+```
+
+### Convergence bounds {#coupling-bounds}
+
+The meeting times also bound how far the chain at time $k$ is from the posterior, for every $k$ at once [@biswas2019estimating; @atchade2024unbiased]: the total variation distance is at most the average over pairs of $\max(0, \lceil (\tau - L - k)/L \rceil)$, and the 1-Wasserstein distance (Euclidean, over the stored variables) at most the average of $\sum_{j \ge 1,\, k + jL < \tau} |X_{k+jL} - Y_{k+(j-1)L}|$. `coupling_bounds("u")` gives both as a data frame with columns `k`, `TV`, `TVBound` (capped at 1) and `W1`; given what `unbiased_MCMC` returns, it gives the total variation bound alone. These bounds say how long a burn-in an ordinary MCMC run needs from the same start. A larger lag usually gives tighter bounds.
+
+Three cautions. A variable that no move changes must start at the same value in both chains of a pair (give it in `initial_values`): otherwise the chains can never meet, and the run does not end. Every pair must run to the end: averaging only the pairs that finish first biases the estimate, since an estimate and its cost are related. And with a multimodal target and every chain started in one mode, meeting times can look short while the estimate is poor and the bounds wrong; start the chains spread out.
 
 ## SMC with MCMC moves {#inference-smc}
 
@@ -425,7 +518,7 @@ Section \@ref(enk-output) describes how to visualise the output of the EnKF afte
 
 ### ilike recipe requirements
 
-The EnKF requires the specification of an SSM, following chapter \@ref(ssm). The transition model may be given in any way, but the measurement model must be a Gaussian data model, `linear_gaussian(…)` or `nonlinear_gaussian(…)` (section \@ref(gaussian-data-models)). The algorithm section may hold the number of ensemble members (`ensemble_members = 500`) and the shifter (`shifter = stochastic()`, `sqrt()` or `adjustment()`: the method for moving the ensemble at each update). When the model has several measurement factors, `likelihood = [obs1, obs2]` in the algorithm section names those whose likelihood the update uses (the others are left out of the run, as if they were not in the model); the default is every factor. The same setting applies to `IENKI`.
+The EnKF requires the specification of an SSM, following chapter \@ref(ssm). The transition model may be given in any way, but the measurement model must be a Gaussian data model, `linear_gaussian(…)` or `nonlinear_gaussian(…)` (section \@ref(gaussian-data-models)). The algorithm section may hold the number of ensemble members (`ensemble_members = 500`) and the shifter (`shifter = stochastic()`, `sqrt()` or `adjustment()`: the method for moving the ensemble at each update), and `estimator = unbiased_gaussian` for an unbiased estimate of each observation's Gaussian density in place of the plug-in one (also an argument of `EnKF`, and of the `enkf` factor: section \@ref(enkf-factor)). When the model has several measurement factors, `likelihood = [obs1, obs2]` in the algorithm section names those whose likelihood the update uses (the others are left out of the run, as if they were not in the model); the default is every factor. The same setting applies to `IENKI`.
 
 ## Iterative ensemble Kalman inversion {#inference-enki}
 
