@@ -360,7 +360,7 @@ continue_SMC(previous, new, recipe, results_name = name)
 previous = name
 ```
 
-The first episode, before any data, draws from the prior; `examples/run_examples.R` (section `rl`) holds the whole loop. Regret is the reward an agent that knew $\theta$ would have had, meeting the same noise, minus the agent's. Over 10 seeds, ten episodes each:
+The first episode, before any data, draws from the prior; `examples/run_examples.R` (section `rl`) holds the whole loop. Each fit may run its particles' moves in parallel threads (`SMC_with_MCMC(…, parallel = TRUE, grain_size = 10)` and the same in `continue_SMC`, section \@ref(inference-arguments)); the script instead runs four seeds at a time, which uses the cores as well when there are many runs. Regret is the reward an agent that knew $\theta$ would have had, meeting the same noise, minus the agent's. Over 10 seeds, ten episodes each:
 
 ```{r, include=FALSE}
 rl = example_output("rl_regret.rds")
