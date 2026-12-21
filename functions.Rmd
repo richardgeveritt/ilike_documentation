@@ -53,7 +53,7 @@ There are several points that are worth highlighting about this function:
 
   (`Inf` itself is fine elsewhere in an ilike file, in model statements and settings; only C++ code needs `arma::datum::inf`. `std::numeric_limits<double>::infinity()` also works, but `arma::datum::inf` is shorter and is what ilike's own functions use.)
 
-  Other factors may be `NaN` where the prior is zero (in the example, a normal likelihood with `sigma < 0`), so the whole target there is `-Inf` plus `NaN`, which is `NaN`. ilike treats a target of `NaN` as a density of zero. MCMC rejects a move there, and a chain started there leaves it. IS and SMC give such points weight zero, and the run warns that the target was `NaN` at some points. The warning is expected in a case like this one. Elsewhere it usually means a function in the model returns `NaN` by mistake.
+  Other factors may be `NaN` where the prior is zero (in the example, a normal likelihood with `sigma < 0`), so the whole target there is `-Inf` plus `NaN`, which is `NaN`. ilike treats a target of `NaN` as a density of zero. MCMC rejects a move there, and a chain started there leaves it. IS and SMC give such points weight zero, and the run warns that the target was `NaN` at some points. The warning is expected in a case like this one. Elsewhere it usually means a function in the model returns `NaN` by mistake. Ensemble Kalman methods (`EnKF`, `IENKI`, `MFDS` and the `enkf` likelihood) cannot do this: their update uses every member's predicted measurement, so a member whose measurement is `NaN` (for example a measurement function that takes the square root of a parameter the prior lets be negative) stops the run with an error naming the member. Move such a parameter on a scale where the function is defined (a transformation, section \@ref(inference-enki)).
 
 ### Code shared between functions
 
@@ -194,7 +194,13 @@ The signature of a C++ function depends on its use. In the table, `parameters` h
 | log likelihood | `factor l = cpp::f`, `density(log = cpp::f)` | `double f(const Parameters &parameters, const Data &data)` |
 | gradient of the log likelihood | `density(gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters, const Data &data)` |
 | second derivatives of the log likelihood | `density(second_gradient = cpp::f)` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &parameters, const Data &data)` |
+| a scoring rule's generator, one observation at noise $u$ | `sbi(…, generator = cpp::f)` | `template <class T> std::vector<T> f(const ParametersT<T> &parameters, const arma::colvec &u)`, or (with `gradient = cpp::g`) `std::vector<double> f(const Parameters &parameters, const arma::colvec &u)` |
+| the generator's Jacobian at $u$ | `sbi(…, gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters, const arma::colvec &u)` |
+| with covariates (`sbi(…, covariates = x)`): the generator, its Jacobian and its noise, given the data | `sbi(…, generator = cpp::f, gradient = cpp::g, noise = cpp::d)` | `template <class T> std::vector<T> f(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data)`; `arma::mat g(const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data)`; `arma::colvec d(RandomNumberGenerator &rng, const Data &data)` |
+| summaries differentiated automatically | `sbi(…, summaries = cpp::f)` | `template <class T> std::vector<T> f(const std::vector<T> &x)` |
+| the summaries' Jacobian at a simulation | `sbi(…, summaries_gradient = cpp::f)` | `arma::mat f(const Data &data)` |
 | simulator | `sbi(…, simulate = cpp::f)` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| simulator given the data (with covariates) | `sbi(…, simulate = cpp::f, covariates = x)` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
 | summary statistics | `sbi(…, summaries = cpp::f)` | `Data f(const Data &data)` |
 | Metropolis, MH or unadjusted proposal | `metropolis(cpp::f)`, `metropolis_hastings(cpp::f, …)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
 | log density of an MH proposal | `metropolis_hastings(…, log = cpp::f)` | `double f(const Parameters &proposed_parameters, const Parameters &parameters)` |

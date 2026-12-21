@@ -336,3 +336,49 @@ Over five seeds, the first iteration with two clusters was:
 | 5 | `r tc_first("split_merge", 5)` | `r tc_first("annealed", 5)` |
 
 A move took about `r round(tc_seconds("split_merge"))` ms with the basic sequence and `r round(tc_seconds("annealed"))` ms with the annealed one, and a Gibbs sweep about `r round(tc$Seconds[tc$Algorithm == "gibbs" & tc$Start == "one"][1], 1)` ms. In practice the moves are combined: `gibbs(z[i])` sweeps refine the allocation of single points, which split–merge does slowly, and split–merge moves whole clusters.
+
+## Generalised Bayesian reinforcement learning {#reinforcement-learning}
+
+In model-based reinforcement learning an agent learns how its environment responds to its actions while it acts, and chooses its actions from what it has learnt so far. Following @sinharoy2024rl, the model of the environment is learnt from a generalised posterior: the prequential scoring rule of the model's forecasts of each next state (section \@ref(scoring-rules)), which needs only simulations of the model, not its likelihood. After each episode the posterior is updated by `continue_SMC` (section \@ref(continue-smc)), and the next episode's actions come from posterior draws by Thompson sampling.
+
+Here the state moves as $s_{t+1} = s_t + \theta a_t + \epsilon_t$, with an action $a_t$ of $-1$, $0$ or $1$, noise $\epsilon_t \sim N(0, 0.5^2)$, and $\theta = 0.25$ unknown to the agent (its prior is $N(0, 1)$, so even the direction an action moves the state in is unknown at first). Each episode starts at $s_1 = 0$ and makes nine moves, each rewarded by $-(s_{t+1} - 2)^2$: the agent should move the state to 2 and keep it there. The model file scores every row but each episode's first state (`rows = scored`), and uses the moves of @sinharoy2024rl, unadjusted adaptive Langevin with zeroth-order gradients; its data are given from R:
+
+```{r, echo=FALSE, comment=""}
+show_file("rl_mdp.ilike")
+```
+
+Given $\theta$, the best actions are found by value iteration on a grid of states: `q(p, state, to_go)` returns the three actions' values at a state with `to_go` moves left, for the model at the point `p`. `thompson_sampling(results, q, n, ...)` averages them over `n` equal-weight draws from the posterior (`smc_draws`) and returns the best action: with `n = 1` this is Thompson sampling, which acts as if one draw were the truth, and with `n > 1` expected Thompson sampling. An episode, then the update, is:
+
+```{r, eval=FALSE}
+for (t in 1:9)
+{
+  a[t] = actions[which.max(thompson_sampling(previous, q, n = n, state = s[t], to_go = 10 - t)$values)]
+  s[t + 1] = s[t] + theta * a[t] + rnorm(1, 0, 0.5) # the environment's response
+}
+new = list(s = s, a = c(a, 0), scored = rows_so_far + 2:10) # every row but the episode's first
+continue_SMC(previous, new, recipe, results_name = name)
+previous = name
+```
+
+The first episode, before any data, draws from the prior; `examples/run_examples.R` (section `rl`) holds the whole loop. Regret is the reward an agent that knew $\theta$ would have had, meeting the same noise, minus the agent's. Over 10 seeds, ten episodes each:
+
+```{r, include=FALSE}
+rl = example_output("rl_regret.rds")
+rl$Agent = factor(rl$n, levels = c(1, 50), labels = c("Thompson sampling (n = 1)", "expected Thompson sampling (n = 50)"))
+rl = rl[order(rl$n, rl$seed, rl$episode), ]
+rl$cumulative = ave(rl$regret, rl$n, rl$seed, FUN = cumsum)
+rl_total = tapply(rl$cumulative[rl$episode == 10], rl$n[rl$episode == 10], mean)
+rl_first = tapply(rl$sd[rl$episode == 1], rl$n[rl$episode == 1], mean)
+rl_last = subset(rl, episode == 10)
+```
+
+```{r rl-regret, fig.cap="Cumulative regret over ten episodes: each line is a seed, the thick line their mean.", fig.height=3}
+ggplot(rl, aes(x = episode, y = cumulative, group = seed)) +
+  geom_line(alpha = 0.3) +
+  stat_summary(aes(group = 1), fun = mean, geom = "line", linewidth = 1) +
+  facet_wrap(~Agent) +
+  scale_x_continuous(breaks = 1:10) +
+  xlab("episode") + ylab("cumulative regret")
+```
+
+The mean cumulative regret after ten episodes was `r round(rl_total[["1"]], 1)` for Thompson sampling and `r round(rl_total[["50"]], 1)` for expected Thompson sampling. Averaged over many draws from a wide posterior, an action's value is that of $\theta$ near 0, so expected Thompson sampling keeps the state still and learns little from it: after the first episode the posterior's standard deviation was `r round(rl_first[["50"]], 2)` on average, against `r round(rl_first[["1"]], 2)` after Thompson sampling, whose single draw makes it move, and with two of the seeds it stayed near the prior's for four episodes. It also follows a posterior that is wrong but narrow: with one seed the posterior put $\theta$ near $-0.2$ for three episodes, its standard deviation falling to 0.15, and expected Thompson sampling drove the state the wrong way, while Thompson sampling's draws vary more from step to step. That posterior was right for its data (at every episode of two seeds, SMC agreed with quadrature of the prequential energy-score posterior to within 0.07 in mean and 0.03 in standard deviation); a generalised posterior with rate 1 is not calibrated, and `tune_rate` (section \@ref(choosing-rate)) sets a rate from the data. Once the posterior is concentrated near the truth, both play as the agent that knows $\theta$; after ten episodes the posterior mean of $\theta$ was `r round(mean(rl_last$mean), 2)` on average (standard deviation `r round(mean(rl_last$sd), 2)`).

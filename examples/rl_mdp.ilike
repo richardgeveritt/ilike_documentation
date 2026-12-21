@@ -1,0 +1,29 @@
+// The transitions of a small Markov decision process, learnt episode by
+// episode from a prequential scoring-rule posterior: the state moves as
+// s[t + 1] = s[t] + theta a[t] + noise (standard deviation 0.5), with the
+// action a[t] in -1, 0, 1. The data (states, actions, rows scored) are given
+// from R, episode by episode; the values here are placeholders.
+data {
+  s = [0, 0]
+  a = [0, 0]
+  scored = [2]
+}
+model {
+  theta ~ norm(0, 1)
+  factor f = sbi(energy_score(50), forecast = cpp::forecast_s, data = s, rows = scored)
+}
+algorithm smc {
+  move m = unadjusted(adaptive_langevin(theta, step = 0.5, gradient = zeroth_order(mu = 1e-4, repeats = 4, common = true)), smc_adapt = gaussian())
+  termination = iterations(5)
+  sequence = data(fraction, [0, 0.5, 1], factors = [f], order = given)
+  target = cess(0.9)
+  particles = 300
+}
+cpp {
+Data forecast_s(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  arma::colvec s(1);
+  s(0) = data["s"](t - 2) + parameters["theta"][0] * data["a"](t - 2) + rnorm(rng, 0.0, 0.5);
+  return Data("s", s);
+}
+}

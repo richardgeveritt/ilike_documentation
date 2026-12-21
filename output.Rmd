@@ -207,17 +207,17 @@ head(sir_cwna_model)
 
 - `ISESS` is the estimated effective sample size of the particles at the given target distribution;
 
-- `ParetoK` is the Pareto $\hat{k}$ of the weights at the given target distribution [@vehtari2024pareto]: the shape of a generalised Pareto distribution fitted to the largest weights. Below 0.5 the weights are well behaved; above 0.7 their tail is too heavy for the estimates from them to be reliable, even when the ESS looks adequate. It is `-Inf` when the largest weights are all equal, as they are when every weight is the same;
+- `ParetoK` is the Pareto $\hat{k}$ of the weights at the given target distribution [@vehtari2024pareto]: the shape of a generalised Pareto distribution fitted to the largest weights. Below 0.5 the weights are well behaved; above 0.7 their tail is too heavy for the estimates from them to be reliable, even when the ESS looks adequate. It is `-Inf` when the largest weights are all equal, as they are when every weight is the same. With `smoothing = pareto` (section \@ref(pareto-smoothing)) it is the $\hat{k}$ of the raw weights, before smoothing;
 
 - `TargetParameters` is a string giving the parameters of the target distribution;
 
-- `Iteration` is the iteration of the of an MCMC algorithm used within the SMC algorithm. When no MCMC iterations are used, this will be equal to `1`;
+- `Iteration` is `1`: each particle is the final state of the MCMC move that moved it to this target (the move's earlier iterations are not written; with `waste_free_chains` every state of a chain is a particle of its own);
 
 - `Particle` is the index of the particle;
 
 - `AncestorIndex` is the index of the ancestor of the particle. This is used to trace the ancestry of the particles, which is useful for analysing the effect of resampling;
 
-- `LogWeight` is the log weight of the particle;
+- `LogWeight` is the normalised log weight of the particle at this target: the weights of a target's rows (one per particle, before `ParameterName` splits it into several) sum to one. An MCMC move's earlier iterations are draws for the previous target, which the particle's weight does not cover, so only each particle's final state is written. With waste-free chains [@dau2022waste] (`waste_free_chains = M`) every state of a chain is a particle, with its own weight;
 
 - `ParameterName` is the name of the parameter;
 
