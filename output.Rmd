@@ -14,7 +14,7 @@ model = compile("toy_model_rwm.ilike")
 mcmc(model,
      results_name = "toy_model_rwm",
      initial_values = list(list(theta=c(0,0))),
-     model_parameter_list = list(300.0*diag(2)))
+     constants = list(300.0*diag(2)))
 ```
 
 ### Loading MCMC output (ilike format)

@@ -37,7 +37,7 @@ Possible cause:
 
 Either:
 
-- the Parameters (or Data) object passed into the function does not contain the variable "x";
+- the Parameters (or Data) object passed into the function does not contain the variable "x", and no constant "x" has a value (declare it in the constants section, or give it in `constants = list(x = …)`);
 
 or:
 
@@ -75,17 +75,17 @@ A constant without a default is used in a model statement (or a move on elements
 
 Action:
 
-Give the constant a default in the constants section, or give its value to `compile(…, model_parameter_list = list(name = value))` (section \@ref(constants)).
+Give the constant a default in the constants section, or give its value to `compile(…, constants = list(name = value))` (section \@ref(constants)).
 
 ## The constant … was fixed when the recipe was compiled
 
 Possible cause:
 
-The run gives a constant a value different from the one it had when the recipe was compiled, but the constant is used in model statements, moves on elements or calls to other languages, whose code was generated with the compiled value.
+The run gives a constant a value different from the one it had when the recipe was compiled, but the constant is used in model statements, moves on elements or calls to other languages, whose code was generated with the compiled value. Usually the model is then compiled again by itself; this message appears when it cannot be, because the recipe has been changed since it was compiled.
 
 Action:
 
-Compile again, giving the new value to `compile(…, model_parameter_list = list(name = value))`.
+Compile again, giving the new value to `compile(…, constants = list(name = value))`.
 
 ## The recipe has several algorithms (…): choose one with algorithm = "..."
 

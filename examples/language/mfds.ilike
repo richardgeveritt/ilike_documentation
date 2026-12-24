@@ -1,5 +1,7 @@
 // MFDS on a model with a positive rate: y_i ~ N(log(theta), 1) with a
-// log-normal prior, so MFDS moves log(theta), whose prior is Gaussian
+// log-normal prior, so MFDS moves log(theta), whose prior is Gaussian. The
+// noise of the data is known (norm with a fixed standard deviation), so MFDS
+// uses it: few ensemble members are enough, and it stops when they have settled
 
 data {
   y = [0.3, 1.4, 0.9]
@@ -11,7 +13,5 @@ model {
 }
 
 algorithm mfds {
-  ensemble_members = 2000
-  iterations = 15
-  shifter = stochastic()
+  ensemble_members = 100
 }

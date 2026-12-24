@@ -135,7 +135,7 @@ For a linear-Gaussian model the Kalman filter (section \@ref(inference-kf)) give
 ```{r, eval=FALSE}
 pl = list(prior_mean = c(0, 0), prior_covariance = 100*diag(2))
 model = compile("cv_model.ilike")
-KF(model, algorithm = "kf", results_name = "cv_kf", model_parameter_list = pl)
+KF(model, algorithm = "kf", results_name = "cv_kf", constants = pl)
 ```
 
 The same file can be used with a particle filter (section \@ref(inference-pf)). In the algorithm section `bootstrap`, the particles are moved with the transition model (a "bootstrap" filter). A better proposal uses the next measurement: for this model the optimal proposal $p(x_t \mid x_{t-1}, y_t)$ is Gaussian and available in closed form. The algorithm section `guided` gives it as a transition proposal (section \@ref(transition-proposal)), whose functions take the measurement at the time being proposed as their last argument.
@@ -143,10 +143,10 @@ The same file can be used with a particle filter (section \@ref(inference-pf)). 
 ```{r, eval=FALSE}
 bootstrap_estimates = sapply(1:50, function(s)
   PF(model, algorithm = "bootstrap", results_name = paste("cv_bootstrap", s, sep = "_"),
-     model_parameter_list = pl, number_of_particles = 100, seed = s))
+     constants = pl, number_of_particles = 100, seed = s))
 guided_estimates = sapply(1:50, function(s)
   PF(model, algorithm = "guided", results_name = paste("cv_guided", s, sep = "_"),
-     model_parameter_list = pl, number_of_particles = 100, seed = s))
+     constants = pl, number_of_particles = 100, seed = s))
 ```
 
 ```{r, include=FALSE}
@@ -174,7 +174,7 @@ ggplot(cv$ess, aes(x = Time, y = ISESS, colour = Filter)) +
 The filtering distribution of the position from a guided filter with 1000 particles follows the true position:
 
 ```{r, eval=FALSE}
-PF(model, algorithm = "guided", results_name = "cv_pf", model_parameter_list = pl, number_of_particles = 1000,
+PF(model, algorithm = "guided", results_name = "cv_pf", constants = pl, number_of_particles = 1000,
    smc_iterations_to_store = 21, seed = 1)
 pf = load_smc_output("cv_pf")
 ```
@@ -214,7 +214,7 @@ for (epsilon in c(1, 0.5))
 {
   pl = list(number_of_simulations = 10, tolerance = epsilon, proposal_covariance = 0.01*diag(3))
   MCMC(recipe, algorithm = "abc_mcmc", results_name = paste("lv_abc_mcmc_", epsilon, sep = ""),
-       model_parameter_list = pl, initial_values = list(list(log_theta = log(c(1, 0.005, 0.6)))), seed = 1)
+       constants = pl, initial_values = list(list(log_theta = log(c(1, 0.005, 0.6)))), seed = 1)
 }
 ```
 
@@ -251,7 +251,7 @@ Because the tolerance variable `epsilon` is the variable of the SMC sequence, th
 
 ```{r, eval=FALSE}
 pl = list(number_of_simulations = 10, proposal_covariance = 0.01*diag(3))
-log_evidence = SMC_with_MCMC(recipe, algorithm = "abc_smc", results_name = "lv_abc_smc", model_parameter_list = pl,
+log_evidence = SMC_with_MCMC(recipe, algorithm = "abc_smc", results_name = "lv_abc_smc", constants = pl,
                              number_of_particles = 1000, smc_iterations_to_store = 1000, seed = 1)
 lv_smc = load_smc_output("lv_abc_smc")
 ```
@@ -315,7 +315,7 @@ tc_seconds = function(a) 1000*mean(tapply(tc$Seconds[tc$Algorithm == a & tc$Star
 tc_truth = subset(tc, Algorithm == "gibbs" & Start == "truth")
 ```
 
-Leaving the single cluster one point at a time means first making a cluster of one point, and that costs more than any single point gains: its own mean is drawn from the wide prior in each of the ten dimensions, and the prior on the partition makes a new cluster unlikely. The split as a whole gains a great deal. So `r nrow(subset(tc, Algorithm == "gibbs" & Start == "one"))` Gibbs sweeps (`r format(200*nrow(subset(tc, Algorithm == "gibbs" & Start == "one")), big.mark = ",", scientific = FALSE)` single-site updates) never leave the single cluster, while started from the true allocation Gibbs keeps two clusters (in `r sum(tc_truth$Clusters == 2)` of its `r nrow(tc_truth)` sweeps): two clusters is what the posterior favours. The split–merge move (section \@ref(conditional-smc)) proposes the split of a whole cluster at once. With the basic sequence of targets a split is still rare: the second anchor joins the first's cluster or starts a new one before any other point has entered, when the data of two points say little against the prior's preference for fewer clusters, so most particles take the merge before the points that would favour the split enter. The annealed sequence gives the anchors equal probabilities and brings in their own terms gradually as the other points enter, and splits at once:
+Leaving the single cluster one point at a time means first making a cluster of one point, and that costs more than any single point gains: its own mean is drawn from the wide prior in each of the ten dimensions, and the prior on the partition makes a new cluster unlikely. The split as a whole gains a great deal. So `r nrow(subset(tc, Algorithm == "gibbs" & Start == "one"))` Gibbs sweeps (`r format(200*nrow(subset(tc, Algorithm == "gibbs" & Start == "one")), big.mark = ",", scientific = FALSE)` single-site updates) never leave the single cluster, while started from the true allocation Gibbs keeps two clusters (in `r sum(tc_truth$Clusters == 2)` of its `r nrow(tc_truth)` sweeps): two clusters is what the posterior favours. The split–merge move (section \@ref(conditional-smc)) proposes the split of a whole cluster at once. With the basic sequence of targets a split is still rare: the second anchor joins the first's cluster or starts a new one before any other point has entered, when the data of two points say little against the prior's preference for fewer clusters, so most particles take the merge before the points that would favour the split enter. The annealed sequence gives the anchors equal probabilities and brings in their own terms gradually as the other points enter, and splits at once, or within a few moves:
 
 ```{r two-clusters-trace, fig.cap="The number of clusters at each iteration (seed 1), from every point in one cluster. An iteration of Gibbs is a sweep of 200 single-site updates; one of split-merge is one move.", fig.height=3}
 ggplot(subset(tc, Seed == 1 & Start == "one" & Iteration <= 300), aes(x = Iteration, y = Clusters)) +

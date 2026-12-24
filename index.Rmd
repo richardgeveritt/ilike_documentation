@@ -99,10 +99,10 @@ We run the Metropolis algorithm on this recipe by calling:
 MCMC(recipe,
      results_name = "first",
      initial_values = list(list(theta = c(0, 0))),
-     model_parameter_list = list(proposal_covariance = 0.01 * diag(2)))
+     constants = list(proposal_covariance = 0.01 * diag(2)))
 ```
 
-The first argument is the `recipe` we compiled in the previous step. `results_name` specifies the folder where the results will be written. `initial_values` gives the initial values of the chain. `model_parameter_list` gives the values of the constants, by name: here the proposal covariance. The recipe has only one algorithm section, so `MCMC` uses it; with several, the one to use is chosen with `algorithm = "mcmc"`.
+The first argument is the `recipe` we compiled in the previous step. `results_name` specifies the folder where the results will be written. `initial_values` gives the initial values of the chain. `constants` gives the values of the constants, by name: here the proposal covariance. The recipe has only one algorithm section, so `MCMC` uses it; with several, the one to use is chosen with `algorithm = "mcmc"`.
 
 No output is provided to the R console on running an MCMC algorithm - it can be found in the folder `results_name`, which is created in the current working directory. The following section gives an example of loading the output into R, and plotting it.
 

@@ -28,7 +28,7 @@ double llhd(const Parameters &parameters,
 /***mcmc_termination,ilike::iterations(100000)***/
 ```
 
-where `get_data` was an R function in a file with the same name and the extension `.R`, and `p1` the first element of an unnamed `model_parameter_list`. Functions were grouped into *blocks* (a prior from its `evaluate_log_prior` and `simulate_prior` functions, say), either automatically or by lines `//#` ending each block, and factors were referred to by number.
+where `get_data` was an R function in a file with the same name and the extension `.R`, and `p1` the first element of an unnamed `constants`. Functions were grouped into *blocks* (a prior from its `evaluate_log_prior` and `simulate_prior` functions, say), either automatically or by lines `//#` ending each block, and factors were referred to by number.
 
 This format is **deprecated**. `compile()` still reads files in it, recognising them by their `/***…***/` headers, and prints once per session that the format is deprecated. New files should be written in the ilike language.
 
@@ -43,7 +43,7 @@ convert_ilike_file("toy_model_rwm.ilike", "toy_model_rwm_new.ilike")
 Its arguments are the file or files of the recipe, as they would be given to `compile()`; the file to write; and `overwrite` (if `TRUE`, an existing output file is replaced). The files are read as `compile()` reads them, so blocks are grouped and numbered in the same way. Then:
 
 - factors are named: a built-in prior by its variable, other factors `f1`, `f2`, … by their number;
-- the run-time constants `p1`, `p2`, … become constants of those names, and an unnamed `model_parameter_list` is still matched to them in order;
+- the run-time constants `p1`, `p2`, … become constants of those names, and an unnamed `constants` is still matched to them in order;
 - all moves and settings go into one algorithm section called `main`;
 - R expressions become calls in the language (`r::f(…)`, or `py::`/`jl::` for functions in the recipe's Python or Julia file, which is copied next to the output and imported); an expression that the language cannot read directly becomes an R function in an `r` section;
 - the inner file of an algorithmic likelihood (`ilike::pf("inner.ilike", …)`) is converted too, into the folder of the output, and imported.

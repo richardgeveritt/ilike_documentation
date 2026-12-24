@@ -121,7 +121,7 @@ The filter's estimate of the likelihood is noisy, and a chain whose current esti
 
 ```
 sequence = parameter(epsilon, [Inf, 0.05])
-target = ess(0.5)
+target = cess(0.5)
 termination = stable(0.01, 3)
 ```
 
@@ -186,7 +186,8 @@ These methods are available and tested for correctness in ilike, but have not ye
 - **Hug and Hop** (section \@ref(hug-hop)): for posteriors concentrated near a lower-dimensional surface.
 - **Proximal MALA** (section \@ref(proximal-mala)): for a non-smooth prior such as the Laplace. It accepted 53% of proposals against MALA's 42%.
 - **Delayed rejection** (section \@ref(delayed-rejection)) and **multiple-try Metropolis** (section \@ref(multiple-try)).
-- **Iterative ensemble Kalman inversion** and **MFDS** (sections \@ref(inference-enki) and \@ref(inference-mfds)): fast approximate inference for inverse problems with Gaussian noise.
+- **Iterative ensemble Kalman inversion** (section \@ref(inference-enki)): fast approximate inference for inverse problems with Gaussian noise.
+- **MFDS** (section \@ref(inference-mfds)): the same, for a restricted range of models. This one has been compared with others. On its own it is good when the simulator is close to linear over the whole prior; `Laplace` is as good and cheaper when the likelihood can be evaluated. In hierarchical models with an expensive mean, few parameters in each group and one mode, it needed 2 to 8 times fewer evaluations than random walk Metropolis. On the stochastic Lotka-Volterra model with a wide prior it failed, and importance sampling with a proposal refitted a few times did better (section \@ref(inference-mfds)). It is never used unless you call it.
 
 ## What ilike does not have {#choosing-missing}
 

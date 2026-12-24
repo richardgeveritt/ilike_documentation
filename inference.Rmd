@@ -77,15 +77,19 @@ The name of the directory where the folder with name `results_name` will be writ
 
 The name of the algorithm section of the recipe to run (section \@ref(algorithm-sections)). It may be left out when the recipe has only one algorithm section.
 
-### `model_parameter_list` (optional)
+### `constants` (optional)
 
-The values of the recipe's constants (section \@ref(constants)), as a named list: `model_parameter_list = list(Sigma0 = diag(2), n_iter = 50000)`. Constants with defaults need not be given. Constants whose values are needed when compiling (those used in model statements, for example) are given to `compile()` instead; see section \@ref(constants).
+Values for the run, as a named list: `constants = list(Sigma0 = diag(2), n_iter = 50000)`. It gives
+
+- the constants of the file (section \@ref(constants)); those with defaults need not be given;
+- what the file's C++ functions read by name, as `parameters["name"]` or `proposal_parameters["name"]`, and that is not a variable of the model, whether or not the constants section declares it;
+- the constants of an imported file, as a list under the import's name.
+
+A recipe can so be compiled once and run with different values. A constant used in a model statement, or as data, is fixed when compiling: a run with another value compiles the model again, and says so.
+
+To hold a variable of the model that has a distribution at a value, give it in the data section (section \@ref(data)).
 
 (For a recipe in the earlier format of ilike files, appendix \@ref(old-format), the list is unnamed, and its elements are the values of `p1`, `p2`, … in order.)
-
-### `fixed_parameter_list` (optional)
-
-In C++ functions, for example those provided for evaluating a prior or likelihood, it is possible to make use of parameters that are stored in the `Parameters` object passed into the function. In most cases these parameters will be those that are being inferred using, for example, an MCMC algorithm. However, it is also possible to make use of other parameters that are treated as fixed throughout the run of the inference algorithm. These must be specified at runtime as fixed parameters in the named list `fixed_parameter_list`. This approach is suitable when you wish to complile the recipe only once, but wish to perform multiple runs of the algorithm using different values for these fixed parameters.
 
 ### `external_packages` (optional)
 
@@ -109,29 +113,48 @@ The random number seed. If not provided, a random seed will be generated.
 
 ### `parallel` (optional)
 
-This argument is available for the Monte Carlo algorithms (`IS`, `MCMC`, `SMC_with_MCMC`, `PF`, and the ensemble Kalman methods). If `TRUE`, the points (or particles, or chains) are divided into chunks of `grain_size`, and the chunks are processed in parallel threads. The number of threads is set with `RcppParallel::setThreadOptions(numThreads = ...)` (by default, all available cores). The default is `FALSE`.
+This argument is available for the Monte Carlo algorithms (`IS`, `MCMC`, `SMC_with_MCMC`, `SMC_marginal`, `PF`, and the ensemble Kalman methods). If `TRUE`, the points (or particles, or chains) are divided into chunks of `grain_size`, and the chunks are processed in parallel threads. The number of threads is set with `RcppParallel::setThreadOptions(numThreads = ...)` (by default, all available cores). The default is `FALSE`.
 
-For `IS`, `MCMC`, `SMC_with_MCMC` and `PF`, a parallel run gives *exactly* the same results as a sequential run with the same `seed` and `grain_size`: each chunk has its own random number stream, determined by the seed and the position of the chunk, so it does not matter which thread processes it, or in which order. This makes parallel runs reproducible.
+For `IS`, `MCMC`, `SMC_with_MCMC`, `PF` and the ensemble Kalman methods (`EnKF`, `IENKI`, `MFDS`), a parallel run gives *exactly* the same results as a sequential run with the same `seed` and `grain_size`: each chunk has its own random number stream, determined by the seed and the position of the chunk, so it does not matter which thread processes it, or in which order. This makes parallel runs reproducible.
 
 Parallel runs require:
 
 - a recipe whose functions are written in C++, as model statements, or are ilike built-in functions (functions written in R, Python or Julia cannot be called from several threads at once);
-- for `SMC_with_MCMC`: exact or annealed factors, simulation-based likelihoods (`sbi(…)`: synthetic likelihoods, ABC, scoring rules and forecasts), or likelihoods estimated by filters (below), and an MCMC termination with a fixed number of iterations (`termination = iterations(n)`);
+- for `SMC_with_MCMC`: exact or annealed factors, simulation-based likelihoods (`sbi(…)`: synthetic likelihoods, ABC, scoring rules and forecasts), or likelihoods estimated by filters or by an inner SMC sampler (below), and an MCMC termination with a fixed number of iterations (`termination = iterations(n)`);
 - MCMC moves that do not adapt (section \@ref(adaptive-mcmc)).
 
 If these are not met, the run (or the part of it that cannot be done in parallel) is done sequentially, with a warning. Resampling and the writing of output are always sequential.
 
+For `SMC_marginal` (and `SMC(…, weighting = marginal)`), what runs in parallel is the mixture in each particle's weight: the kernel evaluated around every particle of the previous generation, $P^2$ evaluations a step for $P$ particles, which is most of the run's time once there are a few thousand particles. Each particle's mixture is the same sum in the same order whichever thread computes it, so a parallel run gives exactly the sequential one, and `grain_size` changes nothing. The target and the kernel's gradients at the particles are evaluated in parallel too, when every factor is exact or annealed. The kernel's draws, resampling and the writing of output stay sequential. With `mvnorm_rw`, `norm_rw` or `langevin` as the kernel, every point (for `langevin`, the centre of the step from it, which uses the gradient there) is first whitened by the kernel's covariance, and the mixture is then computed from plain differences of the whitened points, without evaluating the kernel through each pair of particles. That is much faster, sequentially or in parallel, and its values can differ from the pair-by-pair evaluation (and from versions before 0.0.238.2 for the random walks, 0.0.238.3 for `langevin`) in the last digits only, about $10^{-13}$ relative. A `langevin` kernel with a position-dependent metric (`expanded_mean`, `metric = hierarchical(…)`) or an estimated gradient is still evaluated pair by pair. On the conjugate normal model of the marginal SMC tests (two dimensions, `mvnorm_rw`), 5,000 particles took 0.5 s sequentially and 0.19 s in parallel; evaluating the kernel pair by pair took 5.9 s sequentially and 0.64 s in parallel. With `langevin` on the same model the whitened mixture took 0.37 s sequentially and 0.12 s in parallel, against 8.8 s and 0.83 s pair by pair, on a computer with 15 cores (5 of them fast).
+
+For `SMC(…, weighting = backward)`, what runs in parallel is the work at each particle: the target at the new particles, and the kernel's gradients and densities in the weights (for `twisting = controlled(…)`, in the pilot runs too). The kernel's draws keep one random number stream, so a parallel run gives exactly the sequential one. Moves beside the kernel (rejuvenation) draw random numbers as they evaluate, so they run in chunks of `grain_size` particles (64 by default), each with its own stream, as in `SMC_with_MCMC`; without such moves `grain_size` changes nothing. (Before version 0.0.241.0 these moves were always sequential and used one stream: a run with more than 64 particles now draws different, equally valid, random numbers.) The kernel's evaluations of likelihoods estimated by simulation or by an inner algorithm stay sequential, with the warning. On a logistic regression with 300 observations and 5 coefficients (300 particles, 11 targets), a run took 0.67 s in parallel against 5.4 s sequentially with a `langevin` kernel, and 0.09 s against 0.64 s with `mvnorm_rw`, and 1.5 s against 9.5 s with a `langevin` kernel and five iterations of a random walk move beside it, on a computer with 15 cores (5 of them fast). For a target that costs a few microseconds there is nothing to gain.
+
 When the likelihood is itself estimated by an algorithm (e.g. a particle filter inside particle marginal Metropolis-Hastings, see section \@ref(algorithmic-likelihood)), parallelism can be used in either of two places: the outer algorithm can run its points in parallel (each with its own inner filter), or the inner filter can run its particles in parallel (by setting its own `parallel` argument; see the particle filter's arguments in section \@ref(algorithmic-likelihood)). Running the outer algorithm in parallel usually gives the larger gain. The same holds when the likelihood is given by a Kalman filter (`kf`) or an ensemble Kalman filter (`enkf`), and in SMC² (section \@ref(smc-sequence)) with any of the three filters: the moves of the outer particles then run in parallel, each group of chunks with its own copy of the filter, and give exactly the sequential run. On the state-space model of the SMC² tests (20 observations, 400 outer particles, filters of 100 particles) the run took 2.0 s in parallel against 3.7 s sequentially; the reweighting by each new observation and the filters' propagation to it still run sequentially.
+
+An inner SMC sampler (`integrate u with smc(…)`, section \@ref(integrate)) works in the same way since version 0.0.240.0: with `parallel = TRUE` in the outer algorithm, each group of chunks has its own copy of the inner sampler, and the results are exactly the sequential run's. With 100 inner particles and 60 observations, eight chains took 1.0 s in parallel against 2.8 s, importance sampling with 1,000 points 0.36 s against 1.6 s, and an outer SMC with 100 particles 0.15 s against 0.7 s, on a computer with 15 cores. `parallel = TRUE` inside `smc(…)` does nothing there, and a message says so: the inner particles are moved in turn, since sharing them out at every inner step would cost more than it gives. Since version 0.0.245.0 this holds too for an inner sampler that follows the outer sequence (`rare_event_abc(…)` or `smc(…)` under an outer sequence of decreasing tolerances, or with `anneal = inside`): it used to stay sequential. Its random numbers now depend on `grain_size`, in sequential runs too, so they differ from those of earlier versions (the results are equally valid). With 400 outer and 200 inner particles and eight tolerances such a run took 4.0 s on 8 threads against 6.6 s sequentially. These outer runs stay sequential, with the warning: `keep = true` where the inner sampler runs a sequence of its own, `twisting`, a `tree`, and inner moves tuned by `esjd`, `choose` or a subspace. Sequential runs with an inner sampler now draw each outer point's inner random numbers from its chunk's stream, so they differ from those of earlier versions (the results are equally valid).
+
+A single chain of PMMH has only one point at a time, so there the inner filter's own `parallel = TRUE` is the option. The filter shares out its particles at every time step, and each sharing costs a few tens of microseconds, so it gains only when a step's work is much larger than that. The table gives the time per step of a filter with a one-dimensional linear Gaussian model, about as cheap as a model can be, on a computer with 15 cores, 5 of them fast (version 0.0.238.7).
+
+| Particles | sequential | parallel, 15 threads | parallel, 5 threads |
+|---|---|---|---|
+| 200 | 0.04 ms | 0.06 ms | 0.04 ms |
+| 1,000 | 0.17 ms | 0.17 ms | 0.14 ms |
+| 5,000 | 1.1 ms | 0.65 ms | 0.65 ms |
+| 20,000 | 6 ms | 2.3 ms | 2.5 ms |
+
+A costlier model gains with fewer particles: with a measurement density that takes about 0.25 microseconds more to evaluate, 1,000 particles took 0.23 ms a step in parallel against 0.39 ms sequentially. On a computer with cores of two speeds, limiting the threads to the number of fast cores (`RcppParallel::setThreadOptions(numThreads = 5)` here) is at least as good up to several thousand particles, and leaves the other cores free. To judge a model of your own, time a short run both ways: the results are identical.
 
 A simulation-based likelihood (`sbi(…)`, section \@ref(sbi)) runs in parallel the same way: each group of chunks has its own copy of the factor, its simulations drawn from the chunk's stream, so a parallel run gives exactly the sequential one. The exceptions run sequentially, with the warning: quasi-random noise (`random_numbers = rqmc`), whose points are dealt out in order, and simulators that run a sampler of their own. Since version 0.0.231.0 a sequential run with such a factor draws its simulations from the chunks' streams too, so its random numbers differ from those of earlier versions (the results are equally valid). For the neural-network forecast of section \@ref(scoring-rules) (100 particles, twenty thermostat moves per step on reverse-mode gradients), `SMC_with_MCMC(recipe, parallel = TRUE, grain_size = 10)` took 78 s against 531 s sequentially with the same `grain_size`, on a computer with 15 cores (5 of them fast); with the default `grain_size` of 64, 100 particles make only two chunks, so set `grain_size` to the number of particles divided by the number of threads or less.
 
 ### `grain_size` (optional)
 
-This argument is available for the Monte Carlo algorithms. For `IS`, `MCMC`, `SMC_with_MCMC` and `PF`, it is the number of points (or particles, or chains) processed together as one chunk. The defaults are `256` for `IS`, `64` for `SMC_with_MCMC` and `PF`, and `1` for `MCMC`, so that each chain is a chunk and several chains run in parallel (before version 0.0.3.0 it was `64`, which put up to 64 chains in one chunk, run by one thread). With 8 chains of PMMH (a particle filter of 100 particles as the likelihood), a parallel run took 0.8 s against 1.9 s sequentially; a sequential run takes as long with chunks of one chain as with chunks of 64.
+This argument is available for the Monte Carlo algorithms. For `IS`, `MCMC`, `SMC_with_MCMC`, `PF` and the rejuvenation moves of `SMC(…, weighting = backward)`, it is the number of points (or particles, or chains) processed together as one chunk. The defaults are `256` for `IS`, `64` for `SMC_with_MCMC`, `PF` and `SMC(…, weighting = backward)`, and `1` for `MCMC`, so that each chain is a chunk and several chains run in parallel (before version 0.0.3.0 it was `64`, which put up to 64 chains in one chunk, run by one thread). With 8 chains of PMMH (a particle filter of 100 particles as the likelihood), a parallel run took 0.8 s against 1.9 s sequentially; a sequential run takes as long with chunks of one chain as with chunks of 64.
+
+With `waste_free_chains` (section \@ref(waste-free-smc)), a `grain_size` that you give is the number of chains moved together. When you do not give one, that number is 64 divided by the length of the chains, rounded up, so that a chunk is still about 64 particles: with 800 particles in 40 chains of 20 states, chunks of 4 chains. Before version 0.0.243.2 it was 64 chains, so a run with 64 chains or fewer used one thread; waste-free runs that do not give `grain_size` now draw different random numbers than before (equally valid ones). The first generation and the reweighting are in chunks of `grain_size` particles, as in standard SMC. For SMC$^2$ with 800 parameter particles in 40 chains, particle filters of 1,000 particles and 30 observations, a parallel run with 8 threads took 35 s against 74 s sequentially; its peak memory was 2.7 GB against 1.7 GB, mostly because memory that one thread has freed is not used again by another (since version 0.0.244.1 the difference is smaller: about 15% in a run with 800 parameter particles and filters of 1,000). If memory is short, use fewer threads.
 
 Since each chunk has its own random number stream (see `parallel`), results depend on both the `seed` and the `grain_size` (when there are more points than `grain_size`), but not on whether the run is parallel. Smaller chunks give more chunks to share between threads; larger chunks reduce the overhead of managing them. When the likelihood is estimated by an inner algorithm, larger chunks use more memory, since each point of a chunk keeps its inner particles until the chunk has been weighted. The defaults work well in most cases.
 
-For the ensemble Kalman methods (`EnKF`, `IENKI`), `grain_size` is the minimum chunk size used by the parallelisation library (default `100000`; see [guidance here](https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html)).
+For the ensemble Kalman methods (`EnKF`, `IENKI`, `MFDS`, and `enkf(…)` as a likelihood), `grain_size` is the number of ensemble members whose own work is done together as one chunk: drawing each member, moving it by the transition, and simulating its predicted measurement and noise (for `MFDS`, running the simulator). The covariances, the Kalman gain and the update of the ensemble are computed on one thread. The default is `64` (for `ienki_abc(…)` too). Before version 0.0.237.1 it was `100000`, so that all the members were one chunk: runs with more than 64 members now draw different random numbers than before (equally valid ones), and a sequential run in chunks costs about as much as one chunk (at most a few per cent more, for a filter so cheap that 100 steps of 2,000 members take 0.09 s). Chunks are used when every measurement is a Gaussian data model (`linear_gaussian` or `nonlinear_gaussian`, or `MFDS`'s simulator) and the members hold only the state, with independent random numbers; with `correlated` estimates or `random_numbers = rqmc`, whose members have their own random numbers already, the members are processed one at a time, as before. On a 40-dimensional Lorenz-96 model observed at every other component (100 observations, 1,000 members, `grain_size = 64`), a run took 0.26 s with 8 threads against 0.71 s sequentially when the transition is one Runge–Kutta step, and 0.41 s against 1.56 s when it is fifty; `MFDS` with a Lorenz-96 simulator (500 members, 10 iterations) took 0.18 s with 8 threads against 0.47 s sequentially.
 
 ### `progress` (optional)
 
@@ -261,6 +284,8 @@ initial_values = replicate(3, list(α=1, β=2), simplify=FALSE)
 
 - `thin` (optional) Store only every `thin`th iteration of each chain (default is 1: every iteration is stored). Thinning counts after the burn-in.
 - `burn_in` (optional) The number of iterations at the start of each chain that are run but not stored (default 0); the iterations stored are `burn_in + thin`, `burn_in + 2*thin`, ... (section \@ref(mcmc-output)). If `burn_in + thin` is more than the iterations the run makes, nothing is stored, so no output is written, with a warning.
+
+- `check_chains` (optional) If `TRUE`, compare the chains when the run ends and warn if they disagree (default `FALSE`). It computes each parameter's R-hat from the second half of each chain's stored iterations [the rank-normalised split version of Vehtari et al., 2021]: near 1 when the chains agree, with a warning above 1.05. `MCMC` then returns the values, invisibly. Run several chains from different starting points; with one chain, its two parts are compared, which shows only drift. Agreement does not prove that the chains have found the whole posterior. It needs `results_name`, and reads the results back, so it takes time for very large outputs. In a file: `check_chains = true` in the algorithm section.
 
 - `check_factor_index` (optional) If `TRUE`, after every accepted update that has a factor index, re-evaluate the exact factors left out of the update and stop with an error if any changed value, that is, if one of them does not in fact cancel in the acceptance ratio (default `FALSE`; slower, intended for checking a model file; see section \@ref(selecting-factors)).
 
@@ -502,7 +527,7 @@ algorithm smc {
 }
 ```
 
-The prior is then drawn given the sequence's value of $s$, and it changes along the sequence, so it stays in SMC's weights (where a prior that does not change cancels with the prior as proposal); it is added to the sequence's `factors` without being named. `SMC_with_MCMC` alone gives $\log p(y \mid s)$ at each value of $s$ (the evidence of each target), and the bridges and path sampling above work as for a parameter the likelihood reads. For this model the SMC run's curve was within $0.02$ to $0.2$ of the exact one, depending on the seed: most of the error is in its first target, where the prior at $s = 4.75$ is far wider than the posterior; from there on it follows the exact curve to within $0.05$. Path sampling with MCMC runs $0.05$ apart gave $0.761$ against the exact $0.755$ for $\log p(y \mid 0.25) - \log p(y \mid 5)$. Every algorithm section of such a file needs the sequence (it gives $s$ its value), and a draw from the prior without it, for example by `IS` on the prior alone, needs $s$ given in `fixed_parameter_list`. A prior written as a `density(log = …)` must keep every term that depends on $s$, since $z(s)$ is $p(y \mid s)$ only if the prior is normalised for each $s$; ilike's built-in distributions are. The prior of a variable integrated out may read $s$ when the integration is in closed form (`integrate u with conjugate`), which is exact; with importance sampling or SMC it is refused, since an SMC run along $s$ would keep each particle's draws of $u$ from the prior at an earlier $s$. Along a parameter path, the bridges and path sampling need the factors that read $s$ to be exact (they refuse an estimate, whose log is biased).
+The prior is then drawn given the sequence's value of $s$, and it changes along the sequence, so it stays in SMC's weights (where a prior that does not change cancels with the prior as proposal); it is added to the sequence's `factors` without being named. `SMC_with_MCMC` alone gives $\log p(y \mid s)$ at each value of $s$ (the evidence of each target), and the bridges and path sampling above work as for a parameter the likelihood reads. For this model the SMC run's curve was within $0.02$ to $0.2$ of the exact one, depending on the seed: most of the error is in its first target, where the prior at $s = 4.75$ is far wider than the posterior; from there on it follows the exact curve to within $0.05$. Path sampling with MCMC runs $0.05$ apart gave $0.761$ against the exact $0.755$ for $\log p(y \mid 0.25) - \log p(y \mid 5)$. Every algorithm section of such a file needs the sequence (it gives $s$ its value), and a draw from the prior without it, for example by `IS` on the prior alone, needs $s$ given in `constants`. A prior written as a `density(log = …)` must keep every term that depends on $s$, since $z(s)$ is $p(y \mid s)$ only if the prior is normalised for each $s$; ilike's built-in distributions are. The prior of a variable integrated out may read $s$ when the integration is in closed form (`integrate u with conjugate`), which is exact; with importance sampling or SMC it is refused, since an SMC run along $s$ would keep each particle's draws of $u$ from the prior at an earlier $s$. Along a parameter path, the bridges and path sampling need the factors that read $s$ to be exact (they refuse an estimate, whose log is biased).
 
 ## SMC with MCMC moves {#inference-smc}
 
@@ -661,7 +686,9 @@ The EnKF requires the specification of an SSM, following chapter \@ref(ssm). The
 
 ## Iterative ensemble Kalman inversion {#inference-enki}
 
-Iterative ensemble Kalman inversion (IEnKI) uses the ensemble Kalman update to move an ensemble from the prior to the posterior of a model with a Gaussian likelihood, through a sequence of tempered targets $p(\theta) f(y \mid \theta)^{\phi_t}$ with $0 = \phi_0 < \phi_1 < \dots < \phi_T = 1$ [@iglesias2018bayesian]. The update is exact when the likelihood is linear-Gaussian and the prior Gaussian, and an approximation otherwise. The function `IENKI` returns an estimate of the log marginal likelihood, and writes the ensembles to `results_name` (loaded with `load_enk_output`, section \@ref(enk-output)). Its arguments are those of `EnKF`, with `enki_iterations_to_store` in place of `enkf_iterations_to_store`, and `estimator` (`product`, the default, `gaussian`, `unbiased_gaussian`, `path` or `corrected_path`), with the names shared with `SMC_with_MCMC` (section \@ref(evidence-estimator)).
+Iterative ensemble Kalman inversion (IEnKI) uses the ensemble Kalman update to move an ensemble from the prior to the posterior of a model with a Gaussian likelihood, through a sequence of tempered targets $p(\theta) f(y \mid \theta)^{\phi_t}$ with $0 = \phi_0 < \phi_1 < \dots < \phi_T = 1$ [@iglesias2018bayesian]. The update is exact when the likelihood is linear-Gaussian and the prior Gaussian, and an approximation otherwise. The function `IENKI` returns an estimate of the log marginal likelihood, and writes the ensembles to `results_name` (loaded with `load_enk_output`, section \@ref(enk-output)). Its arguments are those of `EnKF`, with `enki_iterations_to_store` in place of `enkf_iterations_to_store`, and `estimator` (`product`, the default, `gaussian`, `unbiased_gaussian`, `path` or `corrected_path`), with the names shared with `SMC_with_MCMC` (section \@ref(evidence-estimator)). The two path estimators need a sequence of many steps (on one example, 6 steps gave $-1.69$ and 40 gave $-1.65$, the exact value), and simulate each member twice per step. (Before version 0.0.252.1 they were wrong unless the data were the parameters plus noise, and `product` was wrong when the likelihood was a simulator.)
+
+A model may have several likelihood factors: each step uses all of them together, as one set of data whose noise is independent between factors, so splitting the data over several factors does not change the method. (Before version 0.0.255.2 it did, and the ensemble did not go to the posterior: run such models again. In the same version the random noise that the `stochastic` update adds to the data began to follow `seed`, for `EnKF`, `IENKI` and `MFDS`; before, it was the same in every run, so runs with different seeds differed less than they should have.)
 
 Since the update treats the parameters as Gaussian, positive or bounded parameters are better moved on a transformed scale: `transform = auto` in the algorithm section (or a list such as `transform = [log(sigma), logit(p)]`, with the transformations of section \@ref(move-transforms)) makes the ensemble start from the transformed prior sample and move on that scale, while the model is evaluated, and the ensembles are written, on the parameters' own scale. For example, with a log-normal prior on $\sigma$ and an observation $y = \sigma + \varepsilon$, the members of an ensemble on $\sigma$ itself went below zero, and stayed positive on $\log\sigma$.
 
@@ -682,12 +709,53 @@ Without a `sequence`, the ensemble moves from the prior to the posterior in one 
 
 ## Mean-field dynamical system ensemble Kalman inversion {#inference-mfds}
 
-The function `MFDS` implements the derivative-free method of @huang2022efficient, in which the posterior is the fixed point of a filtering problem: at each iteration the ensemble is inflated about its mean and then updated by an ensemble Kalman step with an augmented observation (the data and the prior mean), with the noise scaled by $1/\Delta t$. For linear-Gaussian problems the ensemble's mean and covariance converge to the posterior's. `MFDS` estimates a posterior, not a normalising constant, so it is an algorithm in its own right and cannot be used as a likelihood. Its arguments include `number_of_ensemble_members`, `number_of_iterations` and `delta_t` (between 0 and 1; default 0.5), which may be written in the algorithm section as `ensemble_members`, `iterations` and `delta_t`; `shifter = stochastic()` (the default) or `adjustment()` chooses the update. The ensembles are read with `load_enk_output`, one target per iteration.
+The function `MFDS` implements the derivative-free method of @huang2022efficient, in which the posterior is the fixed point of a filtering problem: at each iteration the ensemble is inflated about its mean and then updated by an ensemble Kalman step with an augmented observation (the data and the prior mean), with the noise scaled by $1/\Delta t$. For linear-Gaussian problems the ensemble's mean and covariance converge to the posterior's. `MFDS` estimates a posterior, not a normalising constant, so it is an algorithm in its own right and cannot be used as a likelihood. Its arguments include `number_of_ensemble_members`, `number_of_iterations` and `delta_t` (between 0 and 1; default 0.5), which may be written in the algorithm section as `ensemble_members`, `iterations` and `delta_t`; `noise`, `shifter` and `tolerance` are described below. Each iteration runs the simulator, or the data's mean, once per member (before version 0.0.238.4 the simulator ran twice, and one of the two results was not used). The ensembles are read with `load_enk_output`, one target per iteration.
+
+**When to use it.** MFDS is for a restricted range of models: a simulator that is close to linear over the whole prior, with noise that is close to normal, one mode, and evaluations too expensive for MCMC. Elsewhere the ensemble can settle far from the posterior, usually too wide, and nothing in its output shows it. Its results on their own are an approximation to be checked: use `correct = TRUE`, which warns when the correction rests on few draws. Hierarchical models with data in groups are the exception (section \@ref(inference-mfds-hierarchical)): there MFDS only places points, and the answer does not rest on its approximation.
 
 `MFDS` needs:
 
 - **A Gaussian prior, or a transformation of a Gaussian**, with arguments that do not depend on parameters: `norm` and `mvnorm` priors, simple or in model statements with loops (`for (k in 1:K) theta[k] ~ norm(0, 1)`); and `lnorm` and `mvlnorm` priors, the exponential of a Gaussian, for which MFDS moves the logarithm of the parameter. Other transformations are written as a deterministic node (`u ~ norm(0, 1)`, `sigma <- exp(u)`), or as the setting `transform = cpp::f` of the algorithm section, a C++ function `Parameters f(const Parameters &parameters)` giving the model's parameters, under the same names, from the Gaussian scale on which the prior statements are written. (With `transform`, the prior statements describe the Gaussian before the transformation, so the same file means a different prior to other algorithms; a deterministic node gives the same model to all of them.)
 - **A likelihood it can simulate**: model statements on the data (simulated from their distributions), Gaussian data models (`linear_gaussian`, `nonlinear_gaussian`: $Hx$ or $h(x)$ plus Gaussian noise), or a simulator (`sbi(simulate = …, data = …)`, with or without a method). Several such factors are simulated together. A model whose likelihood cannot be simulated (`+=` terms, a log density written as a function, a filter) is refused with the reason.
+
+**The noise of the data.** The update needs the covariance of the data's noise, which `noise` chooses:
+
+- `noise = auto` (the default) uses `known` where the model allows it and `estimated` elsewhere;
+- `noise = known` takes it from the model. Every data distribution must be Gaussian (`norm` or `mvnorm` statements, `linear_gaussian`, `nonlinear_gaussian`) with a covariance that depends on no parameter. The members then go through the data's mean, without simulated noise;
+- `noise = estimated` estimates it from the ensemble, by a regression of the simulated data on the parameters. This works for any simulator.
+
+**ABC with a Gaussian kernel.** The likelihood `sbi(gaussian_abc(…, tolerance = ε, scale = s), simulate = …, data = y, summaries = …)` is that of the data's summaries observed with normal noise of standard deviation $\epsilon s_i$ around the simulator's. So `MFDS` knows part of the noise:
+
+- `noise = auto` adds the kernel's variance to the simulator's own noise, which is estimated. The ensemble then approximates the ABC posterior at that tolerance;
+- `noise = known` takes the kernel's as all of the noise, for a simulator with no randomness (two simulations are compared, and it stops if they differ). Few members are then enough, and the ensemble settles;
+- `noise = estimated` ignores the kernel, as all versions before 0.0.269.0 did.
+
+The approximation is exact for a linear simulator with normal noise, and otherwise its accuracy depends on how far the simulator is from that. `correct = TRUE` makes it exact for the ABC posterior in the limit of many draws, by importance sampling with the file's own ABC likelihood, starting from the fit:
+
+```r
+MFDS("abc.ilike", results_name = "fit", number_of_ensemble_members = 200, number_of_iterations = 30, correct = TRUE, draws = 5000)
+```
+
+**When it fails.** Over a wide prior a simulator is often far from linear, and the ensemble then settles much too wide, whatever its size. On the stochastic Lotka-Volterra model of section \@ref(mcmc-lv), with its uniform prior, it did so at every setting tried, and the correction had an effective sample size of 4 from 6000 draws. `MFDS` warns when this happens. There, a few rounds of importance sampling, each with a proposal fitted to the last, did much better, with or without `MFDS` first:
+
+```r
+IS("abc.ilike", results_name = "round1", number_of_importance_points = 2000)
+for (i in 2:5)
+  IS("abc.ilike", results_name = paste0("round", i), number_of_importance_points = 2000,
+     proposal = fit_proposal(paste0("round", i - 1)))
+```
+
+The larger the kernel's variance beside the simulator's, the fewer members are needed. The other ABC kernels are not Gaussian: with them the simulator alone is used, and the tolerance is not (a message says so).
+
+**The number of members.** With the noise known, there must be more members than parameters, however many data there are. With it estimated, there must be more members than parameters and data values together, and many more for an accurate answer: with 100 members, 10 parameters and 50 data values, the posterior standard deviations of a linear model came out at 0.4 of their correct size. `MFDS` stops when there are too few members, and gives a note when the posterior is likely to be more than 5% too narrow. For long data, reduce them to a few summary statistics.
+
+**The update.** `shifter = adjustment()` is the default when the noise is known, and `shifter = stochastic()` (perturbed observations) when it is estimated. With the noise known, `adjustment()` uses no random numbers after the initial ensemble, and gives the exact posterior of a linear-Gaussian model.
+
+**When to stop.** With the noise known and the `adjustment()` update, the ensemble settles: after some iterations it no longer changes. If no number of iterations is given, `MFDS` stops when it has settled to within `tolerance = 0.01` posterior standard deviations, and says after how many iterations. `tolerance` sets another value, and `number_of_iterations` is then the most iterations made (1000 by default), with a warning if the ensemble has not settled by then. The distance left is judged from the change in one iteration divided by `delta_t`, since an iteration covers about that fraction of the remaining distance. An ensemble with the stochastic update or an estimated noise keeps wandering, so `tolerance` is refused there and a number of iterations is needed. A settled ensemble is not necessarily right: see the next paragraph.
+
+**Nonlinear models.** The answer is an approximation, a Gaussian from a linear fit over the ensemble, which more members do not improve. It also depends on `delta_t`, so compare two values (say 0.5 and 0.1, with more iterations for the smaller). It can be too narrow, and if the posterior has several modes, `adjustment()` may settle on one of them, or on the prior, without a warning. Where the likelihood can be evaluated or estimated, `MFDS(…, correct = TRUE)` removes the approximation (section \@ref(inference-fit-proposal)).
+
+(Before version 0.0.249.0 the noise was always estimated and `stochastic()` was the default. Files that name an older version keep that.)
 
 The output is on the model's scale (for a log-normal prior, the parameter itself, not its logarithm). For example:
 
@@ -699,6 +767,64 @@ cat(readLines("examples/language/mfds.ilike"), sep = "\n")
 MFDS(compile("mfds.ilike"), results_name = "mfds", seed = 1)
 output = load_enk_output("mfds")
 ```
+
+### Hierarchical models {#inference-mfds-hierarchical}
+
+In a hierarchical model the prior of the parameters $\theta_k$ of group $k$ depends on hyperparameters $\phi$, and the data fall into groups, $y_k \sim N(G_k(\theta_k), R_k)$. `MFDS` recognises such a file, and runs in two stages:
+
+1. **All the evaluations of the data's mean.** Each $\theta_k$ is given a wide *working prior* in place of $p(\theta_k \mid \phi)$, so that the groups are independent, and is fitted by MFDS. One evaluation of the mean serves every group, and there need only be more members than one group has parameters. Then `draws` points (1000) are drawn for each group from a proposal fitted to it (as `fit_proposal` does, with `df` and `prior_weight`), and the mean is evaluated at them.
+2. **MCMC on the hyperparameters,** by the section's moves. The likelihood of $\phi$ is estimated from the points [@lunn2013fully; @hogg2010inferring], with no more evaluations of the mean:
+
+$$
+p(y_k \mid \phi) \approx \frac{1}{N} \sum_{i=1}^N \frac{p(y_k \mid \theta_{ki})\, p(\theta_{ki} \mid \phi)}{q_k(\theta_{ki})}.
+$$
+
+MFDS only places the points, so its approximation does not bias the answer, which becomes exact as `draws` grows. The number of evaluations does not grow with the number of groups.
+
+```{r, echo=FALSE, comment=""}
+cat(readLines("examples/language/mfds_hierarchical.ilike"), sep = "\n")
+```
+
+```{r,eval=FALSE}
+fit = MFDS("mfds_hierarchical.ilike", results_name = "groups", seed = 1)
+output = load_mcmc_output("groups")   # mu, tau and theta
+attr(fit, "effective_points")         # for each group
+```
+
+- **The moves** are for the hyperparameters only, and `termination` is theirs. `number_of_chains` (4) and `initial_values` are as for `MCMC`. Moves that use gradients (`nuts`, `hmc`, Langevin) work too, with no more evaluations of the mean: `move m = nuts([mu, tau], step = 0.1, adapt = dual_averaging(until = iterations(500)), transform = auto)`. A gradient costs more than a value, so with a few hyperparameters random walks are often as fast or faster; with many (16 in one test, where an adaptive random walk had not converged after 3000 iterations) use `nuts`. Neither costs model runs, so run the chains long enough. `MFDS` compares the second halves of the chains, and warns when they disagree (an R-hat above 1.05; `attr(fit, "rhat")` has each hyperparameter's). A few divergent transitions can come from the density being a sum over the stored points; more points (`draws`) make them rarer.
+- **The output** is that of `MCMC`, with each group's parameters drawn given the hyperparameters. `effective_points` says how many points represent each group; `MFDS` warns when it is small, and more `draws` is the remedy.
+- **The working prior** is by default the mean and covariance of $\theta_k$ under the file's own prior. `working_prior = list(theta = c(0, 5))` gives a mean and standard deviation instead (on the log scale for a positive parameter), and is needed when the hyperparameters' prior is improper (then `initial_values` is needed too, with a value of every parameter). It must cover the posterior of every $\theta_k$, and is not part of the answer.
+- **When it helps.** Against a tuned random walk for each group, at equal evaluations of the mean, it needed about 2 to 8 times fewer for the same accuracy of the groups' parameters, with up to 8 parameters a group and mild curvature. With several modes in a group it gained little or nothing. It pays when the mean is expensive to evaluate.
+- **An unknown noise.** The noise may depend on hyperparameters (`y[k, j] ~ norm(theta[k], s)`, with a prior and a move for `s`), but not on parameters that the data's mean reads. The mean is kept at the points, so a new value of `s` needs no more evaluations. The points are placed for a low, a typical and a high noise under the prior of `s`.
+- **The model** needs Gaussian data, and must be written centred: `theta[k] ~ norm(mu, tau)`, not `mu + tau * z[k]`. Any prior may be given to the hyperparameters, and the parameters' prior need not be Gaussian. Parameters that the mean of every group reads tie all the groups into one, which works only if there are few of them.
+- **Groups with many parameters** need many points, since each group is an importance sampler. On an example with two parameters in each group, 1000 points were enough.
+
+## A proposal fitted to another run: `fit_proposal` {#inference-fit-proposal}
+
+`fit_proposal` turns the output of one run into an importance proposal for another. It takes the results folder of `MFDS`, `IENKI`, `MCMC`, `IS` or `SMC_with_MCMC`, what `Laplace` returned, or a data frame from one of the loading functions:
+
+```{r,eval=FALSE}
+MCMC("model.ilike", results_name = "fit", seed = 1)
+q = fit_proposal("fit", burn_in = 1000)
+IS("model.ilike", proposal = q, number_of_importance_points = 10000, seed = 2)
+```
+
+The points of the first run have no density that can be evaluated, so they are not the proposal. They only give a mean and a covariance, and the proposal is
+
+$$
+q(\theta) = (1 - w)\, t_\nu(\theta; m, C) + w\, p(\theta),
+$$
+
+a multivariate $t$ mixed with the prior $p$. The $t$ is on the scale where each parameter is unbounded (the log of a positive parameter, for example), with the Jacobian in its density. New points are drawn from $q$ and weighted by the posterior over $q$, so a poor fit makes the estimates noisier, not wrong.
+
+- `df` (default 5) is $\nu$. The heavy tails keep the weights stable; `df = Inf` is a Gaussian.
+- `prior_weight` (default 0.1) is $w$. The prior part covers what the first run missed. In an example with two modes of which `MFDS` found one, the log evidence without it was wrong by $-\log 2$, with an effective sample size of 9,600 out of 10,000 and no sign of a problem. With it, the log evidence was right, and the effective sample size fell to 340. So a low effective sample size here is a warning about the first run. An improper prior cannot be simulated and needs `prior_weight = 0`.
+- `burn_in` leaves out the first stored iterations of each chain of `MCMC` output.
+- `scale = "none"` puts the $t$ on the model's own scale.
+
+The object can be given as `proposal` to `IS`, `SMC_with_MCMC` (where an annealing sequence then starts from it, not from the prior) and `SMC_marginal`, with a compiled recipe or a file. Its elements `initial_values` and `covariance` start an `MCMC` run: `initial_values = q$initial_values(4)` gives four starting points. MCMC started this way can still miss a mode that the first run missed. Use a different `seed` for the second run.
+
+`MFDS(…, correct = TRUE)` does all this in one call, as for `Laplace`: `draws` (10000), `df` and `prior_weight` are as above, the weighted points are written to the folder `corrected` inside the results (load them with `load_smc_output`), and the log evidence is the attribute `importance_log_evidence` of the value returned.
 
 ## Optimisation: `maximise` {#inference-maximise}
 

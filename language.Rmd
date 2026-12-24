@@ -63,15 +63,17 @@ constants {
 }
 ```
 
-Each constant has a type: `real`, `int`, `logical`, `string`, `vector` or `matrix` (or `vector[d]` and `matrix[r, c]`, with sizes). A constant may have a default value, written after `=`. A constant without a default must be given when the file is used. Constants are given by name in the argument `model_parameter_list` of the inference functions and of `compile()`:
+Each constant has a type: `real`, `int`, `logical`, `string`, `vector` or `matrix` (or `vector[d]` and `matrix[r, c]`, with sizes). A constant may have a default value, written after `=`. A constant without a default must be given when the file is used. Constants are given by name in the argument `constants` of the inference functions and of `compile()`:
 
 ```{r,eval=FALSE}
-MCMC(recipe, model_parameter_list = list(Sigma0 = diag(2), n_iter = 50000))
+MCMC(recipe, constants = list(Sigma0 = diag(2), n_iter = 50000))
 ```
+
+The file's C++ functions read a constant as `parameters["name"]` (a variable of the model of the same name comes first), and the functions of a C++ proposal also as `proposal_parameters["name"]`. A number is a 1 by 1 matrix there: `parameters["prior_sd"][0]`.
 
 A constant can be used wherever a number could be written: in the arguments of built-in functions (`norm_rw(theta, step)`), in settings (`termination = iterations(n_iter)`), and in model statements.
 
-**When the value of a constant is used.** Constants in settings and in the arguments of built-in functions take their values when the algorithm is run, so a compiled recipe can be run with different values. Model statements, functions in other languages called with constants as arguments, and moves on elements (section \@ref(element-moves)) are turned into code when the file is compiled, so the constants they use take their values *when compiling*: from the default in the constants section, or from `compile(…, model_parameter_list = list(…))`. To change such a value, compile again with the new value; a run given a different value for such a constant stops with a message saying so.
+**When the value of a constant is used.** Constants in settings and in the arguments of built-in functions take their values when the algorithm is run, so a compiled recipe can be run with different values. Model statements, functions in other languages called with constants as arguments, and moves on elements (section \@ref(element-moves)) are turned into code when the file is compiled, so the constants they use take their values *when compiling*: from the default in the constants section, or from `compile(…, constants = list(…))`. A run given a different value for such a constant compiles the model again with it, and says so; a value used before is quick to come back to, since compiled models are kept. The values given to `compile()` are also the ones later runs use, unless a run gives its own.
 
 ## Data {#data}
 
@@ -95,6 +97,15 @@ data {
 ```
 
 As in R, `$` after a call takes a member of its result.
+
+Data may also be given by a constant, so that a run can change them:
+
+```
+constants { vector observed = [1.2, 0.4] }
+data { y = observed }
+```
+
+A parameter of the model that is observed, or that you wish to hold at a value, goes in the data section too: with `theta ~ norm(mu, 1)` in the model, `theta = 2` in the data makes that statement a likelihood term, and its density counts in the evidence.
 
 A C++ function returning several variables at once (a `Data` object, chapter \@ref(functions)) is written `data = cpp::get_data`:
 
@@ -189,7 +200,9 @@ import "inner.ilike" as inner
 
 makes the file `inner.ilike` available under the name `inner`. The path is relative to the file that imports it. An imported ilike file is used by an algorithmic likelihood: `factor filter = pf(inner)` estimates the likelihood by running a particle filter on the model in `inner.ilike` (section \@ref(algorithmic-likelihood)).
 
-An imported file has its own constants, which are not shared with the file that imports it: it runs with the defaults in its constants section, and values for it are given from the run under the import's name, `model_parameter_list = list(inner = list(n = 500))` (a list within that list gives the constants of a file it imports in turn). So a constant of the same name in both files does not clash, and a constant of the imported file that has no default must be given this way. Settings that the imported file's algorithm section supplies (`particles = n` there) read its constants; arguments written in the call (`pf(inner, particles = m)`) read those of the file that makes the call.
+An imported file has its own constants, which are not shared with the file that imports it: it runs with the defaults in its constants section, and values for it are given from the run under the import's name, `constants = list(inner = list(n = 500))` (a list within that list gives the constants of a file it imports in turn). So a constant of the same name in both files does not clash (unless the C++ functions of both read it, with different values, which is refused), and a constant of the imported file that has no default must be given this way. Settings that the imported file's algorithm section supplies (`particles = n` there) read its constants; arguments written in the call (`pf(inner, particles = m)`) read those of the file that makes the call.
+
+A variable of the outer model comes before a constant of the imported file with the same name. An inner model with `constants { real a = 0.7 }` that uses `a` in its statements (`transition x = linear_gaussian(a, 0.5)`) or in its C++ functions (`parameters["a"]`) uses 0.7 when it is run by itself, and the current value of the outer model's `a` when it is imported by a model with that variable; `compile()` says so. The value then changes during the run, so it cannot be a setting of the inner algorithm (`particles = a`), nor, with `kf`, be read by the prior of the initial state (`pf` and `enkf` can): these are refused. To keep the constant's own value, give it another name.
 
 ## Algorithm sections {#algorithm-sections}
 
@@ -228,7 +241,7 @@ The resulting R object `recipe` is a list that contains all of the information i
 The arguments of `compile` are:
 
 - `filenames`: the ilike file, or a vector of files to compile together.
-- `model_parameter_list` (optional): values of constants, by name, for the constants whose values are needed when compiling (section \@ref(constants)).
+- `constants` (optional): values of constants, by name, for the constants whose values are needed when compiling (section \@ref(constants)).
 - `external_packages` (optional): the R packages that the R functions in the file use.
 - `julia_bin_dir`, `julia_required_libraries` (optional): the folder holding the Julia binary, and the Julia packages that the Julia functions use (section \@ref(functions-other-languages)).
 - `keep_temporary_recipe_code` (optional): if `TRUE`, the generated C++ file is kept, and its name printed.

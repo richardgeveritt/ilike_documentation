@@ -6,8 +6,14 @@ out = tempfile("ilike_examples_")
 dir.create(out)
 run = list(
   first.ilike = function(r) MCMC(r, results_path = out, results_name = "first", initial_values = list(list(theta = c(0, 0))),
-                                 model_parameter_list = list(proposal_covariance = 0.01 * diag(2)), seed = 1),
+                                 constants = list(proposal_covariance = 0.01 * diag(2)), seed = 1),
   schools.ilike = function(r) MCMC(r, results_path = out, results_name = "schools", seed = 1),
+  ssm_sde_drift.ilike = function(r) for (a in c("linear_noise", "strang", "twisted"))
+    PF(r, algorithm = a, results_path = out, results_name = a, seed = 1),
+  ode_subjects.ilike = function(r) MCMC(r, results_path = out, results_name = "ode_subjects", seed = 1,
+                                        initial_values = list(list(mu = 0, tau = 0.3, ke = 0.3, s = 0.3, ka = c(1, 1, 1)))),
+  ode.ilike = function(r) MCMC(r, algorithm = "nuts", results_path = out, results_name = "ode", seed = 1,
+                               initial_values = list(list(a = 0.5, b = 0.03, c = 0.8, d = 0.025, u0 = 30, v0 = 6, s = 0.3))),
   regression.ilike = function(r) MCMC(r, results_path = out, results_name = "regression", seed = 1),
   ising.ilike = function(r) MCMC(r, results_path = out, results_name = "ising", seed = 1),
   smooth.ilike = function(r) MCMC(r, results_path = out, results_name = "smooth", seed = 1),

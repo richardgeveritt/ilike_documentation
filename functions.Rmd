@@ -986,7 +986,7 @@ log_likelihood = function(theta, x) sum(dnorm(x, theta, 1, log = TRUE))
 
 A function that simulates (a prior, a proposal, a simulator) returns a named list of variables (a dictionary in Python, a `Dict` in Julia). Data given by a function in another language is either one variable (`y = r::f()`, where `f` returns a vector or matrix) or several (`data = r::f()`, where `f` returns a named list). In calls to R, names may contain `.` as in R (`r::read.csv("y.csv")$y`, `r::mean(y, na.rm = TRUE)`), and `$` after a call takes a member of its result.
 
-Constants used in the arguments of such calls must have values when the file is compiled: a default in the constants section, or a value given to `compile(model_parameter_list = list(…))`.
+Constants used in the arguments of such calls must have values when the file is compiled: a default in the constants section, or a value given to `compile(constants = list(…))`.
 
 ### R packages
 
