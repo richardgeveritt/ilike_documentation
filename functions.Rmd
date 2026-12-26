@@ -361,7 +361,7 @@ Casual C++ users may not be familiar with the type `size_t`: this can be thought
 double hz(const arma::mat &data_in)
 ```
 
-Implements Henze-Zirkler’s test for multivariate linearity: a translation into C++ of the code found in the [MVN R package](https://CRAN.R-project.org/package=MVN) [@MVN].
+Implements Henze-Zirkler’s test for multivariate normality: a translation into C++ of the code found in the [MVN R package](https://CRAN.R-project.org/package=MVN) [@MVN].
 
 ### log-sum-exp
 

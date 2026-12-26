@@ -16,17 +16,6 @@ Action:
 
 Define the `get_data` function in an `r` (or `py`, `jl`) section of the ilike file, or in a file imported with `import "helpers.R" as helpers` (section \@ref(code-sections)). For a file in the earlier format (appendix \@ref(old-format)), the function goes in a file with the same name as the ilike file (with the extension `.R`, `.py` or `.jl`) in the same directory.
 
-## Parameter index does not correspond to ... in the parameters file
-
-Example error:
-
-...
-
-Action:
-
-...
-
-
 ## Parameters operator variable ... not found in Parameters
 
 Example error:

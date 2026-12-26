@@ -45,7 +45,7 @@ Each returns the log of the estimated (for the KF, exact) marginal likelihood $\
 | `time` | a name for the variable holding the time of each observation. This need not be the same as the index: this is useful if the sampling frequency of the data is not 1 |
 | `initial_time` | the time of the first observation |
 | `time_difference` | a name for the variable holding the time difference between observations |
-| `time_step` | the time step between states of the SSM |
+| `time_step` | the time between observations (updates). The time between successive states is `time_step` divided by `predictions_per_update` |
 | `predictions_per_update` | the number of times the transition model is used between observations (more than 1 when, for example, the transition model is an SDE solver with a small time step) |
 
 The arguments may also be given in order: `time = ssm(i, 0, 4, t, 0, dt, 1, 1)`. The variables named by `index`, `time` and `time_difference` are passed to the transition model, the transition proposal and the data model with the parameters (`parameters["i"]` in C++), set for the time being proposed, so that the models can depend on time. The `predictions_per_update` uses of the transition model between two observations all see the values for the observation they lead to. This holds for all the filters, including the Kalman filter, whose matrices and covariances may be functions of the time.
@@ -239,7 +239,7 @@ ggplot2::ggplot(tf, ggplot2::aes(Index, Frequency, fill = log(Mean))) + ggplot2:
 
 ## Transition proposals {#transition-proposal}
 
-A particle filter moves its particles from time $t-1$ to time $t$ using a *transition proposal*. If none is given, the transition model is used as the proposal, yielding the bootstrap filter of @gordon1993novel. A proposal that also uses the measurement at time $t$ (a "guided" proposal) can give a much better estimate of the likelihood. It is given in the algorithm section, by `transition_proposal`:
+A particle filter moves its particles from time $t-1$ to time $t$ using a *transition proposal*. If none is given, the transition model is used as the proposal, yielding the bootstrap filter of @gordon1993novel. A proposal that also uses the measurement at time $t$ (a "guided" proposal) can give a much better estimate of the likelihood. A transition proposal needs one transition between two observations (`predictions_per_update = 1`). It is given in the algorithm section, by `transition_proposal`:
 
 ```{r, echo=FALSE, comment=""}
 cat(readLines("examples/language/ssm_guided.ilike"), sep = "\n")

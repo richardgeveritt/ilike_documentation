@@ -2,7 +2,7 @@
 
 ilike has many algorithms, and most models can be run with several of them. This chapter says which to try first for each kind of model or question, and why. The recommendations rest on runs made with ilike: where a comparison was measured, its result is given. Methods that are available but have not yet been compared with the alternatives in ilike are listed as alternatives rather than first choices (section \@ref(choosing-other)).
 
-Each recommendation names an example file that compiles with the installed package. The files are in the folder given by `system.file("extdata", package = "ilike")`; start from the one closest to your model.
+Each recommendation names an example file that compiles with the installed package. The files are in the folder given by `system.file("extdata", package = "ilike")`; start from the one closest to your model. Some of them run a simpler algorithm than the one recommended here: take the model from the file, and the move or setting from the table.
 
 ## Summary {#choosing-summary}
 
@@ -23,6 +23,7 @@ Each recommendation names an example file that compiles with the installed packa
 | Discrete parameters | `gibbs(…)` on elements | `locally_balanced(…)` for binary fields | `lang_model_binomial.ilike`, `lang_model_ising.ilike` |
 | Clusters, or a varying number of parameters | `conditional_smc(z, sequence = split_merge())`; `birth_death(…)` | Annealed versions of both | `two_clusters.ilike` (the book's examples) |
 | Many observations | SGLD with control variates and a learnt mass, started at the mode | The thermostat `adaptive_langevin` | `lang_sgld.ilike` |
+| Very many observations, few parameters, exact | `bps(theta, subsample = 1)` with control variates and an exact bound | `nuts` with all the data | `lang_pdmp_subsample.ilike` |
 | A mode, a maximum likelihood estimate | `maximise()` with `lbfgs` or `newton(…, line_search = true)` | Annealed SMC with `maximise()` for a global maximum | `lang_optimisation.ilike` |
 | A fast approximate posterior | `Laplace()` | | `lang_optimisation.ilike` |
 
@@ -84,9 +85,10 @@ ilike has no parallel tempering.
 
 ## Marginal likelihoods and model choice {#choosing-evidence}
 
-**First choice:** the SMC sampler of the previous section. `SMC_with_MCMC` returns the log evidence, and its estimate of the evidence itself is unbiased. Run it a few times with different seeds to see its variability. Waste-free SMC reduces that variability.
+**First choice:** the SMC sampler of the previous section. `SMC_with_MCMC` returns the log evidence, and its estimate of the evidence itself is unbiased when the sequence and the moves are fixed in advance. An adaptive target, or moves tuned from the particles, makes it slightly biased; `rounds = K` (section \@ref(smc-rounds)) removes the bias. Run it a few times with different seeds to see its variability. Waste-free SMC reduces that variability.
 
 - **A quick check.** For a smooth posterior with one mode, `Laplace(recipe, initial_values = …)` (section \@ref(inference-laplace)) gives the Laplace approximation to the log evidence in a few optimiser steps, and `correct = TRUE` corrects it by importance sampling (on a test model, a log evidence of −9.7179 against the exact −9.7164). The Gaussian is fitted on the unconstrained scale: for a variance parameter it was accurate for the log of the parameter (an error of 0.004) but not for the parameter itself (0.12).
+- **Other estimators.** `path_sampling` (section \@ref(inference-path-sampling)) and `bridge_sampling` (section \@ref(inference-bridge-sampling)) estimate the log evidence from MCMC runs; path sampling includes power posteriors, also called thermodynamic integration.
 - **Data tempering.** `sequence = data(fraction, [0, 1])` adds the data points one at a time instead of raising the whole likelihood to a power (section \@ref(smc-sequence)). It also gives the evidence and the posterior after each part of the data.
 - **Choosing among nested models.** SMC with transformations moves from each model to the next and estimates every model's evidence in one run (section \@ref(tsmc)). On a galaxy-data mixture, splitting a component was the most accurate transformation, and fixed bridges were more reliable than an adaptive target when going down to smaller models.
 - **Unadjusted moves** (`unadjusted(…)`) in SMC carry a bias of the order of their step, which also affects the evidence. Use Metropolis–Hastings moves when the evidence matters.
@@ -191,4 +193,4 @@ These methods are available and tested for correctness in ilike, but have not ye
 
 ## What ilike does not have {#choosing-missing}
 
-There is no parallel tempering (population MCMC), and no thermodynamic integration or power posteriors for the evidence: use SMC with annealing for both purposes.
+There is no parallel tempering (population MCMC): use SMC with annealing for posteriors with several modes.

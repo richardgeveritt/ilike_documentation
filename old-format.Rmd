@@ -30,7 +30,7 @@ double llhd(const Parameters &parameters,
 
 where `get_data` was an R function in a file with the same name and the extension `.R`, and `p1` the first element of an unnamed `constants`. Functions were grouped into *blocks* (a prior from its `evaluate_log_prior` and `simulate_prior` functions, say), either automatically or by lines `//#` ending each block, and factors were referred to by number.
 
-This format is **deprecated**. `compile()` still reads files in it, recognising them by their `/***…***/` headers, and prints once per session that the format is deprecated. New files should be written in the ilike language.
+This format is no longer read. `compile()` recognises such a file by its `/***…***/` headers and stops, saying how to convert it.
 
 ## Converting a file {#converting}
 
@@ -40,7 +40,7 @@ This format is **deprecated**. `compile()` still reads files in it, recognising 
 convert_ilike_file("toy_model_rwm.ilike", "toy_model_rwm_new.ilike")
 ```
 
-Its arguments are the file or files of the recipe, as they would be given to `compile()`; the file to write; and `overwrite` (if `TRUE`, an existing output file is replaced). The files are read as `compile()` reads them, so blocks are grouped and numbered in the same way. Then:
+Its arguments are the file or files of the recipe, as they would be given to `compile()`; the file to write; and `overwrite` (if `TRUE`, an existing output file is replaced). The files are read as `compile()` used to read them, so blocks are grouped and numbered in the same way. Then:
 
 - factors are named: a built-in prior by its variable, other factors `f1`, `f2`, … by their number;
 - the run-time constants `p1`, `p2`, … become constants of those names, and an unnamed `constants` is still matched to them in order;

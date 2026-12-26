@@ -10,16 +10,16 @@ To illustrate how to load and process MCMC output, we return to the example in s
 
 ```{r,eval=FALSE}
 library(ilike)
-model = compile("toy_model_rwm.ilike")
-mcmc(model,
+model = compile("first.ilike")
+MCMC(model,
      results_name = "toy_model_rwm",
      initial_values = list(list(theta=c(0,0))),
-     constants = list(300.0*diag(2)))
+     constants = list(proposal_covariance = 300.0*diag(2)))
 ```
 
 ### Loading MCMC output (ilike format)
 
-To load MCMC output into an R data frame, the function `load_mcmc_output` is used. The first, and only required, argument is the name of the directory in which the ilike output is stored (`toy_model_rwm` in this case). The two other arguments are optional: `ggmcmc` and `ilike.output` both take values `TRUE` or `FALSE`, and determine whether the data frame is suitable for use in, respectively, the `ggmcmc` or `ilike.output` packages (the default is `ggmcmc = FALSE` and `ilike.output = TRUE`).
+To load MCMC output into an R data frame, the function `load_mcmc_output` is used. The first, and only required, argument is the name of the directory in which the ilike output is stored (`toy_model_rwm` in this case). The other arguments are optional. With `wide = TRUE` the data frame has one row per point and one column per element (`theta_1`, `theta_2`), which is much faster for large outputs. `ggmcmc` and `ilike.output` both take values `TRUE` or `FALSE`, and determine whether the data frame is suitable for use in, respectively, the `ggmcmc` or `ilike.output` packages (the default is `ggmcmc = FALSE` and `ilike.output = TRUE`).
 
 We begin by loading the output from the MCMC algorithm using the `load_mcmc_output` function.
 
@@ -179,7 +179,7 @@ The parameter names are made of the variable's name and the parameter, for examp
 
 ## IS and SMC output {#is-smc-output}
 
-For loading the output of IS and SMC algorithms we use the function `load_smc_output`. We use the particle filter output from section \€ref(filtering_cv) as example output for this section.
+For loading the output of IS and SMC algorithms we use the function `load_smc_output`. We use the particle filter output from section \@ref(filtering_cv) as example output for this section.
 
 To load the output from this algorithm we call
 
@@ -247,9 +247,7 @@ ggplot2::theme(legend.position="none")
 
 ## Ensemble Kalman output {#enk-output}
 
-Loading and plotting output from ensemble methods is very similar to that for SMC methods. We use the ensemble Kalman filter output from section \€ref(filtering_cv) as example output for this section.
-
-To load the output from this algorithm we call
+Loading and plotting output from ensemble methods is very similar to that for SMC methods. To load the output of a run of `EnKF` with `results_name = "enk_cwna_model"` we call
 
 ```{r,eval=FALSE}
 enk_cwna_model = load_enk_output("enk_cwna_model")
@@ -285,108 +283,48 @@ head(just_the_points,n=16L)
 
 ## Further detail about output files {#output-detail}
 
-ilike output is stored in a directory, the name of which is specified by a user. This contains a subdirectory, named either `ilike_smc` (for MCMC^[This might seem odd, but `ilike_smc` is used here since internally MCMC is run as a special case of an SMC sampler.], IS and SMC algorithms), `ilike_enk` (for ensemble algorithms) or `ilike_kf` (for Kalman filters).
+ilike output is stored in a directory, the name of which is specified by a user. The loading functions above read it, and most users never need to look inside; this section is for those who wish to read the files directly. The directory contains a subdirectory, named either `ilike_smc` (for MCMC^[This might seem odd, but `ilike_smc` is used here since internally MCMC is run as a special case of an SMC sampler.], IS, SMC and particle filters), `ilike_enk` (for ensemble algorithms) or `ilike_kf` (for Kalman filters). Each holds one file, `output.h5`, in the [HDF5](https://www.hdfgroup.org/solutions/hdf5/) format, which can be read from R with the `hdf5r` package:
 
-For nested algorithms where a factor is evaluated/estimated using an algorithm, the same convention is used, with the suffixes `_smc`, `_enk` and `_kf` being used after the word `factor` in the directory names. For factors that can be evaluated exactly, the suffix `_exact` is used. When these factors are nested in an IS, SMC or MCMC algorithm, the factor will be evaluated/estimated multiple times, and the files in that directory will be appended each time the factor is evaluated/estimated.
-
-At present all information is stored in text files, but I plan to add support for binary files in the future.
+```{r,eval=FALSE}
+file = hdf5r::H5File$new("first/ilike_smc/output.h5", mode = "r")
+file$ls(recursive = TRUE)
+file$close_all()
+```
 
 ### SMC output {#smc-output}
 
-The `ilike_smc` directory contains the following:
+At the top level of `ilike_smc/output.h5` are the attributes `variable_names` and `variable_sizes`, the names of the variables and the number of elements of each, and the datasets
 
-- `log_likelihood.txt`, which contains a vector of estimates of the log-normalising constant of each distribution in the sequence of SMC targets;
+- `log_likelihood`, the estimate of the log normalising constant at each target;
 
-- `output_lengths.txt`, where each row corresponds to an SMC target, providing a vector of output lengths for each particle (the output length for each particle will be 1 unless multiple MCMC moves are used within the SMC algorithm, in which case the output length is the length of the MCMC chain);
+- `time`, the cumulative time taken, recorded at each target;
 
-- `time.txt`, which gives the cumulative time taken by the SMC algorithm, recorded at each target;
+- `output_lengths`, the number of stored points for each particle at each target (for MCMC, the number of stored iterations of each chain).
 
-- `vector_variable_sizes.txt`, which gives the dimension of each variable in the output at each target at each SMC iteration, with the variables sizes separated by a semi-colon;
+The group `iteration` holds one group for each stored target, numbered from 1 (`iteration/1`, `iteration/2`, …), which contains, among others:
 
-- `vector_variables.txt`, which gives the name of each variable in the output at each target at each SMC iteration, with the variables names separated by a semi-colon;
+- `vector_points`, the values of the points: one point per row in the file (`hdf5r` returns the transpose), with the variables' elements side by side in the order of `variable_names`;
 
-- subfolders named `iteration1`, `iteration2`, etc, which contain the SMC output at each iteration.
+- `ancestor_index`, the ancestor of each particle, and `resampled`, 1 if the particles were resampled and 0 otherwise;
 
-The subfolders `iteration1`, `iteration2`, etc, contain the following, for each iteration of the SMC:
+- `unnormalised_log_weights` and `normalised_log_weights`, the logs of the particles' weights;
 
-- `ancestor_index.txt`, which gives the ancestor index of each particle;
+- `ess`, the effective sample size;
 
-- `any_points.txt`, which is not used at present;
+- `incremental_log_likelihood`, the estimate of the log of the ratio of this target's normalising constant to the previous one's;
 
-- `ess.txt`, which gives the effective sample size at the current SMC iteration;
+- `schedule_parameters`, the values that define the target, as text (for example the power of an annealed likelihood).
 
-- `incremental_log_likelihood.txt`, which gives an estimate of the log of the ratio of the normalising constant of this target and the previous target;
-
-- `normalised_log_weights.txt`, containing the log of the normalised weights for the particles;
-
-- `resampled.txt`, which contains `1` if the particle population was resampled, and `0` otherwise;
-
-- `schedule_parameters.txt`, which contains the parameters of the SMC schedule at this iteration , in the form `variablename:value`, with the parameters separated by a semi-colon;
-
-- `unnormalised_log_weights.txt`, containing the log of the unnormalised weights for the particles;
-
-- `vector_points.txt`, which contains the particle values, with one row per particle. Each row concatenates the values of all variables in the particle - this can be reconstructed using the `vector_variable_sizes.txt` and `vector_variables.txt` files.
-
-- `factor1_xxxxx`, `factor2_xxxxx`, etc, which correspond to each factor of the posterior. The `_xxxxx` for each factor is derived from the type of factor used. If IS or SMC is used, the factor will have the suffix `_smc`, and the structure in that subdirectory will be the same as the structure of the `ilike_smc` folder that we have just described. Other possible suffixes are `_exact` (exact factor), `_enk` (factor that uses an ensemble method) or `_kf` (factor that uses a Kalman filter).
+Adaptation, diagnostics and signs are stored in the same groups when the run has them.
 
 ### Ensemble output
 
-The `ilike_enk` directory contains the following:
-
-- `log_likelihood.txt`, which contains a vector of estimates of the log-normalising constant of each distribution in the sequence of EnK targets, as described in @drovandi2022ensemble for the EnKF or @everitt2024ensemble for IEnKI;
-
-- `output_lengths.txt`, where each row corresponds to an EnK target, providing a vector of output lengths for each ensemble member (the output length for each ensemble member will be 1 unless multiple MCMC moves are used within the EnK algorithm, in which case the output length is the length of the MCMC chain);
-
-- `time.txt`, which gives the cumulative time taken by the EnK algorithm, recorded at each target;
-
-- `vector_variable_sizes.txt`, which gives the dimension of each variable in the output at each target at each EnK iteration, with the variables sizes separated by a semi-colon;
-
-- `vector_variables.txt`, which gives the name of each variable in the output at each target at each EnK iteration, with the variables names separated by a semi-colon;
-
-- subfolders named `iteration1`, `iteration2`, etc, which contain the SMC output at each iteration.
-
-The subfolders `iteration1`, `iteration2`, etc, contain the following, for each iteration of the EnK:
-
-- `ess.txt`, which gives the effective sample size at the current EnK iteration, as defined in @iglesias2018bayesian;
-
-- `incremental_log_likelihood.txt`, which gives an estimate of the log of the ratio of the normalising constant of this target and the previous target, as described in @drovandi2022ensemble for the EnKF or @everitt2024ensemble for IEnKI;
-
-- `schedule_parameters.txt`, which contains the parameters of the SMC schedule at this iteration , in the form `variablename:value`, with the parameters separated by a semi-colon;
-
-- `vector_points.txt`, which contains the particle values, with one row per particle. Each row concatenates the values of all variables in the particle - this can be reconstructed using the `vector_variable_sizes.txt` and `vector_variables.txt` files.
-
-- `ensemble_1_xxxxx`, `ensemble_2_xxxxx`, etc, which correspond to each factor of the posterior. At present, nothing is outputted in these directories.
+`ilike_enk/output.h5` is organised in the same way. Its groups hold `vector_points`, `ess` (as defined in @iglesias2018bayesian), `incremental_log_likelihood` (as described in @drovandi2022ensemble for the EnKF or @everitt2024ensemble for IEnKI) and `schedule_parameters`.
 
 ### Kalman filter output
 
-The `ilike_kf` directory contains the following:
+`ilike_kf/output.h5` is also organised in the same way. Its groups hold, for each time, `posterior_means`, `posterior_covariances`, `predicted_means`, `predicted_covariances` (each covariance as one row), `incremental_log_likelihood` and `schedule_parameters`.
 
-- `log_likelihood.txt`, which contains a vector of estimates of the log-normalising constant of each distribution in the sequence of Kalman filter targets;
+### Output of the factors
 
-- `output_lengths.txt`, where each row corresponds to a Kalman filter target, providing a vector of output lengths for each ensemble member (the output length for each particle will be 1);
-
-- `time.txt`, which gives the cumulative time taken by the Kalman filter algorithm, recorded at each target;
-
-- `vector_variable_sizes.txt`, which gives the dimension of each variable in the output at each target at each Kalman filter iteration, with the variables sizes separated by a semi-colon;
-
-- `vector_variables.txt`, which gives the name of each variable in the output at each target at each Kalman filter iteration, with the variables names separated by a semi-colon.
-
-- subfolders named `iteration1`, `iteration2`, etc, which contain the Kalman filter output at each iteration.
-
-The subfolders `iteration1`, `iteration2`, etc, contain the following, for each iteration of the Kalman filter:
-
-- `incremental_log_likelihood.txt`, which gives an estimate of the log of the ratio of the normalising constant of this target and the previous target;
-
-- `schedule_parameters.txt`, which contains the parameters of the Kalman filter schedule at this iteration , in the form `variablename:value`, with the parameters separated by a semi-colon;
-
-- `posterior_means.txt`, which contains the posterior mean from the Kalman filter at this iteration (as a row vector);
-
-- `posterior_covariances.txt`, which contains the posterior covariance from the Kalman filter at this iteration (flattened to a row vector using `as_row` in [armadillo](https://arma.sourceforge.net/docs.html));
-
-- `predicted_means.txt`, which contains the predicted mean from the Kalman filter at this iteration (as a row vector);
-
-- `predicted_covariances.txt`, which contains the predicted covariance from the Kalman filter at this iteration (flattened to a row vector using `as_row` in [armadillo](https://arma.sourceforge.net/docs.html)).
-
-### Exact output
-
-For a factor that can be evaluated analytically, the directory contains only a single file `log_likelihood.txt`, which contains the evaluation of the factor (note that the file is called `log_likelihood.txt` even if the factor is a prior).
+With `write_factor_output = TRUE`, the output of each factor is stored beside the points, in the directories `iteration1`, `iteration2`, … next to `output.h5`. A factor that is estimated by an algorithm has a directory there with an `output.h5` of its own, organised as above: `factor1_smc`, `factor1_enk` or `factor1_kf`, by the kind of algorithm, for the first factor. A factor that is evaluated exactly has a file such as `factor2_exact.h5`. To load the particles of an inner algorithm, use `load_smc_output` or `load_enk_output` with `nesting_level = 1` and the number of the factor, `factor`.

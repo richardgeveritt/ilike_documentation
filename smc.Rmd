@@ -126,7 +126,7 @@ The MCMC moves of an SMC sampler are written as in chapter \@ref(mcmc). At each 
 
 With `weighting = backward`, moves may be written beside the kernel (section `rejuvenated` of the file below): after each resampling, each particle is moved by them at the current target, and the kernel then moves it on. The moves must leave the current target unchanged (Metropolis–Hastings moves, with `termination = iterations(n)`); the backward weight uses the moved particle as the point the kernel started from. This adds MCMC's mixing to the kernel's step: on the model below, with 200 particles, the variance of the logarithm of the evidence's estimate went from 0.009 to 0.006 (and over 800 runs of 20 particles the estimates averaged 0.996 times the exact value, standard error 0.009). With `weighting = marginal`, moves beside the kernel are refused: the mixture would have to be over the moved particles.
 
-Without `weighting`, a section with `kernel = …` is run as marginal SMC and one with moves as SMC with MCMC moves. The kernels available are `norm_rw(…)`, `mvnorm_rw(…)` and `langevin(…)`, with `smc_adapt = …` to tune them from the particles. The other settings (sequence, adaptive target, resampling, termination) are those of the rest of this chapter.
+Without `weighting`, a section with `kernel = …` is run as marginal SMC and one with moves as SMC with MCMC moves. The kernels available are `norm_rw(…)`, `mvnorm_rw(…)` and `langevin(…)`, with `smc_adapt = …` to tune them from the particles. With `weighting = marginal` or `backward` the sequence must be `annealing(…)` (or `repeat(T)`, section \@ref(pmc)); with `backward` the first generation is drawn from the prior, so `proposal = …` is refused. The other settings (adaptive target, resampling, termination) are those of the rest of this chapter.
 
 ```{r, echo=FALSE, comment=""}
 cat(readLines("examples/language/smc_backward.ilike"), sep = "\n")
@@ -196,7 +196,7 @@ cat(readLines("examples/language/smc_controlled.ilike"), sep = "\n")
 
 ## SMC sequence {#smc-sequence}
 
-`sequence` gives the sequence of target distributions $\pi_0, \ldots, \pi_T$ of an SMC sampler. (The sequence of a particle filter is given by its state-space model, chapter \@ref(ssm).) There are three kinds of sequence.
+`sequence` gives the sequence of target distributions $\pi_0, \ldots, \pi_T$ of an SMC sampler. (The sequence of a particle filter is given by its state-space model, chapter \@ref(ssm).) The kinds of sequence are `annealing`, `level_set`, `nested_sampling`, `parameter`, `data` and `models`, described below, and `repeat` (section \@ref(pmc)).
 
 ### Annealing `annealing`
 
@@ -274,7 +274,7 @@ The data points enter the target along the sequence [@chopin2002sequential]: wit
 
 The optional arguments are:
 
-- `factors = [names]`: the factors whose data points enter (default: all the likelihood factors). They must be written as model statements; a factor written as a function can read the fraction itself, through `sequence = parameter(fraction, ...)`.
+- `factors = [names]`: the factors whose data points enter (default: all the likelihood factors). They must be written as model statements, or be scoring rules (section \@ref(scoring-rules)) or filters (below); a factor written as a function can read the fraction itself, through `sequence = parameter(fraction, ...)`.
 - `order = random` (the default) or `order = given`: the order in which the data points enter, a random order fixed by the seed, or the order of the statements' loops.
 - `anneal = false`: add whole data points ($\lceil n \phi_t \rceil$ of them) instead of annealing each in. The target then does not change between the fractions at which data points enter, so an adaptive target cannot choose between them: give a fixed schedule (for example `seq(0, 1, length.out = n + 1)`), without `target`.
 
@@ -441,7 +441,7 @@ The chain's means and standard deviations of `tau` and `mu0` were 1.44 (0.53) an
 
 **Parallel runs.** With `SMC(…, parallel = TRUE)`, nodes of which none is an ancestor of another run at the same time: the leaves first, then the nodes above them, and so on; the root runs last, its particles in parallel. Each node draws from its own random numbers, so the results are the same as those of a run without `parallel`. On a model with 16 groups of 20 points, 3000 particles and ten moves per step, a run took 1.2 s in parallel against 6.3 s, on 15 cores. Models with functions written in R, Python or Julia cannot run in parallel.
 
-Not available with a tree yet: data tempering, `sweep`, and twisting (controlled SMC) at a node. The variables must be continuous, and a factor that is not written as model statements (a `density(…)` with your own function) is placed at the root.
+Not available with a tree yet: sequences other than `annealing` (data tempering among them) and its `factors = […]`, `sweep` and `weights`, waste-free SMC, `move_only_after_resampling`, a `termination` for the sampler, `unbiased` and other estimators of the evidence, and twisting (controlled SMC) at a node. The variables must be continuous, and a factor that is not written as model statements (a `density(…)` with your own function) is placed at the root.
 
 ## Adaptive target
 
@@ -470,7 +470,7 @@ Without `resampling`, the particles are resampled whenever the ESS falls below t
 resampling_scheme = systematic
 ```
 
-Every scheme gives each particle a number of copies whose expected value is $N$ times its weight, so every scheme is unbiased; they differ in how the copies are spread [@douc2005comparison]. `multinomial` draws each ancestor independently by the weights; `stratified` (the default) draws one uniform in each of $N$ equal strata of $[0, 1)$; `systematic` uses one uniform for all the strata; `residual` keeps $\lfloor N W_i \rfloor$ copies of each particle and draws the rest multinomially from the remainders. Multinomial resampling adds the most variance: on a five-observation linear-Gaussian model with ten particles, the standard deviation of the filter's log-likelihood estimate was 0.359 with multinomial resampling, 0.354 residual, 0.349 stratified and 0.345 systematic. The scheme is also used by conditional SMC (`conditional_smc`, section \@ref(mcmc)), in its conditional form. The populations of an unnormalised distribution's estimated normalising constant take it as an argument too: `normaliser = sav(…, resampling = ess(p), resampling_scheme = …)` for its annealed runs moved together, and `smc(…, resampling_scheme = …)` in `normalise = smc(…)` and `estimate(smc(…))`, with the same default, `stratified`.
+Every scheme gives each particle a number of copies whose expected value is $N$ times its weight, so every scheme is unbiased; they differ in how the copies are spread [@douc2005comparison]. `multinomial` draws each ancestor independently by the weights; `stratified` (the default) draws one uniform in each of $N$ equal strata of $[0, 1)$; `systematic` uses one uniform for all the strata; `residual` keeps $\lfloor N W_i \rfloor$ copies of each particle and draws the rest multinomially from the remainders. Multinomial resampling adds the most variance: on a five-observation linear-Gaussian model with ten particles, the standard deviation of the filter's log-likelihood estimate was 0.359 with multinomial resampling, 0.354 residual, 0.349 stratified and 0.345 systematic. The scheme is also used by conditional SMC (`conditional_smc`, section \@ref(mcmc)), in its conditional form, where the default is systematic. The populations of an unnormalised distribution's estimated normalising constant take it as an argument too: `normaliser = sav(…, resampling = ess(p), resampling_scheme = …)` for its annealed runs moved together, and `smc(…, resampling_scheme = …)` in `normalise = smc(…)` and `estimate(smc(…))`, with the same default, `stratified`.
 
 
 ### Pareto smoothing of the weights {#pareto-smoothing}

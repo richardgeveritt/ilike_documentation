@@ -1,49 +1,13 @@
-# Known issues and glaring omissions {#bugs}
-
-## Known issues
+# Known issues {#bugs}
 
 These are the main limitations of the current version of the ilike language and its implementation:
 
 - Names may contain `.` only in calls to R; Python's dotted names (`np.ones`) are called through a function defined in a `py` section. R's `[[ ]]` is not part of the language (use `$`, or a function in an `r` section).
-- The `parameters` section is read but not checked, and constrained parameters (`real<lower=0> sigma`) are not transformed.
-- Gradients of factors written as model statements are not available with respect to a covariance of `mvnorm` that is a parameter, and second derivatives are not generated.
-- Constants used in model statements, in moves on elements and in calls to other languages take their values when compiling (a run given a different value stops with a message).
+- A parameter declared with a range (`real<lower=0> sigma`) is checked against its distribution, but the declaration does not choose a transformation: a move takes `transform = auto` (section \@ref(move-transforms)).
+- Second derivatives of factors written as model statements are generated for most statements on numbers and elements, but not for every statement on vectors and matrices (section \@ref(statement-hessians)).
+- Constants used in model statements, in moves on elements and in calls to other languages take their values when compiling: a run given a different value compiles the model again.
 - The arguments of built-in functions are checked when an algorithm is set up, at the start of a run, rather than when compiling, and their errors do not give the position in the file.
 - A loop holds one move, and the proposals on elements are `norm_rw`, `unif_rw`, `flip` and `gibbs`.
 - `MFDS` needs a Gaussian (or log-normal, or transformed Gaussian) prior with fixed arguments, except in hierarchical models with Gaussian data (section \@ref(inference-mfds-hierarchical)), and a likelihood it can simulate (not `+=` terms, log densities written as functions, or state-space models).
 - The `se` termination is registered but not written yet. (The old name `hamiltonian` was never written either: HMC is `hmc`.)
 - `convert_ilike_file()` cannot convert recipes with potential functions, proposal or ensemble Kalman transforms, or `enk_likelihood_index` blocks.
-
-## Glaring omissions
-
-Parallel.
-
-Speed.
-
-Nested output.
-
-Dists.
-
-Indices.
-
-Adaptive algorithms.
-
-Binary output.
-
-Multiple data sets.
-
-simulate_prior and evaluate_log_prior might not match
-
-Gradient.
-
-Things that are not matrices.
-
-Code in cpp files (need to get compiler to compile these).
-
-Writing to binary files.
-
-SMC^2 - not linked up
-
-efficiency - fewer factors
-
-link to other languages
