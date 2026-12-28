@@ -1165,10 +1165,11 @@ div.csl-indent {
 </tr>
 </tbody>
 </table>
+<p><strong>With <code>adapt = amis</code></strong> the weights smoothed are those of all the points of all the runs, by the mixture of the proposals: at each fit of the next proposal, and for the estimate. The attribute <code>iterations</code> and the results written to file have the raw weights.</p>
 <p>The weights smoothed are the largest fifth, at most <span class="math inline">\(3\sqrt N\)</span> of them. They are left as they are when there are fewer than 25 particles, or when the largest are all equal.</p>
 <p>Two published samplers are special cases, both with <code>resampling = khat(0.7)</code> and <code>move_only_after_resampling = true</code>. <code>pareto(when = resampling)</code> smooths the weights just before they are resampled <span class="citation">(<a href="#ref-tan2026pareto">Tan et al. 2026</a>)</span>. <code>pareto(when = not_resampling)</code> smooths them while <span class="math inline">\(\hat k\)</span> is at most 0.7 <span class="citation">(<a href="#ref-han2025adaptive">Han and Gelman 2026</a>)</span>.</p>
 <p><strong>Refuses.</strong> <code>when</code> in importance sampling, which never resamples. <code>use</code> together with <code>when</code>. <code>integrate ... with is(..., by = element)</code>.</p>
-<p><strong>Output.</strong> The weights written are the smoothed ones. The column <code>ParetoK</code> of <code>load_smc_output()</code> is that of the raw weights, so it still says whether they could be trusted.</p>
+<p><strong>Output.</strong> The weights written are the smoothed ones (except with <code>adapt = amis</code>). The column <code>ParetoK</code> of <code>load_smc_output()</code> is that of the raw weights, so it still says whether they could be trusted.</p>
 <p><strong>Advice.</strong> Use it for importance sampling whose weights have <span class="math inline">\(\hat k\)</span> between about 0.5 and 0.7; above 0.7 even the smoothed estimates are unreliable. In SMC the sequence of targets already limits the tails, and it helps little. Do not use it where an unbiased estimate is needed, as inside pseudo-marginal MCMC or SMC<span class="math inline">\(^2\)</span>: the posterior would be wrong.</p>
 </div>
 </div>

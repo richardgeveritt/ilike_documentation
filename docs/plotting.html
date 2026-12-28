@@ -1070,14 +1070,14 @@ div.csl-indent {
 </tr>
 </tbody>
 </table>
-<div class="sourceCode" id="cb422"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb422-1"><a href="plotting.html#cb422-1" tabindex="-1"></a><span class="fu">library</span>(ggsmc)</span>
-<span id="cb422-2"><a href="plotting.html#cb422-2" tabindex="-1"></a>draws <span class="ot">=</span> <span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>)</span>
-<span id="cb422-3"><a href="plotting.html#cb422-3" tabindex="-1"></a><span class="fu">plot_histogram</span>(draws, <span class="at">parameter =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">dimension =</span> <span class="dv">1</span>, <span class="at">mcmc =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb422-4"><a href="plotting.html#cb422-4" tabindex="-1"></a><span class="fu">plot_scatter</span>(draws, <span class="at">x_parameter =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">x_dimension =</span> <span class="dv">1</span>, <span class="at">y_parameter =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">y_dimension =</span> <span class="dv">2</span>, <span class="at">mcmc =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb422-5"><a href="plotting.html#cb422-5" tabindex="-1"></a></span>
-<span id="cb422-6"><a href="plotting.html#cb422-6" tabindex="-1"></a>points <span class="ot">=</span> <span class="fu">load_smc_output</span>(<span class="st">&quot;schools&quot;</span>)</span>
-<span id="cb422-7"><a href="plotting.html#cb422-7" tabindex="-1"></a><span class="fu">plot_density</span>(points, <span class="at">parameter =</span> <span class="st">&quot;mu&quot;</span>, <span class="at">target =</span> <span class="fu">max</span>(points<span class="sc">$</span>Target))</span>
-<span id="cb422-8"><a href="plotting.html#cb422-8" tabindex="-1"></a><span class="fu">plot_genealogy</span>(points, <span class="at">parameter =</span> <span class="st">&quot;mu&quot;</span>, <span class="at">dimension =</span> <span class="dv">1</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb423"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb423-1"><a href="plotting.html#cb423-1" tabindex="-1"></a><span class="fu">library</span>(ggsmc)</span>
+<span id="cb423-2"><a href="plotting.html#cb423-2" tabindex="-1"></a>draws <span class="ot">=</span> <span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>)</span>
+<span id="cb423-3"><a href="plotting.html#cb423-3" tabindex="-1"></a><span class="fu">plot_histogram</span>(draws, <span class="at">parameter =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">dimension =</span> <span class="dv">1</span>, <span class="at">mcmc =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb423-4"><a href="plotting.html#cb423-4" tabindex="-1"></a><span class="fu">plot_scatter</span>(draws, <span class="at">x_parameter =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">x_dimension =</span> <span class="dv">1</span>, <span class="at">y_parameter =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">y_dimension =</span> <span class="dv">2</span>, <span class="at">mcmc =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb423-5"><a href="plotting.html#cb423-5" tabindex="-1"></a></span>
+<span id="cb423-6"><a href="plotting.html#cb423-6" tabindex="-1"></a>points <span class="ot">=</span> <span class="fu">load_smc_output</span>(<span class="st">&quot;schools&quot;</span>)</span>
+<span id="cb423-7"><a href="plotting.html#cb423-7" tabindex="-1"></a><span class="fu">plot_density</span>(points, <span class="at">parameter =</span> <span class="st">&quot;mu&quot;</span>, <span class="at">target =</span> <span class="fu">max</span>(points<span class="sc">$</span>Target))</span>
+<span id="cb423-8"><a href="plotting.html#cb423-8" tabindex="-1"></a><span class="fu">plot_genealogy</span>(points, <span class="at">parameter =</span> <span class="st">&quot;mu&quot;</span>, <span class="at">dimension =</span> <span class="dv">1</span>)</span></code></pre></div>
 <ul>
 <li><strong>For MCMC, give <code>mcmc = TRUE</code>.</strong> Without it, ggsmc expects targets and particles, and is likely to stop with an error.</li>
 <li><strong>For SMC, give <code>target</code>.</strong> Without it, <code>plot_histogram</code>, <code>plot_density</code> and <code>plot_scatter</code> put the points of every target in one picture, with the starting points as well.</li>
@@ -1088,17 +1088,17 @@ div.csl-indent {
 <div id="plotting-ggmcmc" class="section level3 hasAnchor" number="34.9.2">
 <h3><span class="header-section-number">34.9.2</span> With ggmcmc<a href="plotting.html#plotting-ggmcmc" class="anchor-section" aria-label="Anchor link to header"></a></h3>
 <p><a href="https://cran.r-project.org/package=ggmcmc">ggmcmc</a> <span class="citation">(<a href="#ref-ggmcmc">Fernández-i-Marín 2016</a>)</span> draws trace plots, running means, autocorrelations and other checks of a chain.</p>
-<div class="sourceCode" id="cb423"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb423-1"><a href="plotting.html#cb423-1" tabindex="-1"></a><span class="fu">library</span>(ggmcmc)</span>
-<span id="cb423-2"><a href="plotting.html#cb423-2" tabindex="-1"></a>draws <span class="ot">=</span> <span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>, <span class="at">ggmcmc =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb423-3"><a href="plotting.html#cb423-3" tabindex="-1"></a><span class="fu">ggs_traceplot</span>(draws)</span>
-<span id="cb423-4"><a href="plotting.html#cb423-4" tabindex="-1"></a><span class="fu">ggs_autocorrelation</span>(draws)</span></code></pre></div>
+<div class="sourceCode" id="cb424"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb424-1"><a href="plotting.html#cb424-1" tabindex="-1"></a><span class="fu">library</span>(ggmcmc)</span>
+<span id="cb424-2"><a href="plotting.html#cb424-2" tabindex="-1"></a>draws <span class="ot">=</span> <span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>, <span class="at">ggmcmc =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb424-3"><a href="plotting.html#cb424-3" tabindex="-1"></a><span class="fu">ggs_traceplot</span>(draws)</span>
+<span id="cb424-4"><a href="plotting.html#cb424-4" tabindex="-1"></a><span class="fu">ggs_autocorrelation</span>(draws)</span></code></pre></div>
 <p>The run’s burn-in and thinning are passed on in the attributes that ggmcmc reads.</p>
 </div>
 <div id="plotting-other" class="section level3 hasAnchor" number="34.9.3">
 <h3><span class="header-section-number">34.9.3</span> Other packages<a href="plotting.html#plotting-other" class="anchor-section" aria-label="Anchor link to header"></a></h3>
 <p>The package ilike.output computes statistics from the long format. For a package that wants a matrix with one row for each iteration, load with <code>wide = TRUE</code> and keep the columns of values:</p>
-<div class="sourceCode" id="cb424"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb424-1"><a href="plotting.html#cb424-1" tabindex="-1"></a>one_chain <span class="ot">=</span> <span class="fu">subset</span>(<span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>, <span class="at">wide =</span> <span class="cn">TRUE</span>), Chain <span class="sc">==</span> <span class="dv">1</span>)</span>
-<span id="cb424-2"><a href="plotting.html#cb424-2" tabindex="-1"></a>values <span class="ot">=</span> <span class="fu">as.matrix</span>(one_chain[<span class="fu">grepl</span>(<span class="st">&quot;_[0-9]+$&quot;</span>, <span class="fu">names</span>(one_chain))])</span></code></pre></div>
+<div class="sourceCode" id="cb425"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb425-1"><a href="plotting.html#cb425-1" tabindex="-1"></a>one_chain <span class="ot">=</span> <span class="fu">subset</span>(<span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>, <span class="at">wide =</span> <span class="cn">TRUE</span>), Chain <span class="sc">==</span> <span class="dv">1</span>)</span>
+<span id="cb425-2"><a href="plotting.html#cb425-2" tabindex="-1"></a>values <span class="ot">=</span> <span class="fu">as.matrix</span>(one_chain[<span class="fu">grepl</span>(<span class="st">&quot;_[0-9]+$&quot;</span>, <span class="fu">names</span>(one_chain))])</span></code></pre></div>
 </div>
 </div>
 <h3>References<a href="references.html#references" class="anchor-section" aria-label="Anchor link to header"></a></h3>

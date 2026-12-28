@@ -1070,10 +1070,10 @@ div.csl-indent {
 </table>
 <p><strong>Output.</strong> A data frame with one row for each point: a column for each element (<code>theta</code>, or <code>theta[1]</code>, <code>theta[2]</code>), <code>log_likelihood</code>, <code>step</code>, at which the point was kept, and <code>weight</code>, which sums to 1. With several powers there is a column for each, such as <code>weight_0.5</code>. The attribute <code>log_evidence</code> has the log evidence for each power.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb431"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb431-1"><a href="nested-sampling-weights.html#cb431-1" tabindex="-1"></a>z <span class="ot">=</span> <span class="fu">SMC_with_MCMC</span>(<span class="st">&quot;nested.ilike&quot;</span>, <span class="at">algorithm =</span> <span class="st">&quot;ns&quot;</span>, <span class="at">seed =</span> <span class="dv">1</span>)</span>
-<span id="cb431-2"><a href="nested-sampling-weights.html#cb431-2" tabindex="-1"></a>w <span class="ot">=</span> <span class="fu">nested_sampling_weights</span>(z, <span class="at">beta =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="fl">0.5</span>))</span>
-<span id="cb431-3"><a href="nested-sampling-weights.html#cb431-3" tabindex="-1"></a><span class="fu">sum</span>(w<span class="sc">$</span>weight_1 <span class="sc">*</span> w<span class="sc">$</span>theta)</span>
-<span id="cb431-4"><a href="nested-sampling-weights.html#cb431-4" tabindex="-1"></a><span class="fu">attr</span>(w, <span class="st">&quot;log_evidence&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb432"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb432-1"><a href="nested-sampling-weights.html#cb432-1" tabindex="-1"></a>z <span class="ot">=</span> <span class="fu">SMC_with_MCMC</span>(<span class="st">&quot;nested.ilike&quot;</span>, <span class="at">algorithm =</span> <span class="st">&quot;ns&quot;</span>, <span class="at">seed =</span> <span class="dv">1</span>)</span>
+<span id="cb432-2"><a href="nested-sampling-weights.html#cb432-2" tabindex="-1"></a>w <span class="ot">=</span> <span class="fu">nested_sampling_weights</span>(z, <span class="at">beta =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="fl">0.5</span>))</span>
+<span id="cb432-3"><a href="nested-sampling-weights.html#cb432-3" tabindex="-1"></a><span class="fu">sum</span>(w<span class="sc">$</span>weight_1 <span class="sc">*</span> w<span class="sc">$</span>theta)</span>
+<span id="cb432-4"><a href="nested-sampling-weights.html#cb432-4" tabindex="-1"></a><span class="fu">attr</span>(w, <span class="st">&quot;log_evidence&quot;</span>)</span></code></pre></div>
 <p><strong>Advice.</strong> Powers up to 1 are accurate. Above 1, the weight rests on the few points of the last steps.</p>
 </div>
 </div>

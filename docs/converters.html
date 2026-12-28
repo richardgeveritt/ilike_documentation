@@ -1061,8 +1061,8 @@ div.csl-indent {
 </tbody>
 </table>
 <p>All three write a file with the data, the model and an algorithm section. What they cannot translate, they refuse, with a message that names the statement or variable. They do not leave parts of a model out without saying so.</p>
-<div class="sourceCode" id="cb460"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb460-1"><a href="converters.html#cb460-1" tabindex="-1"></a><span class="fu">convert_stan_model</span>(<span class="st">&quot;schools.stan&quot;</span>, <span class="at">data =</span> <span class="fu">list</span>(<span class="at">J =</span> <span class="dv">8</span>, <span class="at">y =</span> y, <span class="at">sigma =</span> sigma), <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span>
-<span id="cb460-2"><a href="converters.html#cb460-2" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;schools.ilike&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb461"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb461-1"><a href="converters.html#cb461-1" tabindex="-1"></a><span class="fu">convert_stan_model</span>(<span class="st">&quot;schools.stan&quot;</span>, <span class="at">data =</span> <span class="fu">list</span>(<span class="at">J =</span> <span class="dv">8</span>, <span class="at">y =</span> y, <span class="at">sigma =</span> sigma), <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span>
+<span id="cb461-2"><a href="converters.html#cb461-2" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;schools.ilike&quot;</span>)</span></code></pre></div>
 </div>
             </section>
 

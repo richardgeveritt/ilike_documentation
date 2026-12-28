@@ -1070,9 +1070,9 @@ div.csl-indent {
 </table>
 <p><strong>Refuses.</strong> <code>ilike_pivot_longer</code> stops at a column that is neither one of the standard index columns nor named like <code>theta_1</code>. That includes the covariance columns of a Kalman filter: load those results in the long format instead.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb421"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb421-1"><a href="pivot-wider.html#cb421-1" tabindex="-1"></a>draws <span class="ot">=</span> <span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>)</span>
-<span id="cb421-2"><a href="pivot-wider.html#cb421-2" tabindex="-1"></a>wide <span class="ot">=</span> <span class="fu">ilike_pivot_wider</span>(draws, <span class="at">variables =</span> <span class="st">&quot;beta&quot;</span>)</span>
-<span id="cb421-3"><a href="pivot-wider.html#cb421-3" tabindex="-1"></a><span class="fu">pairs</span>(wide[<span class="fu">c</span>(<span class="st">&quot;beta_1&quot;</span>, <span class="st">&quot;beta_2&quot;</span>)])</span></code></pre></div>
+<div class="sourceCode" id="cb422"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb422-1"><a href="pivot-wider.html#cb422-1" tabindex="-1"></a>draws <span class="ot">=</span> <span class="fu">load_mcmc_output</span>(<span class="st">&quot;line&quot;</span>)</span>
+<span id="cb422-2"><a href="pivot-wider.html#cb422-2" tabindex="-1"></a>wide <span class="ot">=</span> <span class="fu">ilike_pivot_wider</span>(draws, <span class="at">variables =</span> <span class="st">&quot;beta&quot;</span>)</span>
+<span id="cb422-3"><a href="pivot-wider.html#cb422-3" tabindex="-1"></a><span class="fu">pairs</span>(wide[<span class="fu">c</span>(<span class="st">&quot;beta_1&quot;</span>, <span class="st">&quot;beta_2&quot;</span>)])</span></code></pre></div>
 <p><strong>Advice.</strong> If you want the wide format from the start, load with <code>wide = TRUE</code>, which is much faster.</p>
 </div>
 </div>

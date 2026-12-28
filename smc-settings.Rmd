@@ -335,6 +335,20 @@ Draws only `A` points from the proposal and copies each one `particles / A` time
 
 `sequence` gives the distributions $\pi_0, \ldots, \pi_T$ that an SMC sampler goes through. A section has one `sequence` line; a second is refused. Each kind has a *sequence variable*, whose name you choose (`power` below), and a *schedule*, the values that it takes. The variable's value is in the results for each step.
 
+**The name of the power.** The variable must not have the name of a variable of the model: ilike stops, and asks for another name. You meet this in two places where you did not choose the name, because there it is `power`:
+
+- a section for SMC or `IENKI()` with no `sequence` line, which goes from the prior to the posterior in one step, as `sequence = annealing(power, [0, 1])` does;
+- `sequence = repeat(T)`.
+
+If your model has a parameter called `power`, give the sequence's variable another name:
+
+```
+sequence = annealing(beta, [0, 1])        // or tempering(beta, [0, 1])
+sequence = repeat(5, variable = beta)
+```
+
+The name changes nothing else, apart from the label of each target in the results (`beta=1;`). `MCMC()` and `unbiased_MCMC()` have no sequence of their own, so a parameter called `power` is an ordinary parameter there.
+
 | Kind | The targets | Use |
 |---|---|---|
 | `annealing(power, schedule)` | the likelihood raised to a power | the usual choice; also optimisation |
@@ -359,7 +373,7 @@ $$\pi_t(\theta) \propto p(\theta)\, f(y \mid \theta)^{\phi_t}$$
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
-| `power` | a name | required | the sequence variable, $\phi$ |
+| `power` | a name | required | the sequence variable, $\phi$: any name that is not a variable of the model, such as `beta` (section \@ref(smc-sequence)) |
 | `schedule` | list of numbers | required | the powers, such as `[0, 0.25, 0.5, 1]`. With `target`, `[0, 1]` is enough |
 | `factors` | list of names | all the likelihood factors | the factors raised to the power. The others are in every target |
 | `from` | list of names | none | likelihood factors raised to $1 - \phi$: the path starts with them and leaves them. Needs `factors` |
@@ -790,11 +804,12 @@ Runs `T` generations at the target itself, with no path. With marginal weighting
 
 The first generation is drawn from the `proposal`, or the prior. In each later one, every particle is drawn from the kernel around a resampled particle and weighted by the target over the mixture of the kernel around the whole generation before.
 
-**Syntax.** `sequence = repeat(T)`
+**Syntax.** `sequence = repeat(T)`, or `repeat(T, variable = beta)`
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
 | `T` | whole number, 2 or more | required | the number of generations |
+| `variable` | a name | `power` | the name of the power of the target, which is always 1. Change it if the model has a variable called `power` |
 
 **Output.** The log of the average of the generations' estimates of the evidence, with each one's log in the attribute `iterations`.
 

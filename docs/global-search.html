@@ -1081,7 +1081,7 @@ algorithm levels {
   termination = stable(1e-6, 3)
   particles = 200
 }</code></pre>
-<div class="sourceCode" id="cb387"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb387-1"><a href="global-search.html#cb387-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(recipe, <span class="at">algorithm =</span> <span class="st">&quot;anneal&quot;</span>, <span class="at">refine =</span> <span class="st">&quot;mode&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb388"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb388-1"><a href="global-search.html#cb388-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(recipe, <span class="at">algorithm =</span> <span class="st">&quot;anneal&quot;</span>, <span class="at">refine =</span> <span class="st">&quot;mode&quot;</span>)</span></code></pre></div>
 <p><code>refine</code> names a section of local optimisers, which starts from the best point found. Give it the same objective.</p>
 <p><strong>Output.</strong> <code>optimum</code> is the best particle of the last generation, and <code>best</code> the best point seen in the whole run. The last generation is in <code>particles</code>, with its objectives in <code>particle_objectives</code>.</p>
 <p><strong>Refuses.</strong> <code>initial_values</code>: the particles start from the prior. An annealing schedule that ends at 1 or below. <code>target = cess(...)</code> with one particle. Moves that use a gradient, with level sets.</p>

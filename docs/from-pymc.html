@@ -1071,20 +1071,20 @@ div.csl-indent {
 <p><strong>It needs</strong> a Python with PyMC, version 6 or later. To choose one, set the environment variable <code>RETICULATE_PYTHON</code> before Python starts.</p>
 <p><strong>A script is run in full</strong>, so put any sampling under <code>if __name__ == "__main__":</code>. Build the model outside the script’s functions.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb466"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb466-1"><a href="from-pymc.html#cb466-1" tabindex="-1"></a><span class="fu">convert_pymc_model</span>(<span class="st">&quot;schools.py&quot;</span>, <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span>
-<span id="cb466-2"><a href="from-pymc.html#cb466-2" tabindex="-1"></a><span class="fu">convert_pymc_model</span>(reticulate<span class="sc">::</span>py<span class="sc">$</span>model, <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb467"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb467-1"><a href="from-pymc.html#cb467-1" tabindex="-1"></a><span class="fu">convert_pymc_model</span>(<span class="st">&quot;schools.py&quot;</span>, <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span>
+<span id="cb467-2"><a href="from-pymc.html#cb467-2" tabindex="-1"></a><span class="fu">convert_pymc_model</span>(reticulate<span class="sc">::</span>py<span class="sc">$</span>model, <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span></code></pre></div>
 <p>This script</p>
-<div class="sourceCode" id="cb467"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb467-1"><a href="from-pymc.html#cb467-1" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
-<span id="cb467-2"><a href="from-pymc.html#cb467-2" tabindex="-1"></a><span class="im">import</span> pymc <span class="im">as</span> pm</span>
-<span id="cb467-3"><a href="from-pymc.html#cb467-3" tabindex="-1"></a></span>
-<span id="cb467-4"><a href="from-pymc.html#cb467-4" tabindex="-1"></a>y <span class="op">=</span> np.array([<span class="fl">28.0</span>, <span class="dv">8</span>, <span class="op">-</span><span class="dv">3</span>, <span class="dv">7</span>, <span class="op">-</span><span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">18</span>, <span class="dv">12</span>])</span>
-<span id="cb467-5"><a href="from-pymc.html#cb467-5" tabindex="-1"></a><span class="cf">with</span> pm.Model() <span class="im">as</span> schools:</span>
-<span id="cb467-6"><a href="from-pymc.html#cb467-6" tabindex="-1"></a>    sigma <span class="op">=</span> pm.Data(<span class="st">&quot;sigma&quot;</span>, np.array([<span class="fl">15.0</span>, <span class="dv">10</span>, <span class="dv">16</span>, <span class="dv">11</span>, <span class="dv">9</span>, <span class="dv">11</span>, <span class="dv">10</span>, <span class="dv">18</span>]))</span>
-<span id="cb467-7"><a href="from-pymc.html#cb467-7" tabindex="-1"></a>    mu <span class="op">=</span> pm.Normal(<span class="st">&quot;mu&quot;</span>, <span class="dv">0</span>, <span class="dv">5</span>)</span>
-<span id="cb467-8"><a href="from-pymc.html#cb467-8" tabindex="-1"></a>    tau <span class="op">=</span> pm.HalfCauchy(<span class="st">&quot;tau&quot;</span>, <span class="dv">5</span>)</span>
-<span id="cb467-9"><a href="from-pymc.html#cb467-9" tabindex="-1"></a>    eta <span class="op">=</span> pm.Normal(<span class="st">&quot;eta&quot;</span>, <span class="dv">0</span>, <span class="dv">1</span>, shape<span class="op">=</span><span class="dv">8</span>)</span>
-<span id="cb467-10"><a href="from-pymc.html#cb467-10" tabindex="-1"></a>    theta <span class="op">=</span> pm.Deterministic(<span class="st">&quot;theta&quot;</span>, mu <span class="op">+</span> tau <span class="op">*</span> eta)</span>
-<span id="cb467-11"><a href="from-pymc.html#cb467-11" tabindex="-1"></a>    pm.Normal(<span class="st">&quot;y&quot;</span>, theta, sigma, observed<span class="op">=</span>y)</span></code></pre></div>
+<div class="sourceCode" id="cb468"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb468-1"><a href="from-pymc.html#cb468-1" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb468-2"><a href="from-pymc.html#cb468-2" tabindex="-1"></a><span class="im">import</span> pymc <span class="im">as</span> pm</span>
+<span id="cb468-3"><a href="from-pymc.html#cb468-3" tabindex="-1"></a></span>
+<span id="cb468-4"><a href="from-pymc.html#cb468-4" tabindex="-1"></a>y <span class="op">=</span> np.array([<span class="fl">28.0</span>, <span class="dv">8</span>, <span class="op">-</span><span class="dv">3</span>, <span class="dv">7</span>, <span class="op">-</span><span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">18</span>, <span class="dv">12</span>])</span>
+<span id="cb468-5"><a href="from-pymc.html#cb468-5" tabindex="-1"></a><span class="cf">with</span> pm.Model() <span class="im">as</span> schools:</span>
+<span id="cb468-6"><a href="from-pymc.html#cb468-6" tabindex="-1"></a>    sigma <span class="op">=</span> pm.Data(<span class="st">&quot;sigma&quot;</span>, np.array([<span class="fl">15.0</span>, <span class="dv">10</span>, <span class="dv">16</span>, <span class="dv">11</span>, <span class="dv">9</span>, <span class="dv">11</span>, <span class="dv">10</span>, <span class="dv">18</span>]))</span>
+<span id="cb468-7"><a href="from-pymc.html#cb468-7" tabindex="-1"></a>    mu <span class="op">=</span> pm.Normal(<span class="st">&quot;mu&quot;</span>, <span class="dv">0</span>, <span class="dv">5</span>)</span>
+<span id="cb468-8"><a href="from-pymc.html#cb468-8" tabindex="-1"></a>    tau <span class="op">=</span> pm.HalfCauchy(<span class="st">&quot;tau&quot;</span>, <span class="dv">5</span>)</span>
+<span id="cb468-9"><a href="from-pymc.html#cb468-9" tabindex="-1"></a>    eta <span class="op">=</span> pm.Normal(<span class="st">&quot;eta&quot;</span>, <span class="dv">0</span>, <span class="dv">1</span>, shape<span class="op">=</span><span class="dv">8</span>)</span>
+<span id="cb468-10"><a href="from-pymc.html#cb468-10" tabindex="-1"></a>    theta <span class="op">=</span> pm.Deterministic(<span class="st">&quot;theta&quot;</span>, mu <span class="op">+</span> tau <span class="op">*</span> eta)</span>
+<span id="cb468-11"><a href="from-pymc.html#cb468-11" tabindex="-1"></a>    pm.Normal(<span class="st">&quot;y&quot;</span>, theta, sigma, observed<span class="op">=</span>y)</span></code></pre></div>
 <p>becomes</p>
 <pre><code>data {
   sigma = [15, 10, 16, 11, 9, 11, 10, 18]
@@ -1099,8 +1099,8 @@ model {
 }</code></pre>
 <p>followed by the algorithm section.</p>
 <p><strong>From Python.</strong> The converter can be used without R. It is the module <code>ilike_pymc</code>, in the folder that R gives for <code>system.file("python", package = "ilike")</code>:</p>
-<div class="sourceCode" id="cb469"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb469-1"><a href="from-pymc.html#cb469-1" tabindex="-1"></a><span class="im">from</span> ilike_pymc <span class="im">import</span> convert_pymc_model</span>
-<span id="cb469-2"><a href="from-pymc.html#cb469-2" tabindex="-1"></a>convert_pymc_model(model, output<span class="op">=</span><span class="st">&quot;model.ilike&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb470"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb470-1"><a href="from-pymc.html#cb470-1" tabindex="-1"></a><span class="im">from</span> ilike_pymc <span class="im">import</span> convert_pymc_model</span>
+<span id="cb470-2"><a href="from-pymc.html#cb470-2" tabindex="-1"></a>convert_pymc_model(model, output<span class="op">=</span><span class="st">&quot;model.ilike&quot;</span>)</span></code></pre></div>
 <p>It takes <code>output</code>, <code>overwrite</code> and <code>name</code>, but not <code>data_file</code>.</p>
 </div>
 <div id="what-is-translated-1" class="section level3 hasAnchor" number="36.3.2">

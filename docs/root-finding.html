@@ -1133,8 +1133,8 @@ algorithm moments {
   move m = robbins_monro(theta, h = cpp::h, rate = 0.2, decay = 1)
   termination = iterations(4000)
 }</code></pre>
-<div class="sourceCode" id="cb394"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb394-1"><a href="root-finding.html#cb394-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">find_root</span>(<span class="st">&quot;moments.ilike&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">theta =</span> <span class="dv">0</span>)))</span>
-<span id="cb394-2"><a href="root-finding.html#cb394-2" tabindex="-1"></a>fit<span class="sc">$</span>average[[<span class="dv">1</span>]]</span></code></pre></div>
+<div class="sourceCode" id="cb395"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb395-1"><a href="root-finding.html#cb395-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">find_root</span>(<span class="st">&quot;moments.ilike&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">theta =</span> <span class="dv">0</span>)))</span>
+<span id="cb395-2"><a href="root-finding.html#cb395-2" tabindex="-1"></a>fit<span class="sc">$</span>average[[<span class="dv">1</span>]]</span></code></pre></div>
 <p><strong>Advice.</strong> For a noisy <span class="math inline">\(h\)</span>, let the rate fall and use <code>average</code>. With <code>decay = 1</code>, the best <code>rate</code> is about 1 over the slope of <span class="math inline">\(h\)</span> at the root; if you do not know it, 0.602 is safer. For an exact <span class="math inline">\(h\)</span>, use <code>decay = 0</code> with <code>termination = converged(gradient = 1e-10)</code>, which here stops when <span class="math inline">\(h\)</span> is that small. Use <code>jacobian</code> when <span class="math inline">\(h\)</span> has several elements that affect each other, and give it a <code>warmup</code>, because each estimate of the derivatives says something about one direction only. To maximise a function, use <code>maximise</code>.</p>
 
 </div>

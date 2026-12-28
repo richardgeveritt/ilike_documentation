@@ -1342,9 +1342,9 @@ model {
 </tr>
 </tbody>
 </table>
-<p><strong>Refuses.</strong> Gradient-based moves, if an argument depends on a parameter.</p>
+<p><strong>Refuses.</strong> Gradient-based moves, if an argument depends on a parameter. An <code>alpha</code> too small for the graph: the prior favours small <code>phi</code>, so <span class="math inline">\(P(\phi &lt; u)\)</span> cannot go below a limit, which the message gives. For <code>u</code> = 0.5 it is about 0.2 on 16 areas and 0.5 to 0.6 on several hundred.</p>
 <p><strong>Example.</strong> <code>phi ~ pc_bym2_phi(E, 9)</code></p>
-<p><strong>Advice.</strong> The defaults are those of R-INLA. On a connected graph a small part of the prior, about 1%, is extremely close to 1.</p>
+<p><strong>Advice.</strong> The defaults are those of R-INLA. The part of the prior closer to 1 than <span class="math inline">\(10^{-12}\)</span> cannot be drawn and is left out, and the rate is chosen so that <span class="math inline">\(P(\phi &lt; u) = \alpha\)</span> holds without it. On a large graph this makes the rate a little smaller than in the paper.</p>
 </div>
 <div id="gmrf" class="section level3 hasAnchor" number="24.7.5">
 <h3><span class="header-section-number">24.7.5</span> <code>gmrf</code>: a given precision matrix<a href="structured-priors.html#gmrf" class="anchor-section" aria-label="Anchor link to header"></a></h3>

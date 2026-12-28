@@ -1141,10 +1141,10 @@ div.csl-indent {
 <p>With several moves, <code>move2.</code> and so on comes first. With averaging (section <a href="adaptation-mcmc.html#averaging">30.2.2</a>), the values are the averages, which the proposal uses.</p>
 <p><strong>Refuses.</strong> Results without an adaptive move.</p>
 <p><strong>Example.</strong> Has the scale settled?</p>
-<div class="sourceCode" id="cb426"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb426-1"><a href="adaptation-output.html#cb426-1" tabindex="-1"></a>a <span class="ot">=</span> <span class="fu">load_mcmc_adaptation</span>(<span class="st">&quot;line&quot;</span>)</span>
-<span id="cb426-2"><a href="adaptation-output.html#cb426-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
-<span id="cb426-3"><a href="adaptation-output.html#cb426-3" tabindex="-1"></a><span class="fu">ggplot</span>(<span class="fu">subset</span>(a<span class="sc">$</span>trace, Parameter <span class="sc">==</span> <span class="st">&quot;theta.scale&quot;</span>), <span class="fu">aes</span>(Iteration, Value, <span class="at">colour =</span> <span class="fu">factor</span>(Chain))) <span class="sc">+</span></span>
-<span id="cb426-4"><a href="adaptation-output.html#cb426-4" tabindex="-1"></a>  <span class="fu">geom_line</span>() <span class="sc">+</span> <span class="fu">scale_y_log10</span>()</span></code></pre></div>
+<div class="sourceCode" id="cb427"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb427-1"><a href="adaptation-output.html#cb427-1" tabindex="-1"></a>a <span class="ot">=</span> <span class="fu">load_mcmc_adaptation</span>(<span class="st">&quot;line&quot;</span>)</span>
+<span id="cb427-2"><a href="adaptation-output.html#cb427-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb427-3"><a href="adaptation-output.html#cb427-3" tabindex="-1"></a><span class="fu">ggplot</span>(<span class="fu">subset</span>(a<span class="sc">$</span>trace, Parameter <span class="sc">==</span> <span class="st">&quot;theta.scale&quot;</span>), <span class="fu">aes</span>(Iteration, Value, <span class="at">colour =</span> <span class="fu">factor</span>(Chain))) <span class="sc">+</span></span>
+<span id="cb427-4"><a href="adaptation-output.html#cb427-4" tabindex="-1"></a>  <span class="fu">geom_line</span>() <span class="sc">+</span> <span class="fu">scale_y_log10</span>()</span></code></pre></div>
 <p><strong>Advice.</strong> Lines that are still climbing or falling at the end mean that the adaptation needs longer. When moves are chosen at random (<code>weights</code>), a move has nothing to record before it is first used, and its values are <code>NaN</code> until then.</p>
 </div>
 <div id="smc-tuning-output" class="section level3 hasAnchor" number="34.11.2">

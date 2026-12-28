@@ -1130,9 +1130,9 @@ div.csl-indent {
 <p><strong>Output.</strong> For MCMC, one row for each stored iteration: <code>Chain</code>, <code>Iteration</code>, then the columns of the table. For SMC, one row for each particle at each target: <code>Target</code>, <code>Particle</code>, <code>Iteration</code>, then the columns. In SMC they describe the last step of the particle’s moves at that target.</p>
 <p><strong>Refuses.</strong> Results without diagnostics. The message speaks of <code>hmc</code> and <code>nuts</code>, but any move of the table will do.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb425"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb425-1"><a href="diagnostics.html#cb425-1" tabindex="-1"></a>d <span class="ot">=</span> <span class="fu">load_mcmc_diagnostics</span>(<span class="st">&quot;schools&quot;</span>)</span>
-<span id="cb425-2"><a href="diagnostics.html#cb425-2" tabindex="-1"></a><span class="fu">mean</span>(d<span class="sc">$</span>divergent[d<span class="sc">$</span>Iteration <span class="sc">&gt;</span> <span class="dv">1000</span>])</span>
-<span id="cb425-3"><a href="diagnostics.html#cb425-3" tabindex="-1"></a><span class="fu">table</span>(d<span class="sc">$</span>tree_depth)</span></code></pre></div>
+<div class="sourceCode" id="cb426"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb426-1"><a href="diagnostics.html#cb426-1" tabindex="-1"></a>d <span class="ot">=</span> <span class="fu">load_mcmc_diagnostics</span>(<span class="st">&quot;schools&quot;</span>)</span>
+<span id="cb426-2"><a href="diagnostics.html#cb426-2" tabindex="-1"></a><span class="fu">mean</span>(d<span class="sc">$</span>divergent[d<span class="sc">$</span>Iteration <span class="sc">&gt;</span> <span class="dv">1000</span>])</span>
+<span id="cb426-3"><a href="diagnostics.html#cb426-3" tabindex="-1"></a><span class="fu">table</span>(d<span class="sc">$</span>tree_depth)</span></code></pre></div>
 <p><strong>Advice.</strong> With <code>thin</code>, the diagnostics are those of the stored iterations, while the warning counts all of them. To see where paths diverge, plot the draws of the same iterations in another colour: the rows match those of <code>load_mcmc_output(..., wide = TRUE)</code>.</p>
 </div>
 </div>

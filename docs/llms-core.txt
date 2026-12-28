@@ -5364,6 +5364,8 @@ There are two kinds of adaptation, with an option each.
 | `adapt = ...` | the states that a chain has visited | `MCMC` |
 | `smc_adapt = ...` | the whole population of particles, before each step's moves | `SMC_with_MCMC`, and the kernels of `SMC_marginal` and backward weighting |
 
+`MCMC()` and `unbiased_MCMC()` ignore `smc_adapt`, with a message, and run the move with the settings written in the file. A few chains' starting points are not a population to learn from: the step could end up almost flat, and the answer wrong. A section that is run by both `SMC()` and `MCMC()` may keep its `smc_adapt`. To tune the move in `MCMC()`, use `adapt = ...`, such as `scaled_am()`.
+
 The adaptors, with the sections that describe them:
 
 | Adaptor | What it does |
@@ -6051,7 +6053,7 @@ Runs `T` generations at the target itself, with no path. With marginal weighting
 
 **Kind.** A value of `sequence`, for sections with a `kernel`.
 
-**Syntax.** `sequence = repeat(T)`
+**Syntax.** `sequence = repeat(T)`, or `repeat(T, variable = beta)`
 
 **Example.** For the target with two modes of section "`mixture`: several proposals at once":
 

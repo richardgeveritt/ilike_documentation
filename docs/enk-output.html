@@ -1121,9 +1121,9 @@ div.csl-indent {
 </tbody>
 </table>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb417"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb417-1"><a href="enk-output.html#cb417-1" tabindex="-1"></a><span class="fu">EnKF</span>(<span class="st">&quot;tracking.ilike&quot;</span>, <span class="at">results_name =</span> <span class="st">&quot;enkf&quot;</span>, <span class="at">number_of_ensemble_members =</span> <span class="dv">200</span>, <span class="at">seed =</span> <span class="dv">1</span>)</span>
-<span id="cb417-2"><a href="enk-output.html#cb417-2" tabindex="-1"></a>members <span class="ot">=</span> <span class="fu">load_enk_output</span>(<span class="st">&quot;enkf&quot;</span>, <span class="at">wide =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb417-3"><a href="enk-output.html#cb417-3" tabindex="-1"></a><span class="fu">aggregate</span>(x_1 <span class="sc">~</span> Target, members, mean)     <span class="co"># the mean of the state at each time</span></span></code></pre></div>
+<div class="sourceCode" id="cb418"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb418-1"><a href="enk-output.html#cb418-1" tabindex="-1"></a><span class="fu">EnKF</span>(<span class="st">&quot;tracking.ilike&quot;</span>, <span class="at">results_name =</span> <span class="st">&quot;enkf&quot;</span>, <span class="at">number_of_ensemble_members =</span> <span class="dv">200</span>, <span class="at">seed =</span> <span class="dv">1</span>)</span>
+<span id="cb418-2"><a href="enk-output.html#cb418-2" tabindex="-1"></a>members <span class="ot">=</span> <span class="fu">load_enk_output</span>(<span class="st">&quot;enkf&quot;</span>, <span class="at">wide =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb418-3"><a href="enk-output.html#cb418-3" tabindex="-1"></a><span class="fu">aggregate</span>(x_1 <span class="sc">~</span> Target, members, mean)     <span class="co"># the mean of the state at each time</span></span></code></pre></div>
 <p><strong>Advice.</strong> <code>EnKF(..., smoother = TRUE)</code> returns the smoothed members as the attribute <code>smoothed</code> of its value; they are not in the folder.</p>
 </div>
 </div>

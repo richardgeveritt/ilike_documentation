@@ -1141,8 +1141,8 @@ div.csl-indent {
 </table>
 <p><strong>Refuses.</strong> A point where every estimate is 0.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb440"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb440-1"><a href="estimate-variability.html#cb440-1" tabindex="-1"></a>v <span class="ot">=</span> <span class="fu">estimate_variability</span>(<span class="st">&quot;pmmh.ilike&quot;</span>, <span class="fu">list</span>(<span class="at">a =</span> <span class="fl">0.8</span>), <span class="at">seed =</span> <span class="dv">1</span>)</span>
-<span id="cb440-2"><a href="estimate-variability.html#cb440-2" tabindex="-1"></a>v<span class="sc">$</span>scale      <span class="co"># with 100 particles and scale = 2.4, use 240</span></span></code></pre></div>
+<div class="sourceCode" id="cb441"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb441-1"><a href="estimate-variability.html#cb441-1" tabindex="-1"></a>v <span class="ot">=</span> <span class="fu">estimate_variability</span>(<span class="st">&quot;pmmh.ilike&quot;</span>, <span class="fu">list</span>(<span class="at">a =</span> <span class="fl">0.8</span>), <span class="at">seed =</span> <span class="dv">1</span>)</span>
+<span id="cb441-2"><a href="estimate-variability.html#cb441-2" tabindex="-1"></a>v<span class="sc">$</span>scale      <span class="co"># with 100 particles and scale = 2.4, use 240</span></span></code></pre></div>
 <p><strong>Advice.</strong> The default rule follows <span class="citation">Sherlock (<a href="#ref-sherlock2024variance">2024</a>)</span>. The older rule, a standard deviation of about 1.2 for the log <span class="citation">(<a href="#ref-doucet2015efficient">Doucet et al. 2015</a>)</span>, agrees with it when the log estimate is close to normal. When the estimate has rare large values, the default is the safer guide.</p>
 <ul>
 <li><code>scale</code> assumes that the variance of the log estimate falls in proportion to the size. Run the function again at the new size to check.</li>

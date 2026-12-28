@@ -1104,10 +1104,10 @@ algorithm mle {
   move m = lbfgs([theta, s], factors = [y], transform = [log(s)])
   termination = converged(gradient = 1e-8, max_iterations = 500)
 }</code></pre>
-<div class="sourceCode" id="cb381"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb381-1"><a href="optimisers.html#cb381-1" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;optimise.ilike&quot;</span>)</span>
-<span id="cb381-2"><a href="optimisers.html#cb381-2" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(recipe, <span class="at">algorithm =</span> <span class="st">&quot;mode&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">theta =</span> <span class="dv">0</span>, <span class="at">s =</span> <span class="dv">1</span>)))</span>
-<span id="cb381-3"><a href="optimisers.html#cb381-3" tabindex="-1"></a>fit<span class="sc">$</span>optimum[[<span class="dv">1</span>]]      <span class="co"># the values of theta and s</span></span>
-<span id="cb381-4"><a href="optimisers.html#cb381-4" tabindex="-1"></a>fit<span class="sc">$</span>objective         <span class="co"># the log posterior there, up to a constant</span></span></code></pre></div>
+<div class="sourceCode" id="cb382"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb382-1"><a href="optimisers.html#cb382-1" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;optimise.ilike&quot;</span>)</span>
+<span id="cb382-2"><a href="optimisers.html#cb382-2" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(recipe, <span class="at">algorithm =</span> <span class="st">&quot;mode&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">theta =</span> <span class="dv">0</span>, <span class="at">s =</span> <span class="dv">1</span>)))</span>
+<span id="cb382-3"><a href="optimisers.html#cb382-3" tabindex="-1"></a>fit<span class="sc">$</span>optimum[[<span class="dv">1</span>]]      <span class="co"># the values of theta and s</span></span>
+<span id="cb382-4"><a href="optimisers.html#cb382-4" tabindex="-1"></a>fit<span class="sc">$</span>objective         <span class="co"># the log posterior there, up to a constant</span></span></code></pre></div>
 </div>
             </section>
 

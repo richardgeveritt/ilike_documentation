@@ -1068,7 +1068,7 @@ div.csl-indent {
 </table>
 <p>The other arguments are in section <a href="converters-common.html#converters-common">36.1</a>.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb463"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb463-1"><a href="from-stan.html#cb463-1" tabindex="-1"></a><span class="fu">convert_stan_model</span>(<span class="st">&quot;schools.stan&quot;</span>, <span class="at">data =</span> <span class="fu">list</span>(<span class="at">J =</span> <span class="dv">8</span>, <span class="at">y =</span> y, <span class="at">sigma =</span> sigma), <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb464"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb464-1"><a href="from-stan.html#cb464-1" tabindex="-1"></a><span class="fu">convert_stan_model</span>(<span class="st">&quot;schools.stan&quot;</span>, <span class="at">data =</span> <span class="fu">list</span>(<span class="at">J =</span> <span class="dv">8</span>, <span class="at">y =</span> y, <span class="at">sigma =</span> sigma), <span class="at">output =</span> <span class="st">&quot;schools.ilike&quot;</span>)</span></code></pre></div>
 <p><strong>See also.</strong> Section <a href="bridgestan.html#bridgestan">33.7</a>, for calling a program that cannot be translated.</p>
 </div>
 <div id="what-is-translated" class="section level3 hasAnchor" number="36.2.2">
@@ -1210,8 +1210,8 @@ div.csl-indent {
 <div id="variables-assigned-in-parts" class="section level3 hasAnchor" number="36.2.4">
 <h3><span class="header-section-number">36.2.4</span> Variables assigned in parts<a href="from-stan.html#variables-assigned-in-parts" class="anchor-section" aria-label="Anchor link to header"></a></h3>
 <p>In Stan, a variable can be filled in piece by piece, and changed later. In ilike a deterministic node is defined once. So the converter joins the pieces:</p>
-<div class="sourceCode" id="cb464"><pre class="sourceCode stan"><code class="sourceCode stan"><span id="cb464-1"><a href="from-stan.html#cb464-1" tabindex="-1"></a>sigma[<span class="dv">1</span>] = s1;</span>
-<span id="cb464-2"><a href="from-stan.html#cb464-2" tabindex="-1"></a><span class="cf">for</span> (t <span class="cf">in</span> <span class="dv">2</span>:T) sigma[t] = sqrt(a + b * square(sigma[t - <span class="dv">1</span>]));</span></code></pre></div>
+<div class="sourceCode" id="cb465"><pre class="sourceCode stan"><code class="sourceCode stan"><span id="cb465-1"><a href="from-stan.html#cb465-1" tabindex="-1"></a>sigma[<span class="dv">1</span>] = s1;</span>
+<span id="cb465-2"><a href="from-stan.html#cb465-2" tabindex="-1"></a><span class="cf">for</span> (t <span class="cf">in</span> <span class="dv">2</span>:T) sigma[t] = sqrt(a + b * square(sigma[t - <span class="dv">1</span>]));</span></code></pre></div>
 <p>becomes</p>
 <pre><code>for (i in 1:200) sigma[i] &lt;- ifelse(i == 1, s1, sqrt(a + b * pow(sigma[i - 1], 2)))</code></pre>
 <ul>

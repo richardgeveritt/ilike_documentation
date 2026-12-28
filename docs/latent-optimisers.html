@@ -1186,9 +1186,9 @@ algorithm fit {
   move t = saem([mu, p], iterations = 200, burnin = 40)
   particles = 20
 }</code></pre>
-<div class="sourceCode" id="cb389"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb389-1"><a href="latent-optimisers.html#cb389-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(<span class="st">&quot;mixture.ilike&quot;</span>, <span class="at">algorithm =</span> <span class="st">&quot;fit&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">mu =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="dv">2</span>, <span class="dv">3</span>), <span class="at">p =</span> <span class="fl">0.5</span>)))</span>
-<span id="cb389-2"><a href="latent-optimisers.html#cb389-2" tabindex="-1"></a>fit<span class="sc">$</span>average[[<span class="dv">1</span>]]</span>
-<span id="cb389-3"><a href="latent-optimisers.html#cb389-3" tabindex="-1"></a>fit<span class="sc">$</span>standard_errors</span></code></pre></div>
+<div class="sourceCode" id="cb390"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb390-1"><a href="latent-optimisers.html#cb390-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(<span class="st">&quot;mixture.ilike&quot;</span>, <span class="at">algorithm =</span> <span class="st">&quot;fit&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">mu =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="dv">2</span>, <span class="dv">3</span>), <span class="at">p =</span> <span class="fl">0.5</span>)))</span>
+<span id="cb390-2"><a href="latent-optimisers.html#cb390-2" tabindex="-1"></a>fit<span class="sc">$</span>average[[<span class="dv">1</span>]]</span>
+<span id="cb390-3"><a href="latent-optimisers.html#cb390-3" tabindex="-1"></a>fit<span class="sc">$</span>standard_errors</span></code></pre></div>
 <p>More examples, as files in the package: <code>lang_saem.ilike</code>, <code>lang_saem_dirichlet.ilike</code> (three components) and <code>lang_saem_nig.ilike</code> (a mean and a variance).</p>
 <p><strong>Advice.</strong> Use <code>average</code> as the estimate. When no factor couples two of the parameters, this is exactly SAEM. When one does, as with a mean and a scale listed separately, each is updated given the other’s current value; the answer is the same, but the first steps may overshoot. Write them as a pair where that is allowed. With <code>burnin = iterations</code> the gain stays at 1, and <span class="math inline">\(\theta\)</span> is set to the maximiser for the current particles alone (the particle marginal gradient descent of <span class="citation">Kuntz et al. (<a href="#ref-kuntz2023particle">2023</a>)</span>).</p>
 </div>
@@ -1351,7 +1351,7 @@ algorithm langevin {
   move t = pgd(mu, iterations = 1000, rate = 0.1, precondition = none)
   particles = 50
 }</code></pre>
-<div class="sourceCode" id="cb391"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb391-1"><a href="latent-optimisers.html#cb391-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(<span class="st">&quot;effects.ilike&quot;</span>, <span class="at">algorithm =</span> <span class="st">&quot;em&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">mu =</span> <span class="sc">-</span><span class="dv">3</span>)))</span></code></pre></div>
+<div class="sourceCode" id="cb392"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb392-1"><a href="latent-optimisers.html#cb392-1" tabindex="-1"></a>fit <span class="ot">=</span> <span class="fu">maximise</span>(<span class="st">&quot;effects.ilike&quot;</span>, <span class="at">algorithm =</span> <span class="st">&quot;em&quot;</span>, <span class="at">initial_values =</span> <span class="fu">list</span>(<span class="fu">list</span>(<span class="at">mu =</span> <span class="sc">-</span><span class="dv">3</span>)))</span></code></pre></div>
 <p><code>lang_pgd_transform.ilike</code> has a scale parameter whose mode is near 0.</p>
 <p><strong>Advice.</strong></p>
 <ul>

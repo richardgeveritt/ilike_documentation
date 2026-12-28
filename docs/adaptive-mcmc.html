@@ -1061,6 +1061,7 @@ div.csl-indent {
 </tr>
 </tbody>
 </table>
+<p><code>MCMC()</code> and <code>unbiased_MCMC()</code> ignore <code>smc_adapt</code>, with a message, and run the move with the settings written in the file. A few chains’ starting points are not a population to learn from: the step could end up almost flat, and the answer wrong. A section that is run by both <code>SMC()</code> and <code>MCMC()</code> may keep its <code>smc_adapt</code>. To tune the move in <code>MCMC()</code>, use <code>adapt = ...</code>, such as <code>scaled_am()</code>.</p>
 <p>The adaptors, with the sections that describe them:</p>
 <table>
 <colgroup>

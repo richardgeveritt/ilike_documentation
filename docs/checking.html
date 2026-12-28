@@ -1076,8 +1076,8 @@ div.csl-indent {
 </table>
 <p><strong>Output.</strong> One piece of text: <code>OK: ...</code>, or <code>ERROR: ...</code> with the file, line and column, and then any warnings. Its attribute <code>ok</code> is <code>TRUE</code> or <code>FALSE</code>.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb438"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb438-1"><a href="checking.html#cb438-1" tabindex="-1"></a><span class="fu">check_ilike_model</span>(<span class="st">&quot;model.ilike&quot;</span>)</span>
-<span id="cb438-2"><a href="checking.html#cb438-2" tabindex="-1"></a><span class="fu">check_ilike_model</span>(<span class="at">text =</span> <span class="st">&quot;model { theta ~ norm(0, 1) }&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb439"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb439-1"><a href="checking.html#cb439-1" tabindex="-1"></a><span class="fu">check_ilike_model</span>(<span class="st">&quot;model.ilike&quot;</span>)</span>
+<span id="cb439-2"><a href="checking.html#cb439-2" tabindex="-1"></a><span class="fu">check_ilike_model</span>(<span class="at">text =</span> <span class="st">&quot;model { theta ~ norm(0, 1) }&quot;</span>)</span></code></pre></div>
 <p><strong>Advice.</strong> A file that compiles can still fail when it runs, because the arguments of moves and proposals are checked only when the algorithm starts. So also make a very short run.</p>
 <p><strong>See also.</strong> Section <a href="debugging.html#debugging">22.11</a>, on reading errors; <code>write_model</code> (section <a href="write-model.html#write-model">34.18</a>), which shows what the model says.</p>
 </div>
@@ -1165,8 +1165,8 @@ div.csl-indent {
 </table>
 <p><code>error</code> is the difference between the two, divided by the size of the second if that is above 1.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb439"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb439-1"><a href="checking.html#cb439-1" tabindex="-1"></a><span class="fu">check_gradient</span>(<span class="st">&quot;model.ilike&quot;</span>, <span class="fu">list</span>(<span class="at">beta =</span> <span class="fu">c</span>(<span class="fl">0.3</span>, <span class="sc">-</span><span class="dv">1</span>), <span class="at">sigma =</span> <span class="fl">0.8</span>))</span>
-<span id="cb439-2"><a href="checking.html#cb439-2" tabindex="-1"></a><span class="fu">check_gradient</span>(<span class="st">&quot;model.ilike&quot;</span>, <span class="fu">list</span>(<span class="at">beta =</span> <span class="fu">c</span>(<span class="fl">0.3</span>, <span class="sc">-</span><span class="dv">1</span>), <span class="at">sigma =</span> <span class="fl">0.8</span>), <span class="at">variables =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">index =</span> <span class="dv">2</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb440"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb440-1"><a href="checking.html#cb440-1" tabindex="-1"></a><span class="fu">check_gradient</span>(<span class="st">&quot;model.ilike&quot;</span>, <span class="fu">list</span>(<span class="at">beta =</span> <span class="fu">c</span>(<span class="fl">0.3</span>, <span class="sc">-</span><span class="dv">1</span>), <span class="at">sigma =</span> <span class="fl">0.8</span>))</span>
+<span id="cb440-2"><a href="checking.html#cb440-2" tabindex="-1"></a><span class="fu">check_gradient</span>(<span class="st">&quot;model.ilike&quot;</span>, <span class="fu">list</span>(<span class="at">beta =</span> <span class="fu">c</span>(<span class="fl">0.3</span>, <span class="sc">-</span><span class="dv">1</span>), <span class="at">sigma =</span> <span class="fl">0.8</span>), <span class="at">variables =</span> <span class="st">&quot;beta&quot;</span>, <span class="at">index =</span> <span class="dv">2</span>)</span></code></pre></div>
 <p><strong>Advice.</strong> Errors of about <span class="math inline">\(10^{-6}\)</span> or less are as good as finite differences can show. Check at a point where nothing is zero or equal by accident, since mistakes hide there. If a check fails, use <code>index</code> to find the factor. Check the gradient before the second derivatives, which are compared with it.</p>
 </div>
 </div>

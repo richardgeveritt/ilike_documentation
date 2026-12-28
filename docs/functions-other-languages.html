@@ -1222,18 +1222,18 @@ log_likelihood = function(theta, x) sum(dnorm(x, theta, 1, log = TRUE))
 <div id="r-packages" class="section level3 hasAnchor" number="33.6.2">
 <h3><span class="header-section-number">33.6.2</span> R packages<a href="functions-other-languages.html#r-packages" class="anchor-section" aria-label="Anchor link to header"></a></h3>
 <p>Load the packages that your functions use in the <code>r</code> section, for example <code>library(mvtnorm)</code>, and list them in <code>compile()</code> too:</p>
-<div class="sourceCode" id="cb405"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb405-1"><a href="functions-other-languages.html#cb405-1" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;myfile.ilike&quot;</span>, <span class="at">external_packages =</span> <span class="fu">c</span>(<span class="st">&quot;mvtnorm&quot;</span>, <span class="st">&quot;gk&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb406"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb406-1"><a href="functions-other-languages.html#cb406-1" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;myfile.ilike&quot;</span>, <span class="at">external_packages =</span> <span class="fu">c</span>(<span class="st">&quot;mvtnorm&quot;</span>, <span class="st">&quot;gk&quot;</span>))</span></code></pre></div>
 </div>
 <div id="python" class="section level3 hasAnchor" number="33.6.3">
 <h3><span class="header-section-number">33.6.3</span> Python<a href="functions-other-languages.html#python" class="anchor-section" aria-label="Anchor link to header"></a></h3>
 <p><code>reticulate</code> must be able to find a Python with the modules that your functions import. Its <a href="https://rstudio.github.io/reticulate/articles/versions.html">documentation</a> says how to choose one. For example, with this file <code>helpers.py</code>:</p>
-<div class="sourceCode" id="cb406"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb406-1"><a href="functions-other-languages.html#cb406-1" tabindex="-1"></a><span class="im">from</span> scipy.stats <span class="im">import</span> norm</span>
-<span id="cb406-2"><a href="functions-other-languages.html#cb406-2" tabindex="-1"></a></span>
-<span id="cb406-3"><a href="functions-other-languages.html#cb406-3" tabindex="-1"></a><span class="kw">def</span> my_log_llhd(parameters, data):</span>
-<span id="cb406-4"><a href="functions-other-languages.html#cb406-4" tabindex="-1"></a>  <span class="cf">return</span> <span class="bu">sum</span>(norm.logpdf(data[<span class="st">&quot;y&quot;</span>], parameters[<span class="st">&quot;mu&quot;</span>], <span class="fl">1.0</span>))</span>
-<span id="cb406-5"><a href="functions-other-languages.html#cb406-5" tabindex="-1"></a></span>
-<span id="cb406-6"><a href="functions-other-languages.html#cb406-6" tabindex="-1"></a><span class="kw">def</span> my_rnorm(n):</span>
-<span id="cb406-7"><a href="functions-other-languages.html#cb406-7" tabindex="-1"></a>  <span class="cf">return</span> norm.rvs(size <span class="op">=</span> n)</span></code></pre></div>
+<div class="sourceCode" id="cb407"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb407-1"><a href="functions-other-languages.html#cb407-1" tabindex="-1"></a><span class="im">from</span> scipy.stats <span class="im">import</span> norm</span>
+<span id="cb407-2"><a href="functions-other-languages.html#cb407-2" tabindex="-1"></a></span>
+<span id="cb407-3"><a href="functions-other-languages.html#cb407-3" tabindex="-1"></a><span class="kw">def</span> my_log_llhd(parameters, data):</span>
+<span id="cb407-4"><a href="functions-other-languages.html#cb407-4" tabindex="-1"></a>  <span class="cf">return</span> <span class="bu">sum</span>(norm.logpdf(data[<span class="st">&quot;y&quot;</span>], parameters[<span class="st">&quot;mu&quot;</span>], <span class="fl">1.0</span>))</span>
+<span id="cb407-5"><a href="functions-other-languages.html#cb407-5" tabindex="-1"></a></span>
+<span id="cb407-6"><a href="functions-other-languages.html#cb407-6" tabindex="-1"></a><span class="kw">def</span> my_rnorm(n):</span>
+<span id="cb407-7"><a href="functions-other-languages.html#cb407-7" tabindex="-1"></a>  <span class="cf">return</span> norm.rvs(size <span class="op">=</span> n)</span></code></pre></div>
 <p>the ilike file is</p>
 <pre><code>import &quot;helpers.py&quot; as helpers
 
@@ -1246,19 +1246,19 @@ model {
   factor lik = helpers::my_log_llhd(parameters, data)
 }</code></pre>
 <p><strong>Gradients from jax.</strong> The Python library <code>jax</code> can find the gradient of a Python function. In the Python file:</p>
-<div class="sourceCode" id="cb408"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb408-1"><a href="functions-other-languages.html#cb408-1" tabindex="-1"></a><span class="im">import</span> numpy</span>
-<span id="cb408-2"><a href="functions-other-languages.html#cb408-2" tabindex="-1"></a><span class="im">import</span> jax.numpy <span class="im">as</span> jnp</span>
-<span id="cb408-3"><a href="functions-other-languages.html#cb408-3" tabindex="-1"></a><span class="im">from</span> jax.scipy.stats <span class="im">import</span> norm</span>
-<span id="cb408-4"><a href="functions-other-languages.html#cb408-4" tabindex="-1"></a><span class="im">from</span> jax <span class="im">import</span> grad, jit</span>
-<span id="cb408-5"><a href="functions-other-languages.html#cb408-5" tabindex="-1"></a></span>
-<span id="cb408-6"><a href="functions-other-languages.html#cb408-6" tabindex="-1"></a><span class="kw">def</span> log_llhd_core(mu, y):</span>
-<span id="cb408-7"><a href="functions-other-languages.html#cb408-7" tabindex="-1"></a>  <span class="cf">return</span> jnp.<span class="bu">sum</span>(norm.logpdf(y, mu, <span class="fl">1.0</span>))</span>
-<span id="cb408-8"><a href="functions-other-languages.html#cb408-8" tabindex="-1"></a></span>
-<span id="cb408-9"><a href="functions-other-languages.html#cb408-9" tabindex="-1"></a><span class="kw">def</span> my_log_llhd(parameters, data):</span>
-<span id="cb408-10"><a href="functions-other-languages.html#cb408-10" tabindex="-1"></a>  <span class="cf">return</span> <span class="bu">float</span>(log_llhd_core(parameters[<span class="st">&quot;mu&quot;</span>], data[<span class="st">&quot;y&quot;</span>]))</span>
-<span id="cb408-11"><a href="functions-other-languages.html#cb408-11" tabindex="-1"></a></span>
-<span id="cb408-12"><a href="functions-other-languages.html#cb408-12" tabindex="-1"></a><span class="kw">def</span> my_grad_log_llhd(variable, parameters, data):</span>
-<span id="cb408-13"><a href="functions-other-languages.html#cb408-13" tabindex="-1"></a>  <span class="cf">return</span> numpy.array(jit(grad(log_llhd_core, argnums <span class="op">=</span> <span class="dv">0</span>))(parameters[<span class="st">&quot;mu&quot;</span>], data[<span class="st">&quot;y&quot;</span>]))</span></code></pre></div>
+<div class="sourceCode" id="cb409"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb409-1"><a href="functions-other-languages.html#cb409-1" tabindex="-1"></a><span class="im">import</span> numpy</span>
+<span id="cb409-2"><a href="functions-other-languages.html#cb409-2" tabindex="-1"></a><span class="im">import</span> jax.numpy <span class="im">as</span> jnp</span>
+<span id="cb409-3"><a href="functions-other-languages.html#cb409-3" tabindex="-1"></a><span class="im">from</span> jax.scipy.stats <span class="im">import</span> norm</span>
+<span id="cb409-4"><a href="functions-other-languages.html#cb409-4" tabindex="-1"></a><span class="im">from</span> jax <span class="im">import</span> grad, jit</span>
+<span id="cb409-5"><a href="functions-other-languages.html#cb409-5" tabindex="-1"></a></span>
+<span id="cb409-6"><a href="functions-other-languages.html#cb409-6" tabindex="-1"></a><span class="kw">def</span> log_llhd_core(mu, y):</span>
+<span id="cb409-7"><a href="functions-other-languages.html#cb409-7" tabindex="-1"></a>  <span class="cf">return</span> jnp.<span class="bu">sum</span>(norm.logpdf(y, mu, <span class="fl">1.0</span>))</span>
+<span id="cb409-8"><a href="functions-other-languages.html#cb409-8" tabindex="-1"></a></span>
+<span id="cb409-9"><a href="functions-other-languages.html#cb409-9" tabindex="-1"></a><span class="kw">def</span> my_log_llhd(parameters, data):</span>
+<span id="cb409-10"><a href="functions-other-languages.html#cb409-10" tabindex="-1"></a>  <span class="cf">return</span> <span class="bu">float</span>(log_llhd_core(parameters[<span class="st">&quot;mu&quot;</span>], data[<span class="st">&quot;y&quot;</span>]))</span>
+<span id="cb409-11"><a href="functions-other-languages.html#cb409-11" tabindex="-1"></a></span>
+<span id="cb409-12"><a href="functions-other-languages.html#cb409-12" tabindex="-1"></a><span class="kw">def</span> my_grad_log_llhd(variable, parameters, data):</span>
+<span id="cb409-13"><a href="functions-other-languages.html#cb409-13" tabindex="-1"></a>  <span class="cf">return</span> numpy.array(jit(grad(log_llhd_core, argnums <span class="op">=</span> <span class="dv">0</span>))(parameters[<span class="st">&quot;mu&quot;</span>], data[<span class="st">&quot;y&quot;</span>]))</span></code></pre></div>
 <p>and in the ilike file:</p>
 <pre><code>model {
   mu ~ norm(0, 10)
@@ -1269,9 +1269,9 @@ model {
 <div id="julia" class="section level3 hasAnchor" number="33.6.4">
 <h3><span class="header-section-number">33.6.4</span> Julia<a href="functions-other-languages.html#julia" class="anchor-section" aria-label="Anchor link to header"></a></h3>
 <p>Give <code>compile()</code> the folder that holds the Julia program, and the Julia packages that your functions use:</p>
-<div class="sourceCode" id="cb410"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb410-1"><a href="functions-other-languages.html#cb410-1" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;myfile.ilike&quot;</span>,</span>
-<span id="cb410-2"><a href="functions-other-languages.html#cb410-2" tabindex="-1"></a>                 <span class="at">julia_bin_dir =</span> <span class="st">&quot;/path/to/julia/bin&quot;</span>,</span>
-<span id="cb410-3"><a href="functions-other-languages.html#cb410-3" tabindex="-1"></a>                 <span class="at">julia_required_libraries =</span> <span class="fu">c</span>(<span class="st">&quot;Distributions&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb411"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb411-1"><a href="functions-other-languages.html#cb411-1" tabindex="-1"></a>recipe <span class="ot">=</span> <span class="fu">compile</span>(<span class="st">&quot;myfile.ilike&quot;</span>,</span>
+<span id="cb411-2"><a href="functions-other-languages.html#cb411-2" tabindex="-1"></a>                 <span class="at">julia_bin_dir =</span> <span class="st">&quot;/path/to/julia/bin&quot;</span>,</span>
+<span id="cb411-3"><a href="functions-other-languages.html#cb411-3" tabindex="-1"></a>                 <span class="at">julia_required_libraries =</span> <span class="fu">c</span>(<span class="st">&quot;Distributions&quot;</span>))</span></code></pre></div>
 <p>For example, with a log-normal prior:</p>
 <pre><code>model {
   prior p = jl::my_dlnorm(tau, 1, 1)

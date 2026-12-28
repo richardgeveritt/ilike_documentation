@@ -1118,7 +1118,7 @@ div.csl-indent {
 <p><strong>Refuses.</strong> A file that names no version, if <code>from</code> is not given. A version later than the one installed. Conversion to an earlier version, if the file uses something that version could not express.</p>
 <p><strong>Output.</strong> A list with the lines of each converted file, invisibly. Their version line is set to <code>to</code>.</p>
 <p><strong>Example.</strong></p>
-<div class="sourceCode" id="cb476"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb476-1"><a href="versions.html#cb476-1" tabindex="-1"></a><span class="fu">convert_ilike_version</span>(<span class="st">&quot;model.ilike&quot;</span>, <span class="at">output =</span> <span class="st">&quot;model_new.ilike&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb477"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb477-1"><a href="versions.html#cb477-1" tabindex="-1"></a><span class="fu">convert_ilike_version</span>(<span class="st">&quot;model.ilike&quot;</span>, <span class="at">output =</span> <span class="st">&quot;model_new.ilike&quot;</span>)</span></code></pre></div>
 <p><strong>What it changes.</strong> Mostly it writes out a setting whose default has changed, so that the file goes on meaning what it did. For example, it adds <code>bounce = normal</code> to <code>bouncy(...)</code>, or <code>rate = 1</code> to <code>pro(...)</code>, if they were not given. It replaces <code>target = ess(...)</code>, which is no longer available, with <code>target = cess(...)</code>. Compare the two files to see what was done.</p>
 </div>
 <div id="recommend-ilike-version" class="section level3 hasAnchor" number="38.3.2">
@@ -1163,7 +1163,7 @@ div.csl-indent {
 <p><strong>Syntax.</strong> <code>ilike_versions()</code></p>
 <p><strong>Output.</strong> A data frame with one row for each version, oldest first, and columns <code>version</code>, <code>date</code> and <code>note</code> (what changed).</p>
 <p><strong>Example.</strong> What has changed since a date:</p>
-<div class="sourceCode" id="cb477"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb477-1"><a href="versions.html#cb477-1" tabindex="-1"></a><span class="fu">subset</span>(<span class="fu">ilike_versions</span>(), date <span class="sc">&gt;</span> <span class="fu">as.Date</span>(<span class="st">&quot;2026-12-01&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb478"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb478-1"><a href="versions.html#cb478-1" tabindex="-1"></a><span class="fu">subset</span>(<span class="fu">ilike_versions</span>(), date <span class="sc">&gt;</span> <span class="fu">as.Date</span>(<span class="st">&quot;2026-12-01&quot;</span>))</span></code></pre></div>
 
 <!-- Written by tools/make_names.py: do not edit. -->
 </div>
