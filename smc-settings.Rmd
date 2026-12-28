@@ -347,7 +347,7 @@ sequence = annealing(beta, [0, 1])        // or tempering(beta, [0, 1])
 sequence = repeat(5, variable = beta)
 ```
 
-The name changes nothing else, apart from the label of each target in the results (`beta=1;`). `MCMC()` and `unbiased_MCMC()` have no sequence of their own, so a parameter called `power` is an ordinary parameter there.
+The name changes nothing else, apart from the label of each target in the results (`beta=1;`). In a file with a version line from before 0.0.284.15, ilike changes a clashing name itself, and says so. `MCMC()` and `unbiased_MCMC()` have no sequence of their own, so a parameter called `power` is an ordinary parameter there.
 
 | Kind | The targets | Use |
 |---|---|---|

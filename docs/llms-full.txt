@@ -12157,7 +12157,7 @@ The inactive directions are drawn from the prior, and the active ones moved by a
 
 Each $k$ tried costs `particles` times `draws` evaluations of the likelihood. If no $k$ reaches the floor, the largest is used, with a warning.
 
-**Refuses.** `k = ess(...)` without a Gaussian prior known when compiling. `draws` with `estimate = adaptive`. Subspaces in `SMC_marginal`, backward weighting, `unbiased_MCMC` and `rounds`. In `MCMC` the subspace is fixed before the chain starts, so it needs `estimate = prior`, `draws = n`, a Gaussian prior and a single `k` that is not `ess(...)`.
+**Refuses.** `k = ess(...)` without a Gaussian prior known when compiling. `draws` with `estimate = adaptive`. Subspaces in `SMC_marginal`, backward weighting, `unbiased_MCMC` and `rounds`. In `MCMC` the subspace is fixed before the chain starts, so it needs `estimate = prior`, `draws = n`, a Gaussian prior and a single `k` that is not `ess(...)`. Moves with a `screen` are available beside a subspace in `MCMC` only: in SMC the subspace is estimated again at each step.
 
 **Output.** `load_smc_output()` gives each step's $k$ in the column `SubspaceK_s`, and for `ess` the median effective sample size in `SubspaceESS_s`.
 
@@ -12569,7 +12569,7 @@ sequence = annealing(beta, [0, 1])        // or tempering(beta, [0, 1])
 sequence = repeat(5, variable = beta)
 ```
 
-The name changes nothing else, apart from the label of each target in the results (`beta=1;`). `MCMC()` and `unbiased_MCMC()` have no sequence of their own, so a parameter called `power` is an ordinary parameter there.
+The name changes nothing else, apart from the label of each target in the results (`beta=1;`). In a file with a version line from before 0.0.284.15, ilike changes a clashing name itself, and says so. `MCMC()` and `unbiased_MCMC()` have no sequence of their own, so a parameter called `power` is an ordinary parameter there.
 
 | Kind | The targets | Use |
 |---|---|---|

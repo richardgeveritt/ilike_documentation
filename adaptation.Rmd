@@ -856,7 +856,7 @@ The inactive directions are drawn from the prior, and the active ones moved by a
 
 Each $k$ tried costs `particles` times `draws` evaluations of the likelihood. If no $k$ reaches the floor, the largest is used, with a warning.
 
-**Refuses.** `k = ess(...)` without a Gaussian prior known when compiling. `draws` with `estimate = adaptive`. Subspaces in `SMC_marginal`, backward weighting, `unbiased_MCMC` and `rounds`. In `MCMC` the subspace is fixed before the chain starts, so it needs `estimate = prior`, `draws = n`, a Gaussian prior and a single `k` that is not `ess(...)`.
+**Refuses.** `k = ess(...)` without a Gaussian prior known when compiling. `draws` with `estimate = adaptive`. Subspaces in `SMC_marginal`, backward weighting, `unbiased_MCMC` and `rounds`. In `MCMC` the subspace is fixed before the chain starts, so it needs `estimate = prior`, `draws = n`, a Gaussian prior and a single `k` that is not `ess(...)`. Moves with a `screen` are available beside a subspace in `MCMC` only: in SMC the subspace is estimated again at each step.
 
 **Output.** `load_smc_output()` gives each step's $k$ in the column `SubspaceK_s`, and for `ess` the median effective sample size in `SubspaceESS_s`.
 

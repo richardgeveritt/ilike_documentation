@@ -1042,7 +1042,7 @@ div.csl-indent {
 <p>If your model has a parameter called <code>power</code>, give the sequence’s variable another name:</p>
 <pre><code>sequence = annealing(beta, [0, 1])        // or tempering(beta, [0, 1])
 sequence = repeat(5, variable = beta)</code></pre>
-<p>The name changes nothing else, apart from the label of each target in the results (<code>beta=1;</code>). <code>MCMC()</code> and <code>unbiased_MCMC()</code> have no sequence of their own, so a parameter called <code>power</code> is an ordinary parameter there.</p>
+<p>The name changes nothing else, apart from the label of each target in the results (<code>beta=1;</code>). In a file with a version line from before 0.0.284.15, ilike changes a clashing name itself, and says so. <code>MCMC()</code> and <code>unbiased_MCMC()</code> have no sequence of their own, so a parameter called <code>power</code> is an ordinary parameter there.</p>
 <table>
 <colgroup>
 <col width="33%" />
