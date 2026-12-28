@@ -1,0 +1,1236 @@
+# Factors: functions, simulators and losses {#factor-functions}
+
+A model is a product of *factors*. Most are written as statements, such as `y[i] ~ norm(mu, sigma)` (chapter \@ref(models)). This chapter is about the others: a density that you write as a function, a likelihood that can only be simulated from, and a loss used in place of a likelihood. You need it when statements cannot express your model. Likelihoods that hide latent variables or run a filter are in section \@ref(algorithmic-likelihood).
+
+| Entry | What it is for |
+|---|---|
+| `density` (section \@ref(user-factors)) | a prior or likelihood written as a function |
+| `autodiff` (section \@ref(density-autodiff)) | generating the gradient and second derivatives of such a function |
+| `linear_gaussian`, `nonlinear_gaussian` (section \@ref(gaussian-data-models)) | data that are a function of the parameters plus normal noise |
+| `sbi` (section \@ref(sbi)) | a likelihood replaced by simulations from the model |
+| `generator` (section \@ref(generators)) | a simulator written so that it has gradients |
+| `covariates` (section \@ref(sbi-covariates)) | a simulator that reads the data, as in a regression |
+| `sl` (section \@ref(sl)) | synthetic likelihood |
+| `euclidean_uniform_abc`, `lp_uniform_abc`, `gaussian_abc` (section \@ref(gaussian-abc)) | approximate Bayesian computation (ABC) on summaries |
+| `wasserstein_abc`, `mmd_abc` (section \@ref(abc-data-sets)) | ABC on whole data sets |
+| `ienki_abc` (section \@ref(ienki-abc)) | ABC by ensemble Kalman inversion |
+| `multifidelity` (section \@ref(multifidelity)) | a cheap simulator corrected by an expensive one |
+| random inputs as parameters (section \@ref(reparameterised-simulators)) | a simulator written with statements |
+| `bernoulli_factory` (section \@ref(bernoulli-factory)) | a likelihood known only as coin flips |
+| `loss` and `rate` (section \@ref(losses)) | generalised Bayes, and power posteriors |
+| `energy_score`, `kernel_score`, `mmd` (section \@ref(scoring-rules)) | scoring rules for a simulator |
+| `forecast` (section \@ref(sbi-forecasts)) | scoring rules for time series and episodes |
+| `block_poisson` (section \@ref(sbi-debias)) | removing the bias of a scoring rule's estimate |
+| `pro` (section \@ref(pro-posteriors)) | a posterior that is judged by its predictions |
+
+## How a factor is written {#writing-factors}
+
+```
+prior name = ...
+factor name = ...
+surrogate name = ...
+```
+
+`prior` is for a factor that does not read the data, and `factor` for one that does. The name is yours, and refers to the factor elsewhere, for example in a move's `factors = [name]`. A `surrogate` takes anything that a `factor` takes, but is not part of the model: it is a cheap approximation used to screen proposals (section \@ref(delayed-acceptance)).
+
+## Exact factors and estimates {#exact-and-estimated}
+
+Some factors return the exact density. Others return an **estimate**, a random number that is different each time. This matters for the choice of algorithm.
+
+| Factor | Its value | Gradient | Second derivatives |
+|---|---|---|---|
+| statements | exact | generated for most (section \@ref(statement-gradients)) | generated for many (section \@ref(statement-hessians)) |
+| `density`, `loss` | exact | yours, or `autodiff` | yours, or `autodiff` |
+| `linear_gaussian`, `nonlinear_gaussian` | exact | unless a matrix or mean is a plain C++ function | none |
+| `sbi`, any method | **estimate** | some methods, with a generator (section \@ref(generators)) | none |
+| `multifidelity` | **estimate** | none | none |
+| `bernoulli_factory` | a bound, or with `points` an **estimate** | none | none |
+
+**What accepts an estimate.** `MCMC` with `metropolis`, `metropolis_hastings` or `independent_mh` moves, importance sampling, and SMC. MCMC keeps the estimate of the current point until a proposal is accepted, which is called *pseudo-marginal* MCMC. If the estimate is unbiased, the chain has exactly the posterior that the estimate targets.
+
+**What refuses one.** These stop with a message:
+
+- `gibbs`, `slice` and `elliptical`, which need the exact target;
+- `hmc` with `sampling = multinomial`;
+- `zeroth_order` or `spsa` gradients inside `metropolis_hastings`;
+- optimisers with `line_search = true`;
+- `Laplace`, `path_sampling` (for the factors that change along the path) and `bridge_sampling`.
+
+If the move's variable is not read by the estimated factor, name the factors that the move needs (`factors = [...]`), and it is allowed.
+
+**Advice.** If the estimates vary a lot, a chain can stick for a long time on one that is too large by luck. Use more simulations until this stops. `estimate_variability()` measures how much the estimates vary at a point.
+
+## Factors written as functions {#user-factors}
+
+### `density`: a prior or likelihood as a function {#density}
+
+For a density that is not easily written as statements. You give the logarithm of the density, and whatever else the algorithm needs.
+
+**Kind.** A prior (`prior p = density(...)`) or a likelihood (`factor lik = density(...)`). `prior p = cpp::f` and `factor lik = cpp::f` are short for `density(log = cpp::f)`.
+
+**Syntax.** `density(log = f, ...)`, every argument by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `log` | function | none | the log density |
+| `simulate` | function | none | priors only: a draw from the prior |
+| `gradient` | function or `autodiff` | none | the gradient of the log density |
+| `second_gradient` | function or `autodiff` | none | the matrix of second derivatives (section \@ref(statement-hessians)) |
+| `maximum` | function | none | likelihoods only: the largest value of the log likelihood over the variables that it does not receive, such as the state of a measurement model. A particle filter can then stop early |
+| `rate` | number, 0 or more, or a constant | 1 | likelihoods only: raise the density to this power (section \@ref(losses)) |
+| `previous` | list of names | none | measurements of a state-space model only: state variables whose previous value the functions read, as `previous_x` (chapter \@ref(ssm)) |
+
+At least one function is needed. An algorithm that needs one you have not given stops and says which. For example:
+
+| To use | Give |
+|---|---|
+| a Metropolis or Metropolis-Hastings move | `log` |
+| importance sampling or SMC started from the prior | the prior's `simulate`. Importance sampling with the prior as proposal does not need its `log` |
+| `langevin`, `barker`, `hmc`, `nuts` and other gradient-based moves | `log` and `gradient` |
+| `hug` and `hop` with `metric = hessian` | `second_gradient` too |
+
+**Signatures in C++.** `rng` is the random number generator. Use it for every random number, so that runs repeat from their seed.
+
+| Function | Of a prior | Of a likelihood |
+|---|---|---|
+| `log` | `double f(const Parameters &parameters)` | `double f(const Parameters &parameters, const Data &data)` |
+| `simulate` | `Parameters f(RandomNumberGenerator &rng)` | |
+| `gradient` | `arma::mat f(const std::string &variable, const Parameters &parameters)` | the same, then `, const Data &data` |
+| `second_gradient` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &parameters)` | the same, then `, const Data &data` |
+| `maximum` | | `double f(const Parameters &parameters, const Data &data)` |
+
+`gradient` returns the derivatives with respect to the variable named, in that variable's own shape. `second_gradient` has one row for each element of `variable1` and one column for each element of `variable2`.
+
+In R, Python or Julia, write `r::f`, which is called with the same arguments without `rng`, or write the arguments yourself: `r::f(theta, x)` (section \@ref(functions-other-languages)).
+
+**Refuses.** `rate` for a prior. `rate` with `maximum`. A sequence that takes in the data one observation at a time (`sequence = data(...)`), since ilike cannot see the separate terms of a function.
+
+**Example.**
+
+```
+data {
+  x = [1.3, 0.2, 0.9]
+}
+
+model {
+  prior p = density(log = cpp::log_prior, simulate = cpp::simulate_prior)
+  factor lik = cpp::log_likelihood
+}
+
+cpp {
+double log_prior(const Parameters &parameters)
+{
+  return dnorm(parameters["theta"][0], 0.0, 10.0);
+}
+
+Parameters simulate_prior(RandomNumberGenerator &rng)
+{
+  return Parameters("theta", rnorm(rng, 0.0, 10.0));
+}
+
+double log_likelihood(const Parameters &parameters, const Data &data)
+{
+  const arma::mat &x = data["x"];
+  double total = 0.0;
+  for (arma::uword i = 0; i < x.n_elem; ++i)
+    total += dnorm(x[i], parameters["theta"][0], 1.0);
+  return total;
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 1))
+  termination = iterations(10000)
+}
+```
+
+The same model with its functions in R:
+
+```
+data {
+  x = r::c(1.3, 0.2, 0.9)
+}
+
+model {
+  prior p = density(log = r::dnorm(theta, 0, 10, log = TRUE),
+                    simulate = r::list(theta = rnorm(1, 0, 10)))
+  factor lik = r::log_likelihood(theta, x)
+}
+
+r {
+log_likelihood = function(theta, x) sum(dnorm(x, theta, 1, log = TRUE))
+}
+```
+
+**Advice.** The density functions that ilike provides in C++ (`dnorm`, `dgamma`, ...) return the *log* density, unlike their R namesakes. C++ counts from 0, so the first element of `theta` is `parameters["theta"][0]`. ilike cannot see what a function reads, so a move uses every factor written as a function unless you give `factors = [...]` (section \@ref(selecting-factors)).
+
+**See also.** Chapter \@ref(functions), for the classes `Parameters` and `Data`. `check_gradient()`, which compares a gradient with finite differences.
+
+### `autodiff`: a gradient generated from the log density {#density-autodiff}
+
+Instead of writing the gradient, ask ilike for it.
+
+**Kind.** The value of `gradient` or `second_gradient` in `density` and `loss`, and of `gradient` in `sbi` (section \@ref(generators)).
+
+**Syntax.** `gradient = autodiff`, or `autodiff(method)`
+
+| Write | How the gradient is found | Needs | Cost |
+|---|---|---|---|
+| `autodiff` | the best available: for a template, `forward` for a variable of fewer than 10 elements and `reverse` otherwise; for any other function, `finite_difference` | | |
+| `autodiff(forward)` | exactly, one element at a time | a C++ template | one to two evaluations of the log density for each element |
+| `autodiff(reverse)` | exactly, all elements at once | a C++ template | a few evaluations, however many elements there are |
+| `autodiff(finite_difference)` | approximately, by central differences | any function, in any language | two evaluations for each element |
+
+**Writing a template.** A template is a C++ function in which the type of number is left open. Write it as you would with `Parameters`, with `ParametersT<T>` in its place and `T` for every number that depends on the parameters:
+
+```
+model {
+  theta ~ mvnorm([0, 0], diag(2))
+  factor lik = density(log = cpp::log_lik, gradient = autodiff)
+}
+
+cpp {
+template <class T>
+T log_lik(const ParametersT<T> &parameters, const Data &data)
+{
+  arma::colvec y = data["y"];
+  T m = parameters["theta"][0];
+  T s = exp(parameters["theta"][1]);
+  T out = 0;
+  for (size_t i = 0; i < y.n_elem; ++i)
+    out += dnorm(y(i), m, s);
+  return out;
+}
+}
+```
+
+A prior takes `const ParametersT<T> &parameters` only. Inside a template:
+
+- read parameters one element at a time: `parameters["theta"][k]` or `parameters["theta"](i, j)`, with the sizes `n_elem`, `n_rows` and `n_cols`. Armadillo matrices cannot hold a `T`;
+- use the arithmetic operators, comparisons, `exp`, `log`, `sqrt`, `pow`, `log1p`, `expm1`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, `atan`, `abs`, `lgamma` and `digamma`;
+- use the log densities `dnorm`, `dlnorm`, `dexp`, `dgamma`, `dpois` and `dunif`.
+
+A template costs nothing extra when only its value is needed.
+
+**Finite differences.** Each element $x$ is moved up and down by $h = \epsilon^{1/3} \max(1, |x|)$, where $\epsilon$ is the precision of the computer. `compile()` tells you when this method is used. The gradient is slightly wrong. A `metropolis_hastings` move is still exact, since its acceptance step corrects for the proposal that was made.
+
+**Refuses.** `autodiff(forward)` and `autodiff(reverse)` for a function that is not a template. A gradient by finite differences in an unadjusted move, whose results would be biased by the error.
+
+**Advice.** With many parameters, prefer in this order: a gradient written by hand, model statements, then a template with `reverse`. `forward` and finite differences cost more with every parameter, so they suit only a few. A gradient that costs as much as many evaluations can make a gradient-based move slower than a random walk, although each of its iterations is better.
+
+### Second derivatives {#statement-hessians}
+
+`hug` and `hop` with `metric = hessian`, and some other methods, need the matrix of second derivatives of the log density (the Hessian).
+
+**From statements.** ilike generates them exactly:
+
+| Statement | Available |
+|---|---|
+| a distribution of one number or one element | yes, also through deterministic nodes written by elements, except for `tnorm` and `vonmises` |
+| `mvnorm` | when the covariance reads no parameters, and the target and the mean are each data, a constant, or a parameter or its row `x[e, ]`, by name |
+| `categorical`, `multinom`, `dirichlet` | when their vector is numbers, a column `[e1, e2, ...]` of expressions, data, a parameter by name, a row of a matrix, or sums and differences of these, or their products and quotients with a number |
+| anything else through vectors or matrices (`%*%`, a covariance that reads parameters, other matrix distributions) | no: the move stops and names what is missing |
+
+They are also not available for a series of more than 20 elements that reads several of its own elements at once (section \@ref(deterministic-nodes)).
+
+**From functions.** In `density` or `loss`, give one of these:
+
+| `second_gradient =` | Meaning | Needs |
+|---|---|---|
+| `cpp::h` | your own function (signature in section \@ref(density)) | |
+| `autodiff` | exact: `forward` for a variable of fewer than 10 elements, `reverse` otherwise | `log` a template |
+| `autodiff(forward)` | exact, with one evaluation for each entry of the matrix | `log` a template |
+| `autodiff(reverse)` | exact, with one evaluation for each column | `log` a template |
+| `autodiff(finite_difference)` | approximate: central differences of the gradient | a gradient in C++, written or generated |
+
+```
+factor lik = density(log = cpp::log_lik, gradient = autodiff, second_gradient = autodiff)
+```
+
+**On another scale.** With `transform` in the move, second derivatives are carried over exactly for `log`, `logit`, `lower` and `upper`. The other transforms are refused.
+
+**See also.** `check_hessian()`, which compares them with differences of the gradient.
+
+## Gaussian data models {#gaussian-data-models}
+
+These are likelihoods in which the data are a function of the parameters plus normal noise. They are exact. They are used mostly as the measurements of a state-space model (chapter \@ref(ssm)), since the Kalman and ensemble Kalman filters need this form, but work in any model.
+
+### `linear_gaussian`: a linear function plus noise {#linear-gaussian-data}
+
+$$y \sim \mathcal{MVN}(H x, R)
+(\#eq:lgdm)$$
+
+**Kind.** A likelihood factor.
+
+**Syntax.** `linear_gaussian(data, state, matrix, covariance)`, in this order or by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `data` | name, or list of names | required | the data variable $y$. Several are stacked |
+| `state` | name, or list of names | required | the parameter $x$. Several are stacked in the order given |
+| `matrix` | matrix (below) | required | $H$ |
+| `covariance` | matrix (below) | required | $R$ |
+
+**Example.**
+
+```
+factor obs = linear_gaussian(data = y, state = x, matrix = [[1, 0.5], [0, 1]], covariance = [[1, 0], [0, 2]])
+factor obs = linear_gaussian(y, x, 1, 1)
+```
+
+**Ways to write a matrix.**
+
+| Form | Example | Gradient in what it reads |
+|---|---|---|
+| a number, for a $1 \times 1$ matrix | `1` | reads nothing |
+| numbers by rows | `[[1, 0], [0, 2]]` | reads nothing |
+| an expression of parameters | `s^2`, `[[a, 0], [0, b]]` | exact |
+| a matrix by name, or a diagonal matrix from a vector | `S`, `diag(v)` | exact |
+| a C++ function | `arma::mat f(const Parameters &parameters)` or `arma::mat f()` | none |
+| a C++ template | `template <class T> MatrixT<T> f(const ParametersT<T> &parameters)` | exact |
+| a function in another language | `r::f(parameters)` | none |
+
+A `MatrixT<T>` is made with its size and filled by element: `MatrixT<T> m(2, 2); m(0, 0) = parameters["a"][0];`. It starts full of zeros.
+
+**Refuses.** In a state-space model, a matrix or covariance that reads the state: use `nonlinear_gaussian`. An expression that reads data given by a function: write the values in the data section, or as a constant. A gradient-based move, when a plain function is among the matrices. Methods that need second derivatives.
+
+### `nonlinear_gaussian`: any function plus noise {#nonlinear-gaussian-data}
+
+$$y \sim \mathcal{MVN}(h(x), R)
+(\#eq:nlgdm)$$
+
+**Kind.** A likelihood factor.
+
+**Syntax.** `nonlinear_gaussian(data, function, covariance)`, in this order or by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `data` | name, or list of names | required | the data variable $y$ |
+| `function` | function or expression | required | $h$, which takes the parameters and returns the mean of the data |
+| `covariance` | matrix | required | $R$, in any of the forms above |
+
+`function` is one of:
+
+- `cpp::h`, with `Data h(const Parameters &parameters)` returning the mean under the data variable's name. It has no gradient;
+- a template, `template <class T> ValuesT<T> h(const ParametersT<T> &parameters)`, returning a `std::vector<T>` for each data variable by name. Its gradient is exact;
+- an expression, or a column `[e1, e2]` of expressions, for one data variable. Its gradient is exact.
+
+**Example.**
+
+```
+factor obs = nonlinear_gaussian(data = y, function = [exp(x[1]), x[1] * x[2]], covariance = [[1, 0], [0, 1]])
+```
+
+**Refuses.** As for `linear_gaussian`. An expression when there are several data variables.
+
+**Advice.** Outside a state-space model, `y ~ mvnorm(...)` or `y[i] ~ norm(...)` says the same and is usually clearer.
+
+## Simulation-based likelihoods {#sbi}
+
+Some models are given by a **simulator**: a function that draws data given the parameters, though the likelihood cannot be evaluated. A simulation-based likelihood runs the simulator and compares what it gives with the observed data.
+
+### `sbi`: a likelihood from simulations {#sbi-entry}
+
+**Kind.** A likelihood factor. Its value is an estimate (section \@ref(exact-and-estimated)).
+
+**Syntax.** `sbi(method, simulate = f, data = y)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `method` | a method, such as `sl(100)` | none | how simulations and data are compared (next table) |
+| `simulate` | function | required, unless `generator` or `forecast` is given | the simulator |
+| `data` | name, or list of names | required | the data variables that are compared with the simulations |
+| `summaries` | function | none: the data themselves are compared | reduces a data set, simulated or observed, to summary statistics |
+| `summaries_gradient` | function | none | the Jacobian of the summaries (section \@ref(generators)) |
+| `generator`, `noise` | function; function or `normal(d)` | none | the simulator in two parts, in place of `simulate` (section \@ref(generators)) |
+| `gradient` | function, `autodiff`, `autodiff(forward)` or `autodiff(reverse)` | `autodiff(forward)` for a template generator | the Jacobian of the generator |
+| `random_numbers` | `independent`, `rqmc` or `rqmc(scramble = owen)`, `rqmc(scramble = shift)` | `independent` | with `noise = normal(d)`: use quasi-random noise (section \@ref(generators)) |
+| `covariates` | name, or list of names | none | data variables that the simulator is given and that are not compared (section \@ref(sbi-covariates)) |
+| `seeds` | name of a factor | none | continue the simulations of another ABC factor, usually a surrogate (section \@ref(delayed-acceptance)) |
+| `rate` | number, 0 or more, or a constant | 1 | scoring rules only: the learning rate |
+| `debias` | `block_poisson(...)` | none | scoring rules only: remove the bias of the estimate (section \@ref(sbi-debias)) |
+| `forecast` | function | none | `energy_score` and `kernel_score` only: a simulator of one row at a time (section \@ref(sbi-forecasts)) |
+| `from` | whole number, 1 or more | 1 | `energy_score` and `kernel_score`, with a simulator given the data: the first row scored |
+| `rows` | name of a data variable | all rows | with `forecast`: the rows scored |
+
+**The methods.** $M$ is the number of simulations for each evaluation.
+
+| Method | Compares | Exact? | Effect of a larger $M$ | Gradient (with a generator) |
+|---|---|---|---|---|
+| `sl(M)` | summaries, taken to be normal | no: assumes normal summaries | less noise, and less bias unless `unbiased = true` | yes, unless `unbiased = true` |
+| `euclidean_uniform_abc`, `lp_uniform_abc` | summaries, within a tolerance | for the ABC posterior at that tolerance | less noise; the target is the same | no |
+| `gaussian_abc` | summaries, with a normal kernel | as above | as above | yes |
+| `wasserstein_abc`, `mmd_abc` | whole data sets | as above | as above | with `kernel = gaussian` |
+| `ienki_abc` | summaries, with a normal kernel | no: assumes a near-normal ensemble | less noise and bias | no |
+| `energy_score`, `kernel_score`, `mmd` | each observation with the simulations | no; with `debias`, for the scoring rule posterior | less noise and less bias; the cost grows as $M^2$ | yes, unless debiased |
+
+The ABC posterior is itself an approximation. It approaches the posterior given the summaries as the tolerance falls to 0.
+
+**Options shared by the methods.** These are arguments of the method, inside its brackets.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_points` | whole number | required | the number of simulations $M$, the first argument |
+| `store_output` | `true` or `false` | `false` | in SMC, keep the simulations of the final particles, which lets `continue_SMC` continue the run from them exactly (section \@ref(continue-smc)). Not an option of `ienki_abc` |
+| `parallel` | `true` or `false` | `false` | make the simulations in parallel. Not for `sl` or the scoring rules, which stop with a message |
+| `grain_size` | whole number | 100000 (`ienki_abc`: 64) | the number of simulations in each parallel task |
+
+**Signatures in C++.**
+
+| Function | Signature |
+|---|---|
+| `simulate` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| `simulate`, given the data | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| `forecast` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)` |
+| `summaries` | `Data f(const Data &data)` |
+
+`summaries` returns its results under the names given in `data`. In other languages, write `simulate = r::f(parameters)` and `summaries = r::s(data)`. The simulator returns a named list (a dictionary in Python), and draws its own random numbers.
+
+**What a simulation is.** For `sl` and ABC it is a whole data set. For a scoring rule it is *one observation*, one row of the data.
+
+**Refuses.**
+
+- An option with a method that it is not for, such as `rate` with `sl`.
+- `simulate` together with `generator`, or either together with `forecast`.
+- Running without a method: `sbi(simulate = f, data = y)` is a simulator alone, which only `MFDS` can use (section \@ref(inference-mfds)).
+- `seeds`, unless both factors are ABC factors with the same number of simulations, neither in parallel nor annealed.
+
+**Example.** ABC with the mean as the summary, by MCMC at a fixed tolerance and by SMC with a falling one. The entries below give lines to use in this file.
+
+```
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  theta ~ norm(0, 3)
+  factor sim = sbi(euclidean_uniform_abc(number_of_points = 50, tolerance_variable = epsilon, tolerance = 0.5),
+                   simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)
+}
+
+cpp {
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(5);
+  for (arma::uword i = 0; i < 5; ++i)
+    y[i] = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+
+Data summaries(const Data &data)
+{
+  arma::colvec s(1);
+  s[0] = arma::mean(arma::vectorise(data["y"]));
+  return Data("y", s);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(10000)
+}
+
+algorithm abc_smc {
+  move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = parameter(epsilon, [Inf, 0.05])
+  target = cess(0.5)
+  termination = stable(0.01, 3)
+  particles = 1000
+}
+```
+
+**Advice.** Choose the method by what you know. If the summaries are roughly normal, use `sl`. If they are few and informative, use ABC. If you have no good summaries, use `wasserstein_abc`, `mmd_abc` or a scoring rule. With few parameters, a few rounds of importance sampling, each with a proposal fitted to the last (section \@ref(inference-fit-proposal)), need few simulations.
+
+### `generator` and `noise`: a simulator with gradients {#generators}
+
+A generator is a simulator in two parts: $x = h(\theta, u)$, where the noise $u$ is drawn separately. With the noise held fixed, the simulation is a smooth function of the parameters, so the estimate has a gradient. Gradient-based moves can then be used.
+
+**Kind.** Arguments of `sbi`, in place of `simulate`. For `sl`, the ABC methods (not `ienki_abc`) and the scoring rules.
+
+**Syntax.** `sbi(method, generator = h, noise = u, data = y)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `generator` | function | required | $h$: returns what the simulator would |
+| `noise` | `normal(d)` or function | required | `normal(d)`: ilike draws $d$ independent standard normals for each simulation. Or a function that draws $u$ |
+| `gradient` | `autodiff`, `autodiff(forward)`, `autodiff(reverse)` or function | `autodiff(forward)` for a template; none otherwise | how to find the Jacobian $\partial x / \partial \theta$ |
+| `summaries_gradient` | function | automatic if `summaries` is a template | the Jacobian $\partial s / \partial x$ of the summaries |
+| `random_numbers` | `independent` or `rqmc` | `independent` | with `noise = normal(d)`: take the normals from a quasi-random point set |
+
+**Signatures in C++.**
+
+| Function | Signature |
+|---|---|
+| `generator`, a template | `template <class T> std::vector<T> h(const ParametersT<T> &parameters, const arma::colvec &u)` |
+| `generator`, not a template | `std::vector<double> h(const Parameters &parameters, const arma::colvec &u)`, or returning `arma::colvec` |
+| `generator`, several data variables | the same, returning `std::map<std::string, std::vector<T>>` with an entry for each |
+| `noise` | `arma::colvec draw(RandomNumberGenerator &rng)` |
+| `gradient` | `arma::mat J(const std::string &variable, const Parameters &parameters, const arma::colvec &u)` |
+| `summaries`, a template | `template <class T> std::vector<T> s(const std::vector<T> &x)`, for one data variable |
+| `summaries_gradient` | `arma::mat J_s(const Data &data)` |
+
+`J` has one row for each element of the simulation and one column for each element of the variable. `J_s` has one row for each summary and one column for each element of the simulation. With several data variables, their elements follow one another in the order of `data`. Section \@ref(density-autodiff) says what a template may contain.
+
+**In other languages.**
+
+| Function | R | Python |
+|---|---|---|
+| `generator` | `r::h(parameters, u)` | `py::h(parameters, u)` |
+| `gradient` | `r::J(variable, parameters, u)` | `py::J(variable, parameters, u)` |
+| `noise` | `r::draw(seed)` | `py::draw(seed)` |
+| `summaries_gradient` | `r::J_s(data)` | `py::J_s(data)` |
+
+Julia is the same with `jl::`. A generator returns a plain vector for one data variable, or a named list (a dictionary) for several. Automatic differentiation is for C++ templates only, so give `gradient`; a model in torch or jax can supply it. A noise function **must** start its own random number generator from `seed` (`set.seed(seed)` in R, `numpy.random.default_rng(seed)` in Python), so that draws can be made again exactly.
+
+**Refuses.**
+
+- `gradient` with a uniform ABC kernel, which is a step and has no gradient.
+- `gradient` with `summaries` whose Jacobian is not known: write them as a template or give `summaries_gradient`.
+- `gradient = autodiff` for a generator that is not a template.
+- `rqmc` with a noise function of your own, with `parallel = true`, or with forecasts.
+
+**Example.** Synthetic likelihood with gradients, for the file above:
+
+```
+model {
+  theta ~ norm(0, 3)
+  factor sim = sbi(sl(50), generator = cpp::generate_y, noise = normal(5), data = y, summaries = cpp::mean_of)
+}
+
+cpp {
+template <class T>
+std::vector<T> generate_y(const ParametersT<T> &parameters, const arma::colvec &u)
+{
+  std::vector<T> y(5);
+  for (int i = 0; i < 5; ++i)
+    y[i] = parameters["theta"][0] + u(i);
+  return y;
+}
+
+template <class T>
+std::vector<T> mean_of(const std::vector<T> &x)
+{
+  T m = 0.0;
+  for (size_t i = 0; i < x.size(); ++i)
+    m += x[i];
+  return std::vector<T>(1, m / double(x.size()));
+}
+}
+
+algorithm mala {
+  move m = metropolis_hastings(langevin(theta, cov = 1, scale = 0.3))
+  termination = iterations(10000)
+}
+```
+
+A scoring rule with its generator in R:
+
+```
+factor s = sbi(energy_score(200), generator = r::h(parameters, u), noise = normal(1),
+               gradient = r::J(variable, parameters, u), data = y)
+```
+
+```
+r {
+h = function(parameters, u) parameters$mu + exp(parameters$ls) * u
+J = function(variable, parameters, u) if (variable == "mu") matrix(1) else matrix(exp(parameters$ls) * u)
+}
+```
+
+**With and without an accept step.** The gradient is the exact gradient of the estimate. Inside `metropolis_hastings` the move is pseudo-marginal, and has the same target as a random walk would. Inside `unadjusted` it is stochastic-gradient MCMC: there is no accept step, so noisy estimates do not make the chain stick, but the size of the step biases the results.
+
+**Advice.** Use `autodiff(reverse)` with many parameters: it needs one pass for each simulation, not one for each parameter. `random_numbers = rqmc` makes the estimates less variable for the same $M$ [@owen1995randomly], most of all when $d$ is small. The noise of one simulation is one point of the set, so there is a limit to its size, and the run stops with a message above it. Without a generator, use `gradient = zeroth_order(...)` in an unadjusted move (section \@ref(estimated-gradients)); with a few parameters, `directions = coordinates` works well.
+
+### `covariates`: a simulator that reads the data {#sbi-covariates}
+
+In a regression, each observation $y_i$ comes with covariates $x_i$ that the simulator needs. `covariates = x` gives the data to the simulator, which draws a whole data set at the observed covariates.
+
+**Kind.** An argument of `sbi`, for every method except `mmd` and `ienki_abc`.
+
+**Syntax.** `covariates = x` or `covariates = [x, w]`
+
+A simulator is given the data whenever its C++ signature has them, or `data` is among the arguments of its call in another language, even without `covariates`. Naming the covariates also copies them into each simulation, so that the summaries, `wasserstein_abc` and `mmd_abc` can read them.
+
+**Signatures.** Each function takes the data too:
+
+| Function | C++ | R |
+|---|---|---|
+| `simulate` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` | `r::f(parameters, data)` |
+| `generator` | `template <class T> std::vector<T> h(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data)`, or not a template | `r::h(parameters, u, data)` |
+| `gradient` | `arma::mat J(const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data)` | `r::J(variable, parameters, u, data)` |
+| `noise` | `arma::colvec draw(RandomNumberGenerator &rng, const Data &data)` | `r::draw(seed, data)` |
+
+`noise = normal(d)` now means $d$ normals *for each row* of the first covariate (or, without `covariates`, of the first data variable compared).
+
+**What is compared.**
+
+| Method | With covariates |
+|---|---|
+| `energy_score`, `kernel_score` | row $i$ of the $M$ simulated data sets is scored against $y_i$ alone: the loss is $\sum_i S(P_\theta(\cdot \mid x_i), y_i)$ |
+| `sl` and ABC on summaries | the responses, or summaries `Data s(const Data &data)`, which read the covariates and responses of the simulation alike |
+| `wasserstein_abc`, `mmd_abc` | rows of covariates and responses together, so that a simulated row is matched with an observed row like it |
+
+**Refuses.**
+
+- `mmd`: with one observation for each covariate value, it is the kernel score plus a constant. Use `kernel_score`.
+- `summaries` for a scoring rule.
+- Summaries written as a template. For gradients, give `summaries_gradient`, with one column for each element of the *compared* variables, not the covariates.
+- A name in both `data` and `covariates`.
+
+**Example.**
+
+```
+data {
+  x = [0.1, 0.5, 0.9, 1.3, 1.7, 2.1, 2.5, 2.9]
+  y = [0.4, 1.0, 1.9, 2.2, 3.1, 3.6, 4.4, 4.9]
+}
+
+model {
+  a ~ norm(0, 3)
+  b ~ norm(0, 3)
+  factor score = sbi(energy_score(20), generator = cpp::regression, noise = normal(1), data = y, covariates = x)
+}
+
+cpp {
+template <class T>
+std::vector<T> regression(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data)
+{
+  arma::colvec x = arma::vectorise(data["x"]);
+  std::vector<T> y(x.n_elem);
+  for (arma::uword i = 0; i < x.n_elem; ++i)
+    y[i] = parameters["a"][0] + parameters["b"][0] * x(i) + 0.5 * u(i);
+  return y;
+}
+}
+
+algorithm mala {
+  move m = metropolis_hastings(langevin([a, b], cov = diag(2), scale = 0.3))
+  termination = iterations(10000)
+}
+```
+
+**With other features.** Gradients, `random_numbers = rqmc`, `debias`, `pro` and SMC over the data all work with covariates. `calibrate_rate` and `tune_rate` need the covariates of the test data as well as the responses: `test = list(y = ..., x = ...)` (section \@ref(choosing-rate)). `continue_SMC` draws new data sets at all the covariates when it restarts, which is exact but lowers the effective sample size there. It cannot continue `sl` or ABC factors whose covariates have grown.
+
+### `sl`: synthetic likelihood {#sl}
+
+Takes the summaries to be normal, with the mean and covariance of the simulated ones [@wood2010statistical; @price2018bayesian].
+
+$$l(s_{\mathrm{obs}} \mid \theta) = \mathcal{MVN}\left(s_{\mathrm{obs}} \mid \hat{\mu}, \hat{\Sigma}\right), \qquad
+\hat{\mu} = \frac{1}{M} \sum_{j=1}^M s^{j}, \qquad
+\hat{\Sigma} = \frac{1}{M-1} \sum_{j=1}^M (s^{j} - \hat{\mu})(s^{j} - \hat{\mu})^\top
+(\#eq:sl)$$
+
+**Kind.** A method of `sbi`.
+
+**Syntax.** `sl(number_of_points, unbiased = false)`, with the options shared by the methods
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `unbiased` | `true` or `false` | `false` | use the unbiased estimate of the normal density, as in @price2018bayesian |
+
+`unbiased = true` needs more than $d_s + 3$ simulations, with $d_s$ the number of summaries. With fewer, this estimate does not exist and the run stops.
+
+**Example.**
+
+```
+factor sim = sbi(sl(100), simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)
+```
+
+**Advice.** Use many more simulations than summaries, or $\hat\Sigma$ is poor. The plain estimate has a target that depends a little on $M$. The unbiased one does not when the summaries really are normal, but it has no gradient. Transform skewed summaries, for example by taking logs, before relying on this method.
+
+### ABC on summaries: `euclidean_uniform_abc`, `lp_uniform_abc`, `gaussian_abc` {#gaussian-abc}
+
+Approximate Bayesian computation averages a kernel over the simulations [@sisson2018handbook]. The kernel is large when the simulated summaries $s$ are close to the observed ones, with the tolerance $\epsilon$ saying how close:
+
+$$l(s_{\mathrm{obs}} \mid \theta) = \frac{1}{M} \sum_{j=1}^{M} K_{\epsilon}(s_{\mathrm{obs}} \mid s^{j}).$$
+
+**Kind.** Methods of `sbi`.
+
+**Syntax.** `euclidean_uniform_abc(number_of_points, tolerance_variable, tolerance)`, `gaussian_abc(...)` with the same arguments, and `lp_uniform_abc(number_of_points, tolerance_variable, tolerance, p)`, with the options shared by the methods
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `tolerance_variable` | name | required | a name for the tolerance, by which an SMC sequence can change it |
+| `tolerance` | number | required | the tolerance $\epsilon$. Not used when a sequence sets it, but still required |
+| `p` | number | required | `lp_uniform_abc` only: the power of the distance |
+| `scale` | vector | 1 for every summary | the scale $\sigma_i$ of each summary |
+| `scale_variable` | name | none | a name for the scale. It needs `scale` too |
+
+**The kernels.** Let $d_i = (s_{\mathrm{obs},i} - s_i)/\sigma_i$ be the scaled differences, and $d_s$ the number of summaries.
+
+| Method | Kernel |
+|---|---|
+| `euclidean_uniform_abc` | $1/c$ if $\left(\sum_i d_i^2\right)^{1/2} \le \epsilon$, and 0 otherwise |
+| `lp_uniform_abc` | $1/c$ if $\left(\sum_i \lvert d_i \rvert^p\right)^{1/p} \le \epsilon$, and 0 otherwise |
+| `gaussian_abc` | $(2\pi\epsilon^2)^{-d_s/2} \prod_i \sigma_i^{-1} \exp\left(-\frac{1}{2\epsilon^2} \sum_i d_i^2\right)$ |
+
+The constant $c$ is the volume of the region where the kernel is not 0, so that the kernel integrates to 1:
+$$c = \frac{2^{d_s}\,\Gamma\left(\frac{1}{p}+1\right)^{d_s}}{\Gamma\left(\frac{d_s}{p}+1\right)}\, \epsilon^{d_s} \prod_{i=1}^{d_s} \sigma_i,$$
+with $p = 2$ for `euclidean_uniform_abc`. At $\epsilon = \infty$ (`Inf`) every kernel is 1, so an SMC sampler can start from the prior.
+
+**Refuses.** A `scale` whose length is not the number of summaries.
+
+**Example.** With two summaries on different scales:
+
+```
+factor sim = sbi(gaussian_abc(number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.2, scale = [1, 0.5]),
+                 simulate = cpp::simulate_y, data = y, summaries = cpp::two_summaries)
+```
+
+**Advice.** Give `scale` whenever the summaries have different units; the standard deviation of each over some simulations is a good choice. Use few, informative summaries. In SMC, let the tolerance fall by itself with `sequence = parameter(epsilon, [Inf, 0.05])` and `target = cess(0.5)`. For a kernel with gradients use `gaussian_abc`. Its tolerance is a standard deviation: it is the model whose simulator has normal noise of standard deviation $\epsilon \sigma_i$ added to each summary.
+
+**See also.** `bernoulli_factory`, for MCMC that does not stick at small tolerances; `MFDS`, which can use `gaussian_abc` as normal noise of known size (section \@ref(inference-mfds)).
+
+### ABC on whole data sets: `wasserstein_abc`, `mmd_abc` {#abc-data-sets}
+
+These need no summaries. They compare the simulated data set with the observed one as two sets of points, the rows of the data [@bernton2019approximate]. Several data variables are put side by side as columns.
+
+**Kind.** Methods of `sbi`. The simulator returns a data set of the observed size.
+
+**Syntax.** `wasserstein_abc(number_of_points, tolerance_variable, tolerance)` and `mmd_abc(...)` with the same arguments, then the options below by name and those shared by the methods
+
+| Name | Type | Default | Meaning | For |
+|---|---|---|---|---|
+| `tolerance_variable`, `tolerance` | name, number | required | as in section \@ref(gaussian-abc) | both |
+| `kernel` | `uniform` or `gaussian` | `uniform` | with $D$ the distance: 1 if $D \le \epsilon$, or $\exp\{-D^2/(2\epsilon^2)\}$ | both |
+| `lags` | vector of whole numbers, 0 or more | none | compare blocks of a time series: with `[0, 1, 2]`, row $t$ becomes $(x_t, x_{t-1}, x_{t-2})$ [@alquier2026mmd] | both |
+| `p` | number, 1 or more | 1 | the order of the Wasserstein distance | `wasserstein_abc` |
+| `method` | `exact`, `sort`, `hilbert` or `swapping` | `exact` | how the points are paired (below) | `wasserstein_abc` |
+| `curve` | number, 0 or more | none | curve matching: add `curve` times $\lvert t - s \rvert$ to the cost of pairing times $t$ and $s$ [@bernton2019approximate] | `wasserstein_abc` |
+| `bandwidth` | number above 0 | the median distance between observations | the bandwidth of the Gaussian kernel inside the distance | `mmd_abc` |
+
+**The distances.** `wasserstein_abc` pairs each observed point $y_i$ with a simulated one $z_{\sigma(i)}$, and uses $W_p = \left\{n^{-1} \sum_i \|y_i - z_{\sigma(i)}\|^p\right\}^{1/p}$. `mmd_abc` uses the maximum mean discrepancy [@gretton2012kernel].
+
+| `method =` | The pairing | Cost |
+|---|---|---|
+| `exact` | the best one | grows as $n^3$ |
+| `sort` | the best one, for rows of one number | that of sorting |
+| `hilbert` | the points in their order along a space-filling curve: the distance is too large, never too small | that of sorting |
+| `swapping` | `hilbert`, then improved by swapping pairs | in between |
+
+**Refuses.** `summaries`. `sort` with more than one column (including those made by `lags`), or with `curve`. A simulated data set with another number of rows, for `wasserstein_abc`.
+
+**Example.** The coefficient of an autoregressive series:
+
+```
+model {
+  phi ~ unif(-1, 1)
+  factor sim = sbi(wasserstein_abc(number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.3,
+                                   lags = [0, 1], method = swapping),
+                   simulate = cpp::simulate_x, data = x)
+}
+```
+
+**Advice.** For a time series, the values alone may say little about the parameters, so use `lags` or `curve`. Use `method = swapping` for more than a few hundred rows. These kernels do not integrate to 1, so an evidence computed with them is known only up to a factor that depends on $\epsilon$: do not use it to compare models at different tolerances.
+
+### `ienki_abc`: ABC by ensemble Kalman inversion {#ienki-abc}
+
+Estimates the likelihood of ABC with a Gaussian kernel by moving the simulations gradually towards the data [@everitt2024ensemble]. It is a minor method, for small tolerances where few simulations land near the data by chance. It is approximate unless the summaries are normal.
+
+**Kind.** A method of `sbi`.
+
+**Syntax.** `ienki_abc(number_of_points = M, estimator = e, tolerance_variable = v, epsilon = x, shifter = s, number_of_targets = T)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `estimator` | `product`, `gaussian`, `unbiased_gaussian`, `path` or `corrected_path` | required | how the likelihood is estimated from the ensemble. `estimator_type`, a number from 0 to 4 in this order, says the same |
+| `tolerance_variable` | name | required | a name for the tolerance |
+| `epsilon` | number, 0 or more | required | the tolerance. With 0 the method is synthetic likelihood |
+| `shifter` | `stochastic`, `sqrt` or `adjustment` | required | how the ensemble is moved |
+| `number_of_targets` | whole number, 1 or more | required | the number of steps |
+| `significance_level` | number | 1 | below 1: go straight to the last step once a test finds that the ensemble looks normal at this level |
+| `lag` | whole number, 0 or more | 0 | how many past ensembles are kept; it does not change the estimate |
+| `scale`, `scale_variable` | vector, name | 1 for every summary | the scale of the summaries, and a name for it. The name may be left out |
+| `on_summary` | `true` or `false` | `true` | move the summaries, or the simulated data themselves |
+
+**Refuses.** A sequence that changes the tolerance. `epsilon = 0` with `path` or `corrected_path`. `shifter = sqrt` with `on_summary = false`. `estimator` together with `estimator_type`. `generator` and `covariates`. It has no gradient.
+
+**Example.**
+
+```
+factor sim = sbi(ienki_abc(number_of_points = 50, estimator = gaussian, tolerance_variable = epsilon,
+                           epsilon = 0.1, shifter = stochastic, number_of_targets = 3),
+                 simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)
+```
+
+**See also.** `IENKI`, which applies the same algorithm to the parameters.
+
+### `multifidelity`: a cheap simulator corrected by an expensive one {#multifidelity}
+
+Runs the cheap simulator every time and the expensive one only sometimes, and still estimates the expensive model's likelihood without bias [@prescott2020multifidelity]. Use it when a coarse solver or an approximate simulation is much faster than the real one.
+
+With $\tilde w$ the cheap value, $w$ the expensive one, and $U$ uniform on $(0, 1)$, the estimate is
+$$\tilde w + \frac{\mathbb{1}\{U < \eta\}}{\eta} (w - \tilde w), \qquad \eta = \eta_1 \text{ if } \tilde w > 0, \text{ and } \eta_2 \text{ otherwise.}$$
+
+**Kind.** A likelihood factor. Its value is an estimate, which may be negative.
+
+**Syntax.** `multifidelity(low = ..., high = ..., continuation = [eta1, eta2])`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `low`, `high` | a likelihood factor | required | the cheap and the expensive likelihood: `sbi(...)`, a filter (`pf`, `kf`, `enkf`, ...) or a function |
+| `continuation` | two numbers above 0 and at most 1, or `optimal(...)` | required | the probabilities $\eta_1$ and $\eta_2$ of running the expensive one, where the cheap one accepts and where it rejects |
+| `scale` | number above 0 | 1 | multiplies the cheap value, to put it on the expensive one's scale. 1 is right for ABC kernels of the same kind, tolerance and summaries |
+| `common_seeds` | `true` or `false` | `false` | the expensive simulation starts from the cheap one's random numbers, and so continues it if it begins with the same draws |
+
+`continuation = optimal(...)` chooses the probabilities. It runs both levels at first, counts how often they agree, and then fixes the values that give the largest effective sample size for the cost. It prints them.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `pilot` | whole number, 1 or more | required | the number of evaluations that run both levels |
+| `cost` | two numbers above 0 | required | the relative costs of the cheap and the expensive simulation |
+| `floor` | two numbers above 0 and at most 1 | `[0.01, 0.01]` | the smallest probabilities allowed |
+| `adapt` | `false`, `true` or `steps` | `false` | `true`: update them after every evaluation, which is not guaranteed to be right, and warns. `steps`: in `SMC_with_MCMC`, update them before each step's moves, which is exact |
+
+**Output.** If $\eta_1 < 1$, or with `optimal`, results have a `Sign` column, and averages must be weighted by it (`signed_mean()`, section \@ref(is-smc-output)). With $\eta_1 = 1$ the estimate is never negative.
+
+**Refuses.** `common_seeds` unless both levels are ABC factors with the same number of simulations and not in parallel. Moves that need gradients.
+
+**Example.**
+
+```
+factor mf = multifidelity(
+  low  = sbi(euclidean_uniform_abc(number_of_points = 1, tolerance_variable = e1, tolerance = 0.3),
+             simulate = cpp::sim_cheap, data = y, summaries = cpp::mean_of),
+  high = sbi(euclidean_uniform_abc(number_of_points = 1, tolerance_variable = e2, tolerance = 0.3),
+             simulate = cpp::sim, data = y, summaries = cpp::mean_of),
+  continuation = [0.3, 0.1])
+```
+
+**Advice.** Smaller probabilities save more simulations but make the estimate more variable. Start with `optimal(pilot = 1000, cost = [1, 20])`, with your own costs. `IS()` with the prior as its proposal is the algorithm of the paper. If the cheap likelihood is never 0, as with a Kalman filter on a simpler model, only $\eta_1$ is used. The tolerances of the two levels are fixed: a sequence does not change them.
+
+**See also.** `screen`, which uses a cheap likelihood inside a move (section \@ref(delayed-acceptance)).
+
+## Simulators written as transformations of random inputs {#reparameterised-simulators}
+
+A simulator is often a fixed function of the parameters and of some random inputs $u$ with a known distribution. You can then make $u$ a variable of the model and write the comparison with the data as a distribution. The factor is exact, and any algorithm can be used on $(\theta, u)$ together.
+
+```
+data { ybar = [0.9] }
+
+model {
+  theta ~ norm(0, 3)
+  u ~ mvnorm([0, 0, 0, 0, 0], diag(5))   // the random inputs
+  s <- cpp::summary_of(u, theta)         // the simulated summary
+  ybar ~ abc_uniform(s, epsilon)         // the ABC kernel
+}
+
+cpp {
+arma::mat summary_of(const arma::mat &u, const arma::mat &theta)
+{
+  arma::mat s(1, 1);
+  s(0, 0) = theta(0, 0) + arma::mean(arma::vectorise(u));
+  return s;
+}
+}
+
+algorithm smc {
+  move a = metropolis(norm_rw(theta, 0.5))
+  move b = metropolis(mvnorm_rw(u, diag(5), scale = 0.2))
+  termination = iterations(10)
+  sequence = parameter(epsilon, [Inf, 4, 2, 1, 0.5])
+  particles = 2000
+}
+```
+
+`abc_uniform` and `abc_gaussian` are distributions (section \@ref(statement-distributions)). For MCMC, give the tolerance as a number: `abc_uniform(s, 0.5)`.
+
+**Advice.** Moves that need gradients cannot pass through a C++ node such as `s` above. Write the simulator as statements (`x[i] <- theta + u[i]`) and use `abc_gaussian` to have them. Since `u` has a normal prior, `pcn` and `elliptical` suit it. If the inputs are many, consider integrating them out (section \@ref(integrate)).
+
+## `bernoulli_factory`: a likelihood known only as coin flips {#bernoulli-factory}
+
+Sometimes a likelihood $L(\theta)$ cannot be evaluated, but you can flip a coin whose probability of heads is $L(\theta)/b(\theta)$, for a bound $b(\theta) \ge L(\theta)$ that you can compute. MCMC can then be exact without ever knowing the likelihood, using the two-coin algorithm [@goncalves2017barker].
+
+For example, for a mixture $L(\theta) = E_\eta[f(\theta \mid \eta)]$ with $f(\theta \mid \eta) \le b(\theta)$: draw $\eta$ and $U \sim \mathcal{U}(0, 1)$, and call it heads if $U \le f(\theta \mid \eta)/b(\theta)$.
+
+**Kind.** A likelihood factor.
+
+**Syntax.** `bernoulli_factory(flip = f, log_bound = b)`, or `bernoulli_factory(sbi(...))` for an ABC likelihood
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `flip` | C++ function | required | one flip of the coin: `bool f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)`, `true` for heads |
+| `log_bound` | C++ function | required | the log of the bound: `double b(const Parameters &parameters, const Data &data)` |
+| `bound` | `upper` or `lower` | `upper` | `upper`: $b \ge L$, heads with probability $L/b$. `lower`: $b \le L$, heads with probability $b/L$ |
+| `points` | whole number, 1 or more | none | make an estimate from this many draws instead (below) |
+
+A **lower bound** suits a normalising constant $Z(\theta) \le 1$ of a distribution restricted to some region. Then $1/Z(\theta)$ has the lower bound 1, and the coin draws from the unrestricted distribution and is heads if every draw is in the region:
+
+```
+model {
+  eta ~ norm(0, 1)
+  for (i in 1:3) x[i] ~ norm(eta, 1)   // x[i] is restricted to [0, 1]
+  factor z = bernoulli_factory(flip = cpp::inside, log_bound = cpp::zero, bound = lower)
+}
+```
+
+**The move.** Give it `accept = barker` or `accept = portkey(beta)` (section \@ref(barker-acceptance)). Each decision then goes as follows for an upper bound. Let $c_x$ and $c_y$ be the target at the current point and at the proposal, with the bound in place of the likelihood (and the proposal's density, for `metropolis_hastings`).
+
+1. With probability $c_y/(c_x + c_y)$, flip the coin at the proposal. Heads accepts.
+2. Otherwise flip the coin at the current point. Heads rejects.
+3. Tails starts again.
+
+For a lower bound the roles of the coins are exchanged. `portkey(beta)` also stops each round with a rejection, with probability $1 - \beta$, so the mean number of rounds is at most $1/(1 - \beta)$ [@vats2022efficient]. It is exact for any $\beta$, and values from 0.9 to 0.9999 are usual.
+
+**ABC as a coin.** `bernoulli_factory(sbi(...))` simulates at $\theta$, and is heads with probability equal to the kernel over its greatest height. The method may be `euclidean_uniform_abc`, `lp_uniform_abc` or `gaussian_abc`, with a fixed tolerance. Use one simulation: more give the same coin at a higher cost.
+
+```
+model {
+  theta ~ norm(0, 3)
+  factor sim = bernoulli_factory(sbi(euclidean_uniform_abc(number_of_points = 1, tolerance_variable = epsilon,
+                                                           tolerance = 0.5),
+                                     simulate = cpp::simulate_y, data = y, summaries = cpp::summaries))
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.5), accept = barker)
+  termination = iterations(10000)
+}
+```
+
+The posterior is that of `sbi(...)` alone. The difference is that no simulation is kept in the chain. With `sbi`, a chain in the tails can stick on one lucky simulation. Here both points are simulated afresh for every decision, and hard decisions take more simulations.
+
+**With `points = m`.** The factor becomes an unbiased estimate of the likelihood. For an upper bound it is $b(\theta)$ times the fraction of heads in $m$ flips. For a lower bound it is $b(\theta)$ times the mean, over $m$ runs, of the number of flips up to the first heads. It can then be used in importance sampling, SMC and MCMC with any acceptance rule, like other estimates. It is poor when heads are rare.
+
+**Output.** `load_mcmc_diagnostics()` gives `factory_loops`, the number of rounds of each decision.
+
+**Refuses.**
+
+- Without `points`: moves with the Metropolis acceptance rule, moves on elements, and all moves other than `metropolis`, `metropolis_hastings`, `independent_mh`, `exchange`, `involution` and `averaged`. In an `averaged` move, the coin must not depend on the averaged variable.
+- Without `points`: importance sampling and SMC, whose weights would use the bound.
+- One move whose factors have upper *and* lower bounds. Several of the same kind are allowed: their coins are flipped together, and all must be heads.
+- Moves that need gradients, with or without `points`. `screen` in the same move. The factor in `cut_factors`.
+- `points` with `bernoulli_factory(sbi(...))`: write `sbi(...)` on its own.
+
+**Advice.** Make the bound as tight as you can, since the cost grows as heads become rare. The number of rounds can occasionally be very large. Look at `factory_loops`, and use `portkey(beta = 0.99)` if it has a long tail. Tune a random walk to accept about 16% of its proposals.
+
+## Generalised Bayes {#generalised-bayes}
+
+A generalised (or Gibbs) posterior replaces the likelihood by a **loss** $L(\theta)$, which says how badly $\theta$ fits the data, and a **learning rate** $w$ [@bissiri2016general]:
+$$\pi_w(\theta \mid y) \propto \pi(\theta) \exp\{-w L(\theta)\}.$$
+
+With $L(\theta) = -\sum_i \log f(y_i \mid \theta)$ and $w = 1$ this is the usual posterior. Other losses aim at the parameter with the smallest expected loss, whether or not the model is right, and can resist outliers. To ilike a loss is a likelihood factor whose log is $-w L(\theta)$, so all the algorithms apply to it.
+
+The learning rate multiplies the loss **summed** over the observations. Some papers write $\lambda_n$ times the *average* loss: that is $w = \lambda_n / n$. It sets how wide the posterior is, not where it is centred. Section \@ref(choosing-rate) describes how to choose it.
+
+### `loss` and `rate`: losses and learning rates {#losses}
+
+**Kind.** `loss` is a term of a factor made of statements, or a factor written as a function. `rate name = w` is a statement of the model.
+
+**Syntax.**
+
+| Write | Meaning |
+|---|---|
+| `factor g += loss(e)` | add the loss `e`, an expression, to the factor `g`: the log density is $-w \sum e$ |
+| `rate g = w` | the learning rate of a factor `g` made of `+=` statements. If its terms are not losses, they are multiplied by $w$ |
+| `factor g = loss(cpp::f, gradient = ..., second_gradient = ..., rate = w)` | a loss written as a function |
+| `rate y = w` | raise the likelihood of the data `y`, written `y[i] ~ ...`, to the power $w$ |
+| `factor g = density(log = cpp::f, rate = w)` | the same for a likelihood written as a function |
+
+The last two give a *power posterior*. The arguments of `loss` for a function are:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| first argument | function | required | the loss: smaller is better. In C++, `double f(const Parameters &parameters, const Data &data)` |
+| `gradient` | function or `autodiff` | none | the gradient of the *loss*, with the signature of a likelihood's gradient |
+| `second_gradient` | function or `autodiff` | none | the second derivatives of the loss |
+| `rate` | number, 0 or more, or a constant | 1 | the learning rate |
+
+A rate is a number, or a constant with a value when the file is compiled. It is not a parameter.
+
+**Example.** A posterior for the median:
+
+```
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+
+constants { int n = 10; real w = 2 }
+
+model {
+  theta ~ norm(0, 3)
+  for (i in 1:n) factor med += loss(abs(y[i] - theta))
+  rate med = w
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.4))
+  termination = iterations(10000)
+}
+```
+
+The same with a function: `factor med = loss(cpp::absolute_loss, gradient = cpp::gradient_absolute_loss, rate = 2)`.
+
+**What works with a rate.** Values, gradients and second derivatives are all multiplied by $w$, so every move and sampler works, with minibatches and SMC over the data included. `gibbs` works too: a conjugate likelihood raised to a power keeps its form.
+
+**Refuses.**
+
+- A factor that mixes `loss(...)` terms with others. Make two factors.
+- `loss(cpp::f(...))` as a term. Return the negative from the C++ function, or write the whole loss as a function.
+- `rate` for a prior, and for a factor that has terms in C++.
+- `rate y = w` when `y` has the distribution `abc_uniform`, `abc_gaussian`, `sde`, `dirichlet_process`, `pitman_yor` or `whittle`. The last has a weight of its own, `whittle(f, w)`.
+- A closed form made from the statements, such as `integrate ... with conjugate`, for a likelihood with a rate.
+
+**See also.** `reweight()`, which changes the rate of a posterior sample without a new run (section \@ref(reweight)).
+
+### Scoring rules: `energy_score`, `kernel_score`, `mmd` {#scoring-rules}
+
+For a model given by a simulator, the loss can be a **scoring rule** $S(P_\theta, y_i)$, which measures how well the model's distribution $P_\theta$ predicts each observation [@gneiting2007strictly]. This gives the scoring rule posterior [@pacchiardi2024generalized]:
+$$\pi_w(\theta \mid y) \propto \pi(\theta) \exp\Big\{-w \sum_{i=1}^n S(P_\theta, y_i)\Big\}.$$
+It needs no summaries and no tolerance, and is less affected by outliers than the usual posterior.
+
+**Kind.** Methods of `sbi`. **Each simulation is one observation**: the observations are the rows of the data, with several data variables side by side, and the simulator returns one row. (A simulator given the data is different: see section \@ref(sbi-covariates).)
+
+**Syntax.** `energy_score(number_of_points, beta = 1)`, `kernel_score(number_of_points)`, `mmd(number_of_points)`, with the options below by name and those shared by the methods
+
+| Name | Type | Default | Meaning | For |
+|---|---|---|---|---|
+| `beta` | number above 0 and at most 2 | 1 | the power $\beta$ of the distances | `energy_score` |
+| `bandwidth` | number above 0 | the median distance between observations | the bandwidth $h$ of the kernel | `kernel_score`, `mmd` |
+| `statistic` | `u` or `v` | `u` | the unbiased estimate, or the one that includes each point's comparison with itself | `mmd` |
+
+The learning rate is an argument of `sbi`: `sbi(energy_score(200), ..., rate = w)`.
+
+**The rules.** With simulations $x^1, \ldots, x^M$ and the kernel $k(a, b) = \exp\{-\|a - b\|^2/(2h^2)\}$:
+
+| Rule | Estimate |
+|---|---|
+| `energy_score` | $\frac{2}{M} \sum_j \lVert x^j - y_i \rVert^\beta - \frac{1}{M(M-1)} \sum_{j \neq k} \lVert x^j - x^k \rVert^\beta$ |
+| `kernel_score` | $\frac{1}{M(M-1)} \sum_{j \neq k} k(x^j, x^k) - \frac{2}{M} \sum_j k(x^j, y_i)$ |
+| `mmd` | $n \Big[\frac{1}{M(M-1)} \sum_{j \neq k} k(x^j, x^k) + \frac{1}{n(n-1)} \sum_{i \neq i'} k(y_i, y_{i'}) - \frac{2}{Mn} \sum_{j, i} k(x^j, y_i)\Big]$ for all the data together |
+
+`mmd` is $n$ times the squared maximum mean discrepancy [@gretton2012kernel]. With `statistic = v` its double sums include the diagonal and are divided by $M^2$ and $n^2$. With `statistic = u` it is the kernel score plus a term that does not depend on $\theta$, so at the same `rate` the two have the same posterior. The posterior of @cherief2020mmd with weight $\beta$ is `rate` $= \beta/n$.
+
+**Is it exact?** The score's estimate is unbiased, but $\exp\{-w \hat S\}$ is not an unbiased estimate of $\exp\{-w S\}$. So MCMC and SMC have a target that is close to the scoring rule posterior, and closer for a larger $M$. `debias` (section \@ref(sbi-debias)) removes the difference.
+
+**Refuses.** Fewer than two simulations, except for `mmd` with `statistic = v`. A simulation whose number of elements is not that of a row of the data. The default bandwidth with only one observation, or when the median distance is 0.
+
+**Example.**
+
+```
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+
+model {
+  theta ~ norm(0, 3)
+  factor score = sbi(energy_score(200), simulate = cpp::simulate_y, data = y, rate = 1)
+}
+
+cpp {
+// one observation
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(1);
+  y(0) = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.6))
+  termination = iterations(10000)
+}
+
+algorithm smc {
+  move m = metropolis(norm_rw(theta, 0.6), smc_adapt = gaussian())
+  sequence = annealing(power, [0, 1], factors = [score])
+  target = cess(0.9)
+  particles = 500
+}
+```
+
+With a generator (section \@ref(generators)) the factor has gradients, and `unadjusted(langevin(...))` is then the stochastic-gradient MCMC of @pacchiardi2024generalized:
+
+```
+factor score = sbi(energy_score(200), generator = cpp::generate_y, noise = normal(1), data = y)
+```
+
+```
+template <class T>
+std::vector<T> generate_y(const ParametersT<T> &parameters, const arma::colvec &u)
+{
+  return std::vector<T>(1, parameters["theta"][0] + u(0));
+}
+```
+
+**With `summaries`.** They are applied to the data and to each simulation, and each row of what they return is one observation.
+
+**SMC over the data.** `sequence = data(fraction, ...)` takes in the observations of a scoring rule gradually (section \@ref(smc-sequence)). Each particle keeps its simulations, so no new ones are needed when the target changes. For `mmd`, the term between observations stays that of all the data; this changes the evidence but not the posterior.
+
+**Advice.** Start with the energy score, whose default `beta = 1` needs no tuning. Check that a larger number of simulations gives the same posterior. The cost grows as $M^2$. For `continue_SMC`, give `bandwidth` yourself, since the default would change with the new data.
+
+### `forecast`: scoring rules for time series and episodes {#sbi-forecasts}
+
+For data in time order, score the model's forecasts of each row given the rows before it. The loss is $\sum_{t \ge k} S(P_\theta(\cdot \mid y_{1:t-1}), y_t)$, and the result is called the *prequential* posterior [@sinharoy2025prequential; @dawid1984present].
+
+**Kind.** Arguments of `sbi`, for `energy_score` and `kernel_score`.
+
+**Syntax.** `sbi(energy_score(M), forecast = f, data = y, from = k)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `forecast` | function | required | draws one forecast of row $t$, using only the rows before it |
+| `noise` | `normal(d)` or function | none | makes `forecast` a generator, with $d$ normals for each row |
+| `gradient` | function, `autodiff`, `autodiff(forward)` or `autodiff(reverse)` | `autodiff(forward)` for a template | with `noise`: the generator's Jacobian for one row |
+| `from` | whole number, 1 or more | 1 | the first row scored |
+| `rows` | name of a data variable | all rows from `from` | the rows scored: whole numbers from 1, increasing. In place of `from` |
+
+ilike recognises a function that takes the row `t`, so `simulate = f` and `generator = h` mean the same as `forecast`. In R, Python or Julia, write the arguments of the call, `t` included.
+
+**Signatures.** Rows are numbered from 1, so in C++ the row before row `t` is `data["y"](t - 2)`.
+
+| Function | C++ | R |
+|---|---|---|
+| `forecast` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)` | `r::f(parameters, data, t)` |
+| `forecast`, with `noise` | `template <class T> std::vector<T> h(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data, int t)` | `r::h(parameters, u, data, t)` |
+| `gradient` | `arma::mat J(const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t)` | `r::J(variable, parameters, u, data, t)` |
+| `noise` | `arma::colvec draw(RandomNumberGenerator &rng, const Data &data, int t)` | `r::draw(seed, data, t)` |
+
+**Example.** An autoregressive series:
+
+```
+model {
+  phi ~ norm(0, 1)
+  factor s = sbi(energy_score(50), forecast = cpp::forecast_y, data = y, from = 2)
+}
+
+cpp {
+Data forecast_y(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  arma::colvec y(1);
+  y(0) = parameters["phi"][0] * data["y"](t - 2) + rnorm(rng, 0.0, 1.0);
+  return Data("y", y);
+}
+}
+
+algorithm smc {
+  move m = metropolis(norm_rw(phi, 0.1), smc_adapt = gaussian())
+  sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s], order = given)
+  target = cess(0.9)
+  particles = 500
+}
+```
+
+**Episodes.** When the data are several series stacked, the first row of each cannot be forecast from the row before it. List the other rows in a data variable and give `rows`. The forecast may read any other data variable, such as the action taken at each time:
+
+```
+data {
+  s = [0, -1.1, -2.4, 0, 0.8, 1.7]
+  a = [-1, -1, 1, 1, 1, -1]
+  scored = [2, 3, 5, 6]
+}
+
+model {
+  theta ~ norm(0, 1)
+  factor f = sbi(energy_score(50), forecast = cpp::forecast_s, data = s, rows = scored)
+}
+
+cpp {
+Data forecast_s(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  arma::colvec s(1);
+  s(0) = data["s"](t - 2) + parameters["theta"][0] * data["a"](t - 2) + rnorm(rng, 0.0, 0.5);
+  return Data("s", s);
+}
+}
+```
+
+This is the setting of generalised Bayesian reinforcement learning [@sinharoy2024rl]. `smc_draws()`, `simulate_forecast()` and `thompson_sampling()` use the results (chapter \@ref(output)).
+
+**SMC over the data.** The fractions of the sequence mark groups of rows. The rows may enter in time order (`order = given`, which `continue_SMC` needs) or in a random order (the default). The forecasts of a row are drawn only when it enters and are then kept, so rows still to come cost nothing. `continue_SMC` adds new rows, and new entries of `rows`, numbered among all the rows, old and new.
+
+**Whole data sets instead.** A simulator of whole data sets given the data, `f(rng, parameters, data)`, gives the same loss when it draws each row from the *observed* rows before it. It takes `from` but not `rows`. Use it to have `random_numbers = rqmc` or `debias`, or to draw the rows jointly.
+
+**A neural network as the forecast.** Write it as a template with the weights in one vector, `for (j in 1:25) w[j] ~ norm(0, 1)`, and give `noise = normal(1), gradient = autodiff(reverse)`. The gradient in all the weights then takes one pass for each forecast. Unadjusted `adaptive_langevin` moves with `smc_adapt = gaussian()` suit it. See `lang_prequential_network.ilike`.
+
+**Refuses.** `mmd`, `sl` and ABC methods. `summaries`, `covariates`, `random_numbers` and `debias` with a function that draws one row at a time. More than one variable in `data`. `rows` together with `from`.
+
+### `block_poisson`: removing the bias {#sbi-debias}
+
+Replaces $\exp\{-w \hat S\}$ by an unbiased estimate of $\exp\{-w S\}$, so that the target is exactly the scoring rule posterior. This is the block-Poisson estimator [@quiroz2021block; @yang2022correlated], made from many independent estimates of the loss.
+
+**Kind.** The value of `debias` in `sbi`, for the three scoring rules. (The option of the same name for unknown normalising constants, in section \@ref(unnormalised), has other defaults.)
+
+**Syntax.** `debias = block_poisson(blocks = 20, mean = 1, pilots = 1, correlated = true)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `blocks` | whole number, 1 or more | 20 | the number of blocks $L$ |
+| `mean` | number above 0 | 1 | the mean number $m$ of estimates of the loss in each block, which is drawn from a Poisson distribution |
+| `pilots` | whole number, 1 or more | 1 | the number of extra estimates that set the estimator's lower point, $mL$ below their mean |
+| `correlated` | `true` or `false` | `true` | a proposal keeps the random numbers of all blocks but one, so that successive estimates are alike |
+
+**Output.** The estimate can be negative. MCMC then targets its absolute value and records the sign of each iteration, in the `Sign` column of `load_mcmc_output()`. Averages must be weighted by the signs, $\sum_t s_t f(\theta_t) / \sum_t s_t$, which `signed_mean()` does. Importance sampling returns the evidence with the signs taken into account.
+
+**Refuses.** Forecasts of one row at a time, SMC over the data, gradient-based moves, and `continue_SMC`.
+
+**Example.**
+
+```
+factor score = sbi(energy_score(20), simulate = cpp::simulate_y, data = y,
+                   debias = block_poisson(blocks = 30, mean = 1))
+```
+
+**Advice.** One evaluation needs about $mL$ + `pilots` estimates of the loss, each from fresh simulations, so use fewer simulations in each. Negative estimates are rare when the estimates of $wL(\theta)$ vary by much less than $\sqrt{mL}$. So $mL$ should grow with that variance: if many signs are negative, increase `blocks`.
+
+### `pro`: a predictively oriented posterior {#pro-posteriors}
+
+A Bayes or Gibbs posterior concentrates on the single parameter value that fits best, even when no value fits well. A predictively oriented (PrO) posterior scores the *mixture* of the model over the posterior instead, so it stays spread out when a mixture predicts better [@mclatchie2025predictively]. Use it when you suspect that the model is wrong and care about predictions. Section \@ref(gallery-generalised-bayes) compares it with Bayes and with a generalised posterior.
+
+ilike samples it through $m$ copies of the parameters [@mclatchie2025mcmc]:
+$$q(\theta_{1:m}) \propto \exp\Big\{-w \sum_{i=1}^n S\Big(\frac{1}{m} \sum_{j=1}^m P_{\theta_j}, y_i\Big)\Big\} \prod_{j=1}^m \pi(\theta_j).$$
+The copies pooled together approximate the PrO posterior, better for a larger $m$.
+
+**Kind.** A likelihood factor made from another, which is then no longer a factor of its own.
+
+**Syntax.** `factor f = pro(lik, copies = m, rate = w)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `lik` | name of a factor | required | the likelihood to score: statements `y[i] ~ ...` (named after the data, `y`), or a scoring rule `sbi(energy_score(M), ...)`, `kernel_score` or `mmd` |
+| `copies` | whole number, 1 or more, or a constant | required | the number of copies $m$ |
+| `rate` | number, 0 or more, or a constant | the number of copies | the learning rate $w$ |
+
+For statements the score is the log score, $-\log\{m^{-1} \sum_j p(y_i \mid \theta_j)\}$. For a scoring rule, $M$ simulations are made at each copy.
+
+**The rate.** Where all the copies are equal, the target is the $m$-th power of the generalised posterior at rate $w/m$. So the default, $w = m$, is the scale of Bayes for the log score, and $w = m w_G$ is that of a generalised posterior at rate $w_G$. The learning rate $\lambda_n$ of the papers is $w = m \lambda_n / n$. With one copy, `pro` is the Bayes or Gibbs posterior.
+
+**The parameters.** Each must have a prior written as a statement, and each copy gets that prior.
+
+| Parameter | How its prior is written | In moves and results |
+|---|---|---|
+| number | `mu ~ norm(0, 3)` | `mu` has $m$ elements, one for each copy |
+| vector | by elements, or whole by `mvnorm`, `mvt` or `dirichlet` | a matrix with one row for each copy |
+| matrix | by elements, by rows, or whole by `wishart`, `invwishart`, `lkj` or `matnorm` | separate parameters `A_1`, ..., `A_m`; the likelihood still reads `A` |
+
+Priors may read each other, and the likelihood and the priors may read deterministic nodes, which are computed for each copy. A node read by a prior must be a number or a vector written by its elements.
+
+**Refuses.**
+
+- More than one `pro` in a model.
+- A learning rate given to `lik` itself.
+- Priors written as functions, a `parameters` section, `integrate` and `transition` statements.
+- Loops that hold the prior of a copied parameter beside other statements: give them loops of their own.
+- A move that names a copied matrix `A`: name `A_1`, `A_2`, ... instead.
+- Scoring rules with a forecast or summaries, or with `parallel = true`, or with fewer than two simulations at each copy.
+
+**Example.** Data in two clusters, which no single normal fits:
+
+```
+data { y = [-2.3, -1.8, -2.1, -1.6, -2.4, 1.9, 2.2, 1.7, 2.5, 2.0] }
+
+constants { int n = 10 }
+
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:n) y[i] ~ norm(mu, 1)
+  factor f = pro(y, copies = 4)
+}
+
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(mu, 0.3 * diag(4)))
+  termination = iterations(20000)
+}
+```
+
+For a regression, `for (k in 1:2) b[k] ~ norm(0, 3)` gives each copy its own line, so the copies can follow two different lines in the data. `b` then has one row for each copy, and a move on all of it needs a covariance of size $2m$. See `lang_pro_regression.ilike`.
+
+**Advice.** Pool all the copies when you summarise the results. Moves may change all the copies together or one at a time. Gradient-based moves work when the statements have gradients, or when the scoring rule has a generator, and mix much better than a random walk. SMC over the data works too. To choose the rate, anneal the `pro` factor alone (`sequence = annealing(power, ..., factors = [f])`) and use `tune_rate`, or use `calibrate_rate`, which returns the rate already multiplied by $m$ (section \@ref(choosing-rate)). Its coverage method is refused, since a PrO posterior is not meant to settle on one value.

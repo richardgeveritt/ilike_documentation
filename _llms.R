@@ -2,9 +2,11 @@
 #
 #   docs/llms.txt       an index: what ilike is, and a link to each chapter
 #   docs/llms-full.txt  the whole book, as one markdown file
-#   docs/llms-core.txt  the part needed to write ilike files (the language,
-#                       models, running inference and choosing an algorithm
-#                       chapters), as one file
+#   docs/llms-core.txt  the part needed to write ilike files, as one file: some
+#                       chapters whole (core_chapters), and from others
+#                       (short_chapters) what each entry is, its syntax and its
+#                       example. It is sent whole to a model at the start of
+#                       every chat of ilike_assistant(), so keep it small.
 #
 # GitHub Pages serves them next to the book, so assistants can fetch
 # https://richardgeveritt.github.io/ilike_documentation/llms-full.txt, and
@@ -19,7 +21,9 @@
 
 site = "https://richardgeveritt.github.io/ilike_documentation"
 output_dir = if (length(commandArgs(TRUE)) > 0) commandArgs(TRUE)[1] else "docs"
-core_chapters = c("index.Rmd", "language.Rmd", "models.Rmd", "inference.Rmd", "choosing.Rmd")
+core_chapters = c("index.Rmd", "choosing.Rmd", "file.Rmd", "statements.Rmd", "distributions.Rmd")
+short_chapters = c("factors.Rmd", "integrated.Rmd", "state-space.Rmd", "algorithms.Rmd", "moves.Rmd", "adaptation.Rmd",
+                   "smc-settings.Rmd", "optimisers.Rmd", "functions.Rmd", "results.Rmd")
 
 yml = readLines("_bookdown.yml")
 chapters = trimws(strsplit(sub(".*\\[(.*)\\].*", "\\1", grep("^rmd_files:", yml, value = TRUE)), ",")[[1]])
@@ -81,7 +85,8 @@ to_markdown = function(chapter)
   }
   text = paste(out, collapse = "\n")
   text = gsub("<!--.*?-->", "", text, perl = TRUE)
-  text = gsub("`r [^`]*`", "", text)
+  text = gsub("`r [^`]+[^` ] *`", "", text)
+  text = gsub("!\\[([^]]*)\\]\\([^)]*\\)", "(Figure: \\1)", text)
   text = gsub("\\s*\\{#[^}]+\\}", "", text)
   text = gsub("\\s*\\{-\\}", "", text)
   for (label in regmatches(text, gregexpr("\\\\@ref\\(([^)]+)\\)", text))[[1]])
@@ -94,25 +99,62 @@ to_markdown = function(chapter)
 }
 
 markdown = vapply(chapters, to_markdown, character(1))
+# (the index of names is for readers of the pages: here it would only repeat the headings)
+markdown = markdown[chapters != "names.Rmd"]
+
+# A chapter cut down to its opening and, for each section, the heading, the
+# first paragraph, the syntax and the example.
+shorten = function(text)
+{
+  lines = strsplit(text, "\n", fixed = TRUE)[[1]]
+  fenced = cumsum(grepl("^\\s*```", lines)) %% 2 == 1 | grepl("^\\s*```", lines)
+  # blocks: runs of lines between empty lines, a fence being one block
+  empty = lines == "" & !fenced
+  block = cumsum(empty | (!fenced & grepl("^#+ ", lines)))
+  out = character(0); first = TRUE; chapter = FALSE; example = FALSE
+  for (b in unique(block[!empty]))
+  {
+    piece = lines[block == b & !empty]
+    if (length(piece) == 0) next
+    if (grepl("^#+ ", piece[1]) && !fenced[which(block == b & !empty)[1]])
+    {
+      chapter = grepl("^# ", piece[1]); first = TRUE; example = FALSE
+      out = c(out, "", piece[1])
+      piece = piece[-1]
+      if (length(piece) == 0) next
+    }
+    code = grepl("^\\s*```", piece[1])
+    keep = first || chapter || grepl("^\\*\\*(Syntax|Kind|Example)", piece[1]) || (code && example)
+    if (keep) out = c(out, "", piece)
+    first = FALSE
+    example = grepl("^\\*\\*(Example|Syntax)", piece[1])
+  }
+  paste(out, collapse = "\n")
+}
 # (no date in the files: the same sources give the same files, whether they are
 # made here or by the workflow .github/workflows/llms.yaml, so the two never
 # conflict in git)
 note = paste0("<!-- Generated from the ilike documentation (", site, ")",
               ". Model files are written in the ilike language; check one with ilike::compile(). -->\n\n")
 writeLines(paste0(note, paste(markdown, collapse = "\n\n")), file.path(output_dir, "llms-full.txt"))
-writeLines(paste0(note, paste(markdown[chapters %in% core_chapters], collapse = "\n\n")),
+short_note = paste0("The chapters below are shortened: each entry has what it does, its syntax and an example. For the arguments, ",
+                    "defaults, refusals and advice, see the whole book (", site, "/llms-full.txt).\n\n")
+writeLines(paste0(note, paste(markdown[core_chapters], collapse = "\n\n"), "\n\n", short_note,
+                  paste(vapply(markdown[short_chapters], shorten, character(1)), collapse = "\n\n")),
            file.path(output_dir, "llms-core.txt"))
 
 # The index: one line per chapter, linking to its page in the book.
 links = vapply(chapters, function(chapter)
 {
-  first = grep("^# .*\\{#", readLines(chapter), value = TRUE)[1]
-  if (is.na(first))
+  # (a file may hold several chapters)
+  first = grep("^# .*\\{#[^}]+\\}\\s*$", readLines(chapter), value = TRUE)
+  if (length(first) == 0)
     return(NA_character_)
   label = sub(".*\\{#([^}]+)\\}.*", "\\1", first)
   title = trimws(sub("\\{#[^}]+\\}", "", sub("^# ", "", first)))
-  page = if (chapter == "index.Rmd") "index.html" else paste0(label, ".html")
-  paste0("- [", title, "](", site, "/", page, ")")
+  page = paste0(label, ".html")
+  if (chapter == "index.Rmd") page[1] = "index.html"
+  paste0("- [", title, "](", site, "/", page, ")", collapse = "\n")
 }, character(1))
 links = links[!is.na(links)]
 writeLines(c(
@@ -124,7 +166,7 @@ writeLines(c(
   "",
   "## The book, as single files",
   "",
-  paste0("- [llms-core.txt](", site, "/llms-core.txt): the language, models and running inference: what is needed to write an ilike file"),
+  paste0("- [llms-core.txt](", site, "/llms-core.txt): what is needed to write an ilike file: the language, models and distributions, and the syntax of every algorithm, move and setting"),
   paste0("- [llms-full.txt](", site, "/llms-full.txt): the whole book"),
   "",
   "## Chapters",

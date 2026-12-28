@@ -1,0 +1,918 @@
+# Adaptation {#adaptive-mcmc}
+
+How well a move works depends on its settings: the covariance of a random walk, the step of `nuts`. *Adaptation* finds those settings while the algorithm runs. This chapter describes every adaptor, for MCMC and for SMC. You need it for almost any run whose proposals you have not tuned by hand.
+
+There are two kinds of adaptation, with an option each.
+
+| Option of a move | Learns from | Used in |
+|---|---|---|
+| `adapt = ...` | the states that a chain has visited | `MCMC` |
+| `smc_adapt = ...` | the whole population of particles, before each step's moves | `SMC_with_MCMC`, and the kernels of `SMC_marginal` and backward weighting |
+
+The adaptors, with the sections that describe them:
+
+| Adaptor | What it does |
+|---|---|
+| **For `adapt`** | |
+| [`scaled_am`](#scaled-am) | learns the covariance and the scale. The first choice for random walks |
+| [`am`, `rb_am`](#am) | learn the covariance only |
+| [`scale`](#adapt-scale) | learns the scale only |
+| [`componentwise_am`](#componentwise-am) | a scale for each element, for `componentwise_rw` |
+| [`pc_am`, `online_pc_am`](#pc-am) | the principal directions, for `pc_rw` |
+| [`dual_averaging`](#dual-averaging) | the step, and the mass, of `nuts` and `hmc` |
+| [`score_fit`](#score-fit) | the masses of a hierarchical metric |
+| [`precondition`](#precondition) | a mass for Langevin moves |
+| [`control_variate`](#control-variate) | less noisy gradients from minibatches |
+| [`spsa`](#spsa-adaptor) | settings that make the chain move furthest for its cost |
+| [`acceptance_rate`](#acceptance-rate) | a constant used by a proposal that you wrote |
+| [`cpp::f`, `averaged(cpp::f)`, `adam(cpp::f)`](#adapt-function) | your own rule |
+| **For `smc_adapt`** | |
+| [`gaussian`](#smc-gaussian) | the covariance of the particles. The first choice in SMC |
+| [`esjd`](#esjd) | settings that make the particles jump furthest |
+| [`pretune`](#pretune) | the same for `hmc`, from trial moves |
+| [`score_fit`](#score-fit) | the masses of a hierarchical metric |
+| [`low_rank`](#low-rank) | a covariance made from an active subspace |
+| [`choose`](#choose) | which of several proposals each particle uses |
+| `pass(eps, A)` | the tolerance of a surrogate used as a screen (section \@ref(delayed-acceptance)) |
+
+The examples are single lines, to be written in the algorithm sections of this file, which fits a straight line to six points.
+
+```
+data {
+  x = [-1, -0.5, 0.1, 0.7, 1, 1.5]
+  y = [0.2, 0.4, 1.2, 1.9, 2.2, 3.1]
+}
+
+model {
+  beta ~ mvnorm([0, 0], diag(2))
+  sigma ~ halfnorm(1)
+  for (i in 1:length(y)) y[i] ~ norm(beta[1] + beta[2] * x[i], sigma)
+}
+
+algorithm mcmc {
+  move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = scaled_am(averaged))
+  move m_sigma = metropolis(norm_rw(sigma, 0.2), transform = auto, adapt = scale(target = 0.44))
+  termination = iterations(10000)
+}
+
+algorithm smc {
+  move m_beta = metropolis(mvnorm_rw(beta, diag(2)), smc_adapt = gaussian(2.38))
+  move m_sigma = metropolis(norm_rw(sigma, 0.2), transform = auto, smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 1000
+}
+```
+
+```{r,eval=FALSE}
+recipe = compile("line_adapt.ilike")
+MCMC(recipe, results_name = "line_mcmc", algorithm = "mcmc", seed = 1,
+     initial_values = list(list(beta = c(0, 0), sigma = 1)))
+load_mcmc_adaptation("line_mcmc")$final      # what was learnt
+
+SMC_with_MCMC(recipe, results_name = "line_smc", algorithm = "smc", seed = 1)
+```
+
+## Which adaptor for which move {#which-adaptor}
+
+"None" means that there is nothing to tune, or that no adaptor is written for it. The first adaptor listed is the one to try first.
+
+| Proposal or move | `adapt = ...` in MCMC | `smc_adapt = ...` in SMC |
+|---|---|---|
+| `norm_rw`, `mvnorm_rw` | `scaled_am`, `scale`, `am`, `rb_am`, `spsa` | `gaussian(2.38)`, `esjd(scale = ...)`; `low_rank` for `mvnorm_rw` |
+| `norm_rw` on elements, in a loop | `scale` | `gaussian(c)`, `esjd(scale = ...)` |
+| `unif_rw` on elements, in a loop | `scale` | `gaussian(c)`, `esjd(scale = ...)` |
+| `unif_rw` (whole variable), `mvunif_rw`, `tnorm_rw`, `grid_rw` | none | none |
+| `componentwise_rw` | `componentwise_am`, `spsa` | `gaussian(2.38)`, `esjd(scale = ...)` |
+| `pc_rw` | `pc_am`, `online_pc_am`, `spsa` | `gaussian(2.38)`, `esjd(scale = ...)` |
+| `mirror` | `scaled_am`, `scale`, `am`, `rb_am` | `gaussian()` |
+| `langevin` in `metropolis_hastings` | `[scale(), precondition(...)]`, or either alone; `spsa`; `score_fit` with `metric = hierarchical(...)` | `gaussian()`, `esjd(scale = ...)`, `low_rank`, `score_fit` |
+| `langevin` in `unadjusted` | `precondition`, `control_variate` (with `subsample`) | `gaussian()` |
+| `barker` | `scale` | `gaussian()` |
+| `hmc` | `dual_averaging`, `scaled_am`, `scale`, `am`, `rb_am`, `spsa`; `score_fit` with `metric = hierarchical(...)` | `gaussian(step_scale = 1.2)`, `esjd(step = ..., steps = ...)`, `pretune`, `low_rank`, `score_fit` |
+| `nuts` | as `hmc` | `gaussian(step_scale = 1.2)`, `esjd(step = ...)`, `low_rank`, `score_fit` |
+| `hug` | `dual_averaging`, `scaled_am`, `scale`, `am`, `rb_am`, `spsa` | `gaussian()`, `esjd(step = ..., steps = ...)` |
+| `hop` | `scaled_am`, `scale`, `am`, `rb_am`, `spsa` | `gaussian()`, `esjd(scale = ...)` |
+| `pcn` | none | `esjd(beta = ...)` |
+| `pcn_mala` | none | `esjd(delta = ...)` |
+| `norm`, `mvnorm` in `independent_mh` | none | `gaussian()` |
+| other independent proposals | none | none |
+| `prior` | none | none |
+| `adaptive_langevin` | `precondition`, `control_variate` (with `subsample`) | `gaussian()` |
+| `sghmc` | none | `gaussian()` |
+| `locally_balanced`, `gibbs_with_gradients`, `discrete_langevin` | none | none |
+| your own function | `acceptance_rate`, `cpp::f`, `averaged(cpp::f)`, `adam(cpp::f)` | none |
+| `zig_zag`, `bps`, `boomerang` | `am`; `control_variate` (with `subsample`) | none |
+| `local_bps` | `am` | none |
+| `slice`, `elliptical`, `bouncy` | none | none |
+| `gibbs`, `flip`, `involution`, `split_merge`, `birth_death`, `rj` | none | none |
+| `exchange`, `averaged`, `annealed`, `delayed_rejection` | those of the proposal inside | none (`exchange` with `screen` takes `pass`) |
+| `multiple_try` | those of the proposal inside | those of the proposal inside |
+| `conditional_is`, `conditional_smc`, `sample_path`, `pimh`, `ffbs` | none | none |
+
+`hmc` with `chances` or `sampling = multinomial` decides acceptance in its own way, so its step cannot be adapted by `scale`, `scaled_am`, `am`, `rb_am` or `dual_averaging`. Find the step without those options, then use it.
+
+With a metric that depends on the position (section \@ref(metrics)), there is no single covariance to learn. Use `scale`, `dual_averaging` with `mass = none`, or `score_fit` for a hierarchical metric.
+
+## How adaptation works in MCMC {#adaptation-mcmc}
+
+After each iteration, an adapted setting $\vartheta$ of the proposal is updated by a stochastic approximation, in the framework of @andrieu2008tutorial:
+
+$$\vartheta_{i+1} = \vartheta_i + \gamma_{i+1} H(\vartheta_i, \theta_i, \theta^*_{i+1}, \theta_{i+1}), \qquad \gamma_n = C (n + 1)^{-\kappa}$$
+
+Here $\theta_i$ is the current state, $\theta^*_{i+1}$ the proposed one and $\theta_{i+1}$ the next one. The *gain* $\gamma_n$ falls to zero, so the proposal changes less and less. This is called *vanishing adaptation*, and it is what lets the chain keep its target.
+
+**Syntax.** An adaptor is an option of a move. It acts on the variable that the proposal moves, which you do not write:
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = scaled_am(target = 0.3, kappa = 0.7, averaged))
+```
+
+The settings written in the proposal are the starting point. Each move has its own adaptor, and each adapts only its own proposal.
+
+**How it is run.**
+
+- In `MCMC`, each chain adapts its own copy of the proposal. It does so for the whole run, unless `until` says when to stop (section \@ref(adaptation-until)).
+- When a section runs as SMC, `adapt` on a move with an accept step is refused: use `smc_adapt`. Each particle's chain would adapt afresh at every step from the few states it visits, which makes the estimate of the evidence wrong. The same section runs with `MCMC`.
+- A chain that adapts is not a Markov chain. Discard its early iterations, for example with `burn_in` equal to the `n` of `until = iterations(n)`.
+
+**Output.** `load_mcmc_adaptation()` gives the adapted values at each stored iteration (`trace`) and at the end (`final`); see section \@ref(adaptation-output). Look at `trace` to check that adaptation has settled.
+
+**Refuses.** `adapt` in `independent_mh`. In `unadjusted`, every adaptor but `precondition` and `control_variate`, since there is no acceptance rate. An adaptor that does not fit the proposal stops the run, with a message naming those that it does fit.
+
+### Arguments that adaptors share {#adaptor-arguments}
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `target` | number between 0 and 1 | by proposal, below | the acceptance rate to aim for |
+| `kappa` | number above 0.5, at most 1 | 0.6 (1 with `gain = venter()`) | $\kappa$, how fast the gain falls. With 1, the learnt mean and covariance are close to plain running averages |
+| `C` | number above 0 | 1 | $C$, the size of the gain. $C\,2^{-\kappa}$ must be below 1 |
+| `refresh` | whole number, 0 or more | 0 | give the proposal its new covariance every `refresh` iterations. 0 means every $d$ iterations, with $d$ the number of elements moved |
+| `averaged` | flag | off | use the averages of the adapted values (section \@ref(averaging)) |
+| `gain` | `venter(...)` | none | choose the gain while running (section \@ref(venter)) |
+| `until` | a criterion | none | when to stop adapting (section \@ref(adaptation-until)) |
+
+A flag is written by its name alone: `scaled_am(averaged)`.
+
+These are taken by the adaptors as follows. The adaptors that are not in the table have their own arguments, given in their entries. All adaptors take `until`, except where an entry says otherwise.
+
+| Adaptor | `target` | `kappa`, `C` | `refresh` | `averaged` | `gain` |
+|---|---|---|---|---|---|
+| `scaled_am` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `am`, `rb_am` | | ✓ | ✓ | ✓ | |
+| `scale` | ✓ | ✓ | | ✓ | ✓ |
+| `componentwise_am`, `pc_am`, `online_pc_am` | ✓ | ✓ | ✓ | ✓ | |
+| `acceptance_rate` | ✓ | ✓ | | ✓ | ✓ |
+| `score_fit` | ✓ | ✓ | | | |
+
+**The default `target`.**
+
+| Proposal | Default |
+|---|---|
+| `norm_rw`, `mvnorm_rw`, and constants adapted by `acceptance_rate` | 0.234 (0.158 with `accept = barker`) |
+| elements in a loop, `componentwise_rw`, `pc_rw` | 0.44 |
+| `mirror` | by the number of elements moved, below |
+| `langevin` | 0.574 |
+| `barker` (the proposal) | 0.4 |
+| `hmc`, `nuts`, `hug` | 0.8 |
+| `hop` | $0.4 \times 2\Phi(-\kappa/2)$, with $\kappa$ the proposal's own `kappa` and $\Phi$ the normal distribution function |
+
+For `mirror` the default is interpolated between these values, and is 0.23 beyond 100 elements:
+
+| Elements | 1 | 2 | 3 | 5 | 10 | 20 | 50 | 100 |
+|---|---|---|---|---|---|---|---|---|
+| Rate | 0.50 | 0.42 | 0.36 | 0.33 | 0.26 | 0.25 | 0.23 | 0.23 |
+
+For `hug`, a path that turns more than a right angle round the contour between bounces, on average, counts as rejected in every adaptor that aims for an acceptance rate. Such a path comes back towards its start if it goes on, however likely it is to be accepted.
+
+**Advice.** The default 0.234 is right for many parameters. For a random walk on a single number, `target = 0.44` is better. The cost of `refresh` is a decomposition of the covariance, which grows as $d^3$: raise it when many elements are moved and the likelihood is cheap. The estimates themselves, and the scale, are updated at every iteration whatever `refresh` is.
+
+### Averaging: `averaged` {#averaging}
+
+With `averaged`, the recursion runs as before, but the proposal uses the average of the values so far, $\bar\vartheta_n = \frac{1}{n+1}\sum_{i=0}^{n} \vartheta_i$ [@polyak1992acceleration]. Scales are averaged as logarithms. The average is much less noisy than the values themselves, and converges at the best rate when $\kappa$ is below 1.
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = scaled_am(averaged))
+```
+
+**Advice.** Use it for runs of more than a few thousand iterations. In short ones the early values are still in the average, and the acceptance rate can be a little off its target. The output then gives the averages, which are what the proposal uses.
+
+### When to stop: `until` {#adaptation-until}
+
+`until` stops the adaptation once a criterion holds. The proposal then stays as it is (at the averages, with `averaged`), and from there on the chain is an ordinary Markov chain.
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = scaled_am(until = iterations(2000)))
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = scaled_am(until = any(iterations(5000), stable(0.02, 200))))
+```
+
+| Criterion | Stops when | Defaults |
+|---|---|---|
+| `iterations(n)` | `n` adaptation steps have been made | `n` is required |
+| `stable(tolerance, window, watch, change)` | the watched quantities have stayed within `tolerance` of their present values over the last `window` steps | `tolerance = 0.01`, `window = 100`, `watch = default`, `change = relative` |
+| `acceptance(tolerance, window)` | the mean acceptance probability over the last `window` steps is within `tolerance` of the target | `tolerance = 0.05`, `window = 100` |
+| `all(c1, c2, ...)`, `any(c1, c2, ...)` | all, or any, of the criteria inside hold | |
+
+For `stable`, `change` is `relative` (the change divided by the present value) or `absolute`. `watch` is one of these, or a list such as `[scale, mean]`:
+
+| `watch =` | What is watched |
+|---|---|
+| `default` | whatever the adaptor learns: the scale, the scales of the components, the covariance |
+| `scale` | the scale |
+| `component_scales` | the scales of the elements or directions |
+| `covariance` | two summaries: the geometric mean of its eigenvalues, and its mean variance |
+| `covariance_elements` | every element of the covariance |
+| `mean` | the running mean |
+
+**Which criteria suit which adaptor.** `stable` and `acceptance` need an adaptor that has quantities to watch and a target rate. They are for `scaled_am`, `scale`, `componentwise_am`, `pc_am`, `online_pc_am` and `dual_averaging`. `am` and `rb_am` have no target, so take `stable` but not `acceptance`; so does `spsa`. For `acceptance_rate`, `score_fit` and `adam(cpp::f)`, use `iterations(n)`. `precondition`, `control_variate` and `dual_averaging` with a mass must know the length of the warm-up in advance, so need `iterations(n)` by itself.
+
+**Output.** `load_mcmc_adaptation()` gives the step at which the adaptation stopped, in the value whose name ends in `adaptation_stopped_at` (0 if it did not). With a list of adaptors there is one for each that has `until`, such as `x.scale.adaptation_stopped_at`.
+
+**Refuses.** `until` with a function given alone (`adapt = cpp::f` has no place for it) and with `averaged(cpp::f)`. `dual_averaging` without `until`. `stable` with `acceptance_rate`, `score_fit` or `adam(cpp::f)`, which have nothing to watch.
+
+**Advice.** `iterations(n)` is the simplest, with `burn_in = n` in the call. With a falling gain the values keep moving by about the size of the gain, so a small tolerance can take very long to hold: put `any(iterations(n), ...)` around it.
+
+### Several adaptors on one move {#several-adaptors}
+
+`adapt = [a, b, ...]` runs each adaptor after every iteration, in order. Each has its own `until`.
+
+```
+move m = metropolis_hastings(langevin([beta, sigma], diag(3), 0.1), transform = auto,
+                             adapt = [scale(), precondition(until = iterations(1000))])
+```
+
+**Refuses.** Your own functions in a list: `adapt = cpp::f` goes alone. The same syntax works for `smc_adapt`, where each acts on what the one before has set.
+
+### Moves on part of the parameters {#conditional-adaptation}
+
+A move that changes `beta` while `sigma` is held explores the distribution of `beta` *given* `sigma`. When the two are correlated, that is narrower than the distribution of `beta` alone. So the adaptors that learn a covariance follow the mean and covariance of all the parameters, and use the conditional covariance
+
+$$\Sigma_{x \mid r} = \Sigma_{xx} - \Sigma_{xr} \Sigma_{rr}^{-1} \Sigma_{rx}$$
+
+for the moved variable $x$ given the rest $r$. For `mirror`, the centre is the conditional mean at the current $r$. You need do nothing.
+
+This is computed every $D$ iterations by default, with $D$ the number of parameters in the model; `refresh` changes it. While the estimate is singular, early in a chain, it is shrunk towards its diagonal [@ledoit2004well; @schafer2005shrinkage]. The output has both the covariance of the moved variable and the one used, `conditional_covariance[i,j]`.
+
+## Adaptors for MCMC {#mcmc-adaptors}
+
+In this section, $\alpha_{i+1}$ is the acceptance probability of the proposal, $\bar\alpha^*$ is `target`, and the proposal's covariance is $\lambda\Sigma$. The mean and covariance are learnt by
+
+$$\mu_{i+1} = \mu_i + \gamma_{i+1}(\theta_{i+1} - \mu_i), \qquad \Sigma_{i+1} = \Sigma_i + \gamma_{i+1}\left[(\theta_{i+1} - \mu_i)(\theta_{i+1} - \mu_i)^\top - \Sigma_i\right]$$
+
+starting from the first state and the covariance written in the proposal. With a `transform`, everything is on the transformed scale. `norm_rw` on a vector starts with independent steps, then uses the whole covariance learnt.
+
+### `scaled_am`: the covariance and the scale {#scaled-am}
+
+Adaptive Metropolis with global scaling [@andrieu2008tutorial, Algorithm 4]. It learns $\mu$ and $\Sigma$ as above, and the scale from the acceptance rate:
+
+$$\log\lambda_{i+1} = \log\lambda_i + \gamma_{i+1}(\alpha_{i+1} - \bar\alpha^*)$$
+
+**Kind.** For `norm_rw`, `mvnorm_rw`, `mirror`, `hmc`, `nuts`, `hug` and `hop`. For `hmc`, `nuts` and `hug`, $\Sigma$ is the inverse mass matrix and $\lambda$ is the square of the step. For `hop`, they are `cov` and the square of `lambda`. For `mirror`, the centre follows $\mu$ too.
+
+**Syntax.** `scaled_am(target, kappa = 0.6, C = 1, refresh = 0, averaged)`, with `gain = venter(...)` and `until` by name. Section \@ref(adaptor-arguments) describes the arguments.
+
+**Refuses.** `langevin` and `barker`: use `scale`. Metrics that depend on the position.
+
+**Example.**
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = scaled_am(averaged))
+```
+
+**Advice.** The first choice for a random walk. Learning the scale as well as the covariance matters most at the start: with a poor scale the chain hardly moves, and then learns little about the covariance.
+
+**See also.** `scale`, `am`; `dual_averaging` for `nuts` and `hmc`.
+
+### `am` and `rb_am`: the covariance alone {#am}
+
+`am` is the adaptive Metropolis algorithm of @haario2001adaptive [@andrieu2008tutorial, Algorithm 2]. It learns $\mu$ and $\Sigma$ and fixes the scale of a random walk at $\lambda = 2.38^2/d$, with $d$ the number of elements moved.
+
+`rb_am` [@andrieu2008tutorial, Algorithm 3] also learns from rejected proposals. Each update is averaged over the decision to accept or reject: the proposed point counts with weight $\alpha_{i+1}$, and the current one with $1 - \alpha_{i+1}$.
+
+**Kind.** For `norm_rw`, `mvnorm_rw`, `mirror`, `hmc`, `nuts`, `hug` and `hop`. `am` also learns the speeds of `zig_zag`, `bps`, `boomerang` and `local_bps` (their `mass`), and the centre of `boomerang`.
+
+**Syntax.** `am(kappa = 0.6, C = 1, refresh = 0, averaged)`, and the same for `rb_am`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `kappa`, `C`, `refresh`, `averaged`, `until` | | | section \@ref(adaptor-arguments) |
+| `random_walk_step` | `true` or `false` | `false` | for `hmc`, `nuts` and `hug`: set the step to $2.38/\sqrt{d}$ at the first update. That is a rule for random walks, kept so that old files give the same results |
+
+**Refuses.** `target`, since the scale is not learnt. `random_walk_step` with other proposals. `until = acceptance(...)`.
+
+**Example.**
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), adapt = am())
+```
+
+**Advice.** For a random walk, prefer `scaled_am`, which recovers better from a poor start. With `hmc`, `nuts` and `hug`, `am` and `rb_am` keep the step that you wrote for the whole run, and a warning says so. That step must then suit the *learnt* covariance, with which the parameters are roughly on a unit scale. To adapt the step too, use `dual_averaging` or `scaled_am`. For `mirror` and `hop`, the scale written in the proposal is also kept.
+
+### `scale`: the scale alone {#adapt-scale}
+
+The rule of `scaled_am` for $\lambda$, with the covariance kept as written.
+
+**Kind.** For `norm_rw`, `mvnorm_rw`, `mirror`, `langevin`, `barker`, `hmc`, `nuts`, `hug` and `hop`, and the only adaptor for moves on elements (section \@ref(element-moves)), where each element gets its own step.
+
+**Syntax.** `scale(target, kappa = 0.6, C = 1, averaged)`, with `gain = venter(...)` and `until` by name. Section \@ref(adaptor-arguments) describes the arguments.
+
+**Example.**
+
+```
+move m_sigma = metropolis(norm_rw(sigma, 0.2), transform = auto, adapt = scale(target = 0.44))
+```
+
+In a model with a vector `theta` of `J` elements:
+
+```
+for (j in 1:J) move m = metropolis(norm_rw(theta[j], 1), adapt = scale(until = iterations(1000)))
+```
+
+**Advice.** Use it for a single parameter, for `langevin` and `barker`, or when you already have a good covariance. For `hmc` and `nuts` it adapts the step throughout the run, where `dual_averaging` fixes it after a warm-up.
+
+### Venter's gain: `gain = venter()` {#venter}
+
+The rule for the scale converges fastest when its gain is $1/(k\,|h'|)$, where $h'$ is the slope of the acceptance rate as $\log\lambda$ changes [@venter1967extension]. That slope is not known. `venter()` estimates it from the chain:
+
+- the iterations come in pairs, one with $\log\lambda$ raised by $c_k$ and one with it lowered by $c_k$, where $c_k = c\,(k+1)^{-\text{decay}}$ for the $k$th pair, counted from 0;
+- the difference in acceptance probability, divided by $2c_k$, estimates the slope;
+- the running mean of these, or `floor` if that is larger, divides the gain.
+
+**Kind.** A value of `gain`, for `scale` (on elements too), `scaled_am` and `acceptance_rate`.
+
+**Syntax.** `gain = venter(c = 0.2, floor = 0.05, decay = 0.101)`, with its settings by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `c` | number above 0 | 0.2 | the size of the first perturbation of $\log\lambda$ |
+| `floor` | number above 0 | 0.05 | the smallest slope used |
+| `decay` | number, 0 or more | 0.101 | how fast the perturbation shrinks |
+
+**Refuses.** Other adaptors.
+
+**Example.**
+
+```
+move m_sigma = metropolis(norm_rw(sigma, 0.2), transform = auto, adapt = scale(target = 0.44, gain = venter()))
+```
+
+**Advice.** Leave `kappa` alone: it becomes 1, which is what this method needs. The target is not evaluated any more often. After `until`, the scale is used without the perturbation.
+
+### `componentwise_am`: a scale for each element {#componentwise-am}
+
+Each element $k$ has its own scale, updated only when that element is moved [@andrieu2008tutorial, Algorithm 5]:
+
+$$\log\lambda^{(k)}_{i+1} = \log\lambda^{(k)}_i + \gamma_{i+1}(\alpha_{i+1} - \bar\alpha^*)$$
+
+**Kind.** For the proposal `componentwise_rw` only. $\Sigma$ is learnt too, and the proposal uses its diagonal.
+
+**Syntax.** `componentwise_am(target = 0.44, kappa = 0.6, C = 1, refresh = 0, averaged)`, with `until` by name. Section \@ref(adaptor-arguments) describes the arguments.
+
+**Example.**
+
+```
+move m_beta = metropolis(componentwise_rw(beta, diag(2)), adapt = componentwise_am())
+```
+
+**Advice.** Suits elements with very different scales, and poor starting values. For strongly correlated elements use `pc_am` or `scaled_am`.
+
+### `pc_am` and `online_pc_am`: principal directions {#pc-am}
+
+Learn the principal directions of the covariance, the variance along each, and a scale for each, updated when that direction is used [@andrieu2008tutorial, Algorithm 8].
+
+**Kind.** For the proposal `pc_rw` only.
+
+**Syntax.** `pc_am(target = 0.44, kappa = 0.6, C = 1, refresh = 0, averaged)`, and the same for `online_pc_am`; `until` by name. Section \@ref(adaptor-arguments) describes the arguments.
+
+| Adaptor | How it finds the directions | `refresh = 0` means |
+|---|---|---|
+| `pc_am` | the eigenvectors of $\Sigma$ | every $d$ iterations |
+| `online_pc_am` | one step of a recursion that converges to them, with no decomposition | every iteration |
+
+For a move on part of the parameters, 0 means every $D$ iterations for both, with $D$ the number of parameters in the model.
+
+**Example.**
+
+```
+move m_beta = metropolis(pc_rw(beta, diag(2)), adapt = pc_am())
+```
+
+**Advice.** Start with `pc_am`. `online_pc_am` saves time when the vector is so long that finding its eigenvectors is slow.
+
+### `dual_averaging`: the step and mass of `nuts` and `hmc` {#dual-averaging}
+
+Adapts the step over a warm-up, then fixes it [@hoffman2014no]. With `mass` it learns the inverse mass matrix as well, as Stan does. This is the adaptor to use with `nuts`.
+
+**Kind.** For `nuts`, `hmc` and `hug`.
+
+**Syntax.** `dual_averaging(until, mass = none, target = 0.8, gamma = 0.05, t0 = 10, kappa = 0.75, find_step = true)`, all by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `until` | a criterion | required | the end of the warm-up (section \@ref(adaptation-until)) |
+| `mass` | `none`, `diagonal` or `dense` | `none` | also learn the inverse mass matrix: only its diagonal, or all of it. Needs `until = iterations(n)` |
+| `target` | number between 0 and 1 | 0.8 | the acceptance statistic to aim for |
+| `find_step` | `true` or `false` | `true` | first double or halve the step you wrote until one leapfrog step is accepted about half the time; `false` starts from the step as written |
+| `gamma` | number above 0 | 0.05 | how strongly the step is held near its starting point |
+| `t0` | number, 0 or more | 10 | damps the first iterations |
+| `kappa` | number between 0 and 1 | 0.75 | how fast early steps are forgotten in the average. Not the `kappa` of the other adaptors |
+
+**The windows.** With `mass`, the warm-up is divided as Stan divides it. The first 75 iterations adapt the step only. Windows of 25, 50, 100, ... iterations follow; after each, the inverse mass is set to the covariance of the chain over that window (shrunk slightly) and the step is found again. The last 50 iterations adapt the step for the final mass. When the warm-up is shorter than 150, the three parts are 15%, 75% and 10% of it.
+
+**Refuses.** A missing `until`: the step keeps moving until it is fixed at its average. `mass` with any criterion but `iterations(n)`, or with a metric that depends on the position. `hmc` with `chances` or `sampling = multinomial`.
+
+**Output.** `load_mcmc_adaptation()` gives the step and its average, `beta.step` and `beta.step_average` for a move on `beta`. In `final` it also gives the learnt inverse mass: its diagonal, or its upper triangle for `dense`.
+
+**Example.**
+
+```
+move m = nuts([beta, sigma], step = 0.1,
+              adapt = dual_averaging(until = iterations(1000), mass = diagonal))
+```
+
+**Advice.** Nearly always give `mass = diagonal`: when the parameters have different scales it matters far more than the step. Use `dense` when they are also strongly correlated and not too many. Discard the warm-up. If paths diverge after it, raise `target` to 0.95. To adapt the step throughout the run instead, use `scale()`.
+
+### `score_fit`: the masses of a hierarchical metric {#score-fit}
+
+Learns the coefficients `phi` of `metric = hierarchical(...)` (section \@ref(metrics)), one set for each lower element, starting from the values written there [@kailas2026hierarchical]. It uses the *score*, the gradient of the log posterior: given the upper variables, each element's score has mean 0, and its variance is the mass wanted. The upper variables' masses are learnt in the same way, and the step from the acceptance rate.
+
+**Kind.** For `nuts`, `hmc`, and `langevin` in `metropolis_hastings`, each with `metric = hierarchical(...)`. It can be given to `adapt`, or to `smc_adapt`, where it fits the masses to the weighted particles before each step's moves, starting from the last fit.
+
+**Syntax.** `score_fit()`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | `true` or `false` | `true` | also adapt the step |
+| `target`, `kappa`, `C` | | section \@ref(adaptor-arguments) | for the step |
+| `step_rule` | `scale` or `kesten` | `scale` | how the step is adapted. `kesten` is the rule of the paper, for `nuts` only |
+| `step_floor` | number between 0 and 1 | 0.01 | the step is never below this fraction of its first value |
+| `upper` | `true` or `false` | `true` | also learn the upper variables' masses |
+| `precondition` | `true` or `false` | `true` | divide each update by the running second moments of the features, so that a feature with large values does not overshoot |
+| `centre` | `true` or `false` | `false` | subtract the running mean of the score, as in the paper |
+| `clip` | `true` or `false` | `true` | limit the length of the score to a running quantile of it |
+| `quantile` | number between 0 and 1 | 0.9 | that quantile |
+| `n0` | number, 0 or more | 5 | $n_0$ in the gain $(k + n_0)^{-r}$ |
+| `rate` | number between 0.5 and 1 | 0.75 | $r$ in that gain |
+| `passes` | whole number, 1 or more | 3 | `smc_adapt` only: how many times it goes through the particles |
+
+**Refuses.** Proposals without `metric = hierarchical(...)`. `langevin` in `unadjusted`. `step_rule = kesten` with `hmc` or `langevin`. In SMC: waste-free runs and `rounds`.
+
+**Output.** `load_mcmc_adaptation()` gives the fitted `phi`, and the square of the step as the value whose name ends in `.scale`.
+
+**Example.** For a funnel, in a model with parameters `v` and `x`:
+
+```
+move m = nuts([v, x], step = 0.2, adapt = score_fit(),
+              metric = hierarchical(upper = [v], lower = [x], features = [1, v]))
+```
+
+**Advice.** Use it with `nuts` rather than `hmc`: a fixed number of steps can lose the chain while the metric is still poor. Keep `precondition = true` and `centre = false`, which are safer on chains that mix slowly. In SMC it does not adapt the step, so pair it with `esjd`: `smc_adapt = [score_fit(), esjd(step = [0.05, 1])]`.
+
+### `precondition`: a mass for Langevin moves {#precondition}
+
+Learns how large each parameter's steps should be over a warm-up, then fixes it. One step size then suits parameters on very different scales.
+
+$$M_i = \frac{\mathrm{Var}(x_i)}{-\mathrm{Cov}(x_i, g_i)}$$
+
+Here $x$ are the points and $g$ the gradients in the second half of the warm-up. Once the chain has mixed, $\mathrm{Cov}(x_i, g_i) = -1$ and this is the posterior variance. Before that it is the local curvature, which is what a chain that has hardly moved can know.
+
+**Kind.** For `langevin`, in `metropolis_hastings` or `unadjusted`, and for `adaptive_langevin`.
+
+**Syntax.** `precondition(until = iterations(n), source = gradients, dense = false, epsilon = 1e-12)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `until` | `iterations(n)` | required | the length of the warm-up |
+| `source` | `gradients` or `draws` | `gradients` | the formula above, or simply the variances of the draws, as Stan uses. The variances are too small until the chain has mixed |
+| `dense` | `true` or `false` | `false` | learn a full matrix, for correlated parameters. Where the result is not positive definite, the diagonal is used |
+| `epsilon` | number above 0 | `1e-12` | the smallest value that an element of the mass may take |
+
+**Refuses.** `sghmc`: use `adaptive_langevin`. Any other `until`. Metrics that depend on the position.
+
+**Output.** `load_mcmc_adaptation()$final` gives the mass.
+
+**Example.**
+
+```
+move m = metropolis_hastings(langevin([beta, sigma], diag(3), 0.5), transform = auto,
+                             adapt = precondition(until = iterations(1000)))
+```
+
+**Advice.** The mass is then near the posterior's variances, so give a `scale` or `step` of about 0.5, or adapt the scale too: `adapt = [scale(), precondition(until = iterations(1000))]`. An element that did not move at all in the warm-up keeps the mass that it had. With minibatches, combine it with `control_variate`.
+
+### `control_variate`: less noisy minibatches {#control-variate}
+
+For moves that estimate the gradient from part of the data (section \@ref(minibatches)). The gradient of each likelihood is computed once, in full, at a point near the centre of the posterior. From then on, only the *difference* from it is estimated from the minibatch [@baker2019control]. The estimate stays unbiased, and near the centre it is far less noisy.
+
+**Kind.** For `langevin` (in `unadjusted`), `adaptive_langevin`, `zig_zag`, `bps` and `boomerang`, each with `subsample = m`.
+
+**Syntax.** `control_variate(until = iterations(n))` or `control_variate(centre = start)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `centre` | `mean` or `start` | `mean` | the centre: the mean of the chain over the second half of the warm-up, or the chain's starting point |
+| `until` | `iterations(n)` | required with `mean` | the length of the warm-up |
+
+**Refuses.** Moves without `subsample`. `sghmc`: use `adaptive_langevin`. `until` with `centre = start`, which has no warm-up.
+
+**Example.**
+
+```
+move m = unadjusted(langevin([beta, sigma], diag(3), 0.001, subsample = 2), transform = auto,
+                    adapt = control_variate(until = iterations(1000)))
+```
+
+**Advice.** With many data, find the centre first with an optimiser, and start there. In a file with a section `find` holding `move m = sgd(theta, rate = 0.0005, decay = 0.6, subsample = 50)`, and a section `sample` whose move has `adapt = control_variate(centre = start)`:
+
+```{r,eval=FALSE}
+m = maximise(recipe, algorithm = "find", initial_values = list(list(theta = 5)))
+MCMC(recipe, algorithm = "sample", results_name = "sample", initial_values = m$average)
+```
+
+Use `average`, not `optimum`, because the last point of a noisy path is itself noisy. `adapt = [control_variate(centre = start), precondition(until = iterations(1000))]` learns a mass as well.
+
+### `spsa`: tune for the distance moved {#spsa-adaptor}
+
+Tunes settings of the proposal so that the chain moves as far as possible for its cost. It maximises the logarithm of the expected squared jump per unit of cost,
+
+$$\frac{\alpha\,\|y - x\|^2_D}{\text{cost}}$$
+
+where $y$ is the proposed point, $\alpha$ its acceptance probability, and $D$ the inverse of the chain's running variances. The cost is the number of leapfrog steps for `hmc`, and 1 for random walks and `langevin`. There is no acceptance rate to choose, so it can tune the step *and* the number of steps of `hmc`.
+
+The method is simultaneous perturbation [@spall1992multivariate]. The chain runs `repeats` iterations with the settings raised a little in random directions, then `repeats` with them lowered, and moves the settings towards the better side. The target is not evaluated any more often.
+
+**Kind.** For `norm_rw`, `mvnorm_rw`, `componentwise_rw`, `pc_rw`, `langevin` (in `metropolis_hastings`), `hmc`, `nuts`, `hug` and `hop`.
+
+**Syntax.** `spsa()`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `settings` | a name or a list | `scale`, or `step` for `hmc`, `nuts` and `hug` | what is tuned. `scale` multiplies the size of the step of a random walk or `langevin`. `[step, steps]` is for `hmc` |
+| `repeats` | whole number, 1 or more | 10 | the iterations averaged in each measurement |
+| `measurements` | 1 or 2 | 2 | 1 uses only the raised settings [@spall1997one] |
+| `rate`, `offset`, `decay` | numbers | 0.05, 0, 0.602 | the gain of the $k$th update, $\text{rate}\,(k + 1 + \text{offset})^{-\text{decay}}$. `decay` is above 0.5 and at most 1 |
+| `c`, `c_decay` | numbers | 0.1, 0.101 | the size of the perturbation of the logarithms, $c\,(k+1)^{-\text{c\_decay}}$ |
+| `criterion` | `jump` | `jump` | what is maximised; there is no other choice |
+
+**Refuses.** `barker`, `mirror` and other proposals. `scale` for `hmc` and `nuts`; `step` for random walks. The same setting twice.
+
+**Output.** `load_mcmc_adaptation()` gives the tuned values, named `beta.scale`, `beta.step` and `beta.steps` for a move on `beta`.
+
+**Example.**
+
+```
+move m = metropolis_hastings(hmc([beta, sigma], step = 0.05, steps = 5),
+                             adapt = spsa(settings = [step, steps], until = iterations(2000)))
+```
+
+**Advice.** The best setting is often flat, so do not expect the same value from two runs. It does not learn a covariance; if you need one, use `scaled_am` or `dual_averaging`. Each update changes the logarithm of a setting by at most 0.5, so give a long enough run when the start is far off.
+
+### `acceptance_rate`: a constant of your own proposal {#acceptance-rate}
+
+Adapts a named, positive constant $\vartheta$ that your proposal reads, such as a standard deviation, to reach an acceptance rate:
+
+$$\log\vartheta_{i+1} = \log\vartheta_i + \gamma_{i+1}(\alpha_{i+1} - \bar\alpha^*)$$
+
+**Kind.** For proposals written as functions that take `proposal_parameters` (section \@ref(user-proposals)), in `metropolis` and `metropolis_hastings`.
+
+**Syntax.** `acceptance_rate(parameter, target = 0.234, kappa = 0.6, C = 1, averaged)`, with `gain = venter(...)` and `until` by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `parameter` | name | required | the constant to adapt. Its value in the file, or in `constants`, is the starting point |
+| the others | | | section \@ref(adaptor-arguments) |
+
+**Refuses.** Built-in proposals. A constant with no value, or with one that is not positive. `until = acceptance(...)`.
+
+**Example.** With the function `cpp::step` and the constant `sd` of section \@ref(user-proposals):
+
+```
+move m_sigma = metropolis(cpp::step, adapt = acceptance_rate(sd, 0.44))
+```
+
+### Your own rule: `cpp::f`, `averaged` and `adam` {#adapt-function}
+
+You can write the function $H$ of the recursion in section \@ref(adaptation-mcmc) yourself, and adapt any constants that your proposal reads.
+
+**Kind.** For proposals written as functions that take `proposal_parameters`, in `metropolis` and `metropolis_hastings`.
+
+**Syntax.**
+
+| Write | Meaning |
+|---|---|
+| `adapt = cpp::f` | $\vartheta_{i+1} = \vartheta_i + \gamma_{i+1} H$, with $\gamma_n = (n + 1)^{-0.6}$ |
+| `adapt = averaged(cpp::f)` | the same, with the proposal using the averages (section \@ref(averaging)) |
+| `adapt = adam(cpp::f, rate = 0.01, ...)` | $H$ is first scaled by Adam's rule [@kingma2015adam], for elements of very different sizes |
+
+The function returns $H$ as a `Parameters` object. Every constant named in it is updated. The function must be in C++, with these arguments:
+
+```
+cpp {
+Parameters adapt_sd(const Parameters &proposal_parameters,   // the constants now
+                    const Parameters &parameters,            // the current state
+                    const Parameters &proposed_parameters,   // the proposed state
+                    const Parameters &new_parameters,        // the next state: one of the two
+                    double acceptance_probability)
+{
+  return Parameters("sd", proposal_parameters["sd"][0] * (acceptance_probability - 0.44));
+}
+}
+```
+
+```
+move m_sigma = metropolis(cpp::step, adapt = cpp::adapt_sd)
+```
+
+**Options of `adam`**, all by name:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `rate`, `decay` | numbers | 0.01, 0.6 | the gain, $\text{rate}\,(n + 1)^{-\text{decay}}$. `rate` is above 0; `decay` is above 0.5 and at most 1 |
+| `beta1`, `beta2` | numbers from 0, below 1 | 0.9, 0.999 | how slowly the running averages of $H$ and of $H^2$ forget |
+| `epsilon` | number above 0 | `1e-8` | avoids division by zero |
+| `averaged` | `true` or `false` | `false` | let the proposal use the averages |
+| `until` | a criterion | none | when to stop; use `iterations(n)` |
+
+**Refuses.** A returned name that is not a constant of the proposal, or one of the wrong size. Built-in adaptors inside `adam` or `averaged`: for those, write the flag, `scaled_am(averaged)`. `until` with `cpp::f` alone or with `averaged(cpp::f)`.
+
+**Advice.** The update is on the constant's own scale, so multiply by its current value, as here, to keep a positive constant from crossing zero. If all you want is an acceptance rate, `acceptance_rate` does it for you.
+
+## Adaptation from the SMC particles {#smc-adaptor}
+
+In SMC, the particles themselves show the shape of the current target. `smc_adapt` sets each move's proposal from them before the particles are moved. The proposal is then fixed during the moves. So, unlike `adapt`, it works with parallel runs, and `gaussian` works with waste-free SMC (section \@ref(waste-free-smc)) too.
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), smc_adapt = gaussian(2.38))
+```
+
+**Several adaptors.** `smc_adapt = [gaussian(), esjd(scale = [0.1, 3])]` applies them in order: here the covariance is set from the particles, then each particle's multiplier acts on it.
+
+**Refuses.** Proposals written as functions.
+
+**With a kernel.** The `kernel` of `SMC_marginal`, or of `SMC` with backward weighting (section \@ref(smc-weighting)), takes `smc_adapt = gaussian(...)`. The adaptors that score moves, `esjd` and `pretune`, are for `SMC_with_MCMC` only.
+
+**Advice.** Since the settings at each step depend on the particles, the evidence estimate has a small bias, which vanishes as the number of particles grows. If you need an unbiased estimate, see section \@ref(smc-rounds). There, `gaussian` may be used, but not `esjd`, `pretune`, `score_fit` or subspaces.
+
+### `gaussian`: the particles' covariance {#smc-gaussian}
+
+Sets the covariance of the proposal to the weighted covariance $\hat\Sigma$ of the particles. A standard choice for a random walk is $\frac{2.38^2}{d}\hat\Sigma$, with $d$ the number of elements moved, which is `gaussian(2.38)`.
+
+**Kind.** For `norm_rw`, `mvnorm_rw`, `componentwise_rw`, `pc_rw`, `mirror`, `langevin`, `barker`, `hmc`, `nuts`, `hug`, `hop`, `adaptive_langevin` and `sghmc`; for `norm` and `mvnorm` in `independent_mh`; and for moves on elements. What it sets depends on the proposal:
+
+| Proposal | What is set |
+|---|---|
+| all of them | the covariance; for `hmc`, `nuts`, `hug` and the moves with momentum, the inverse mass |
+| `mirror`, `norm`, `mvnorm` | also the centre or mean, to the particles' weighted mean |
+| `pc_rw` | also the directions, to the eigenvectors of $\hat\Sigma$ |
+| elements in a loop | each element's step, to `c` times its standard deviation given all the other parameters |
+
+**Syntax.** `gaussian()`, `gaussian(c)` or `gaussian(step_scale = s)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `c` | number above 0 | none: the scale is kept as written (2.38 for elements) | set the scale to $c^2/d$, or to $c^2$ for `componentwise_rw` and `pc_rw`. For `hmc`, `nuts` and `hug` this makes the step $c/\sqrt{d}$ |
+| `step_scale` | number above 0 | none | `hmc` and `nuts` only: set the step to $s\,d^{-1/4}$, the right way for it to shrink with the number of parameters |
+
+For a move on part of the parameters, the covariance is the conditional one, as in section \@ref(conditional-adaptation). A covariance that is not positive definite, as with fewer particles than parameters, is shrunk towards its diagonal. Parameters that have the same value in every particle are left out. If the covariance still cannot be used, the proposal keeps the one that it had.
+
+**Refuses.** Both `c` and `step_scale`. `step_scale` with other proposals. `c` with `hop`: tune its size with `esjd(scale = ...)`. `pcn_mala`, whose covariance belongs to its reference: use `esjd(delta = ...)`. Metrics that depend on the position, except that `gaussian(c)` sets the scale of `langevin`.
+
+**Example.**
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), smc_adapt = gaussian(2.38))
+move m_beta = independent_mh(mvnorm(beta, [0, 0], diag(2)), smc_adapt = gaussian())
+move m = metropolis_hastings(hmc([beta, sigma], step = 0.2, steps = 5, jitter = 0.3), smc_adapt = gaussian(step_scale = 1.2))
+```
+
+**Advice.** Use `gaussian(2.38)` for every random walk in SMC. For `hmc` and `nuts`, a `step_scale` of 1 to 1.5 is a good start.
+
+*A caution for `hmc`.* With this mass, a target close to normal has paths that come back after a length of about $2\pi$ (the length is `step` times `steps`). When the length is close to $\pi$, every particle is sent to nearly its mirror image. The particles then hardly mix, their spread becomes too small, and the evidence is overestimated. Give `jitter` between 0.2 and 0.5, or choose `steps` so that the length is not near a multiple of $\pi$. `nuts` has no fixed length, so is not affected.
+
+### `esjd`: tune from how far the particles jump {#esjd}
+
+The best size of a step depends on the target's shape, not only on its spread. `esjd` learns it from the moves themselves [@fearnhead2013adaptive; @buchholz2021adaptive]. Each particle moves with its own value of the setting, and each value is scored by the expected squared jump that it gave:
+
+$$\Lambda = \text{the mean over the particle's chain of}\ \ \alpha(x, \tilde x)\,\|\tilde x - x\|^2_M$$
+
+Here $\tilde x$ is the proposed point, $\alpha$ its acceptance probability, and $M$ the inverse of the particles' variances. For `hmc` the score is divided by the number of leapfrog steps. For `nuts`, which has no single proposed point, it is the squared distance moved over the chain. Before the next moves, the values are drawn again in proportion to $a + \Lambda$ and changed slightly.
+
+**Kind.** What is tuned depends on the proposal. At least one range must be given.
+
+| Proposal | Range to give | What it is |
+|---|---|---|
+| `norm_rw`, `mvnorm_rw`, `langevin`, `hop`, `componentwise_rw`, `pc_rw`, elements in a loop | `scale = [lower, upper]` | a multiplier of the size of the step. Elements in a loop share one multiplier for each particle |
+| `hmc`, `hug` | `step = [lower, upper]`, and optionally `steps = [lower, upper]` | the size and the number of steps; without `steps`, the number is kept as written |
+| `nuts` | `step = [lower, upper]` | the size of the leapfrog steps |
+| `pcn` | `beta = [lower, upper]`, at most 1 | $\beta = \sqrt{1 - \rho^2}$ |
+| `pcn_mala` | `delta = [lower, upper]`, at most 2 | the step $\delta$ |
+| a move with `fresh = s.inactive` (section \@ref(smc-subspace)) | `fresh = [lower, upper]`, at most 1, alone or with `scale` | $\sqrt{1 - \rho^2}$, for the correlation $\rho$ between the fresh points and the current ones |
+
+**Syntax.** `esjd(scale = [lower, upper])` and so on, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| the ranges | two numbers above 0 | see above | the first values are drawn from the range. Later values may leave it. Equal ends fix the value |
+| `a` | number, 0 or more | 0 | the constant in the weights $a + \Lambda$; above 0, it keeps more variety |
+| `perturb` | number above 0 | 0.05 | the size of the random change: a value is multiplied by $e^{\text{perturb} \times Z}$ with $Z$ standard normal. A number of steps changes by $-1$, 0 or 1 |
+| `metric` | `"diagonal"` or `"full"` | `"diagonal"` | measure jumps with the particles' variances, or their covariance |
+| `initial` | `"uniform"` or `"log_uniform"` | `"uniform"` | how the first values of `beta`, `delta` and `fresh` are drawn. The other settings always start uniform |
+
+**Refuses.** `barker`, `mirror`, `unif_rw` on a whole variable, and independent proposals: use `gaussian()` where it applies. `sghmc` and `adaptive_langevin`: with no accept step, the largest jumps come from steps that are too large, so use `gaussian()`. A range that the proposal does not have. Waste-free SMC and `rounds`. Some models with estimated factors that cannot be moved in chunks; the message says so. Ensemble Kalman methods.
+
+**Output.** `load_smc_tuning()` gives the mean, standard deviation and quantiles of the values over the particles, for each step.
+
+**Example.**
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2)), smc_adapt = [gaussian(), esjd(scale = [0.1, 3])])
+move m = metropolis_hastings(hmc([beta, sigma], step = 0.1, steps = 5), smc_adapt = esjd(step = [0.01, 1], steps = [1, 20]))
+move m = nuts([beta, sigma], step = 0.1, smc_adapt = [gaussian(), esjd(step = [0.01, 1])])
+```
+
+**Advice.** Combine it with `gaussian()`, without `c`, so that one learns the shape and the other the size. Give wide ranges. For a random walk with the covariance set, the multiplier should settle near $2.38/\sqrt{d}$.
+
+### `pretune`: trial moves for `hmc` {#pretune}
+
+Tunes the step and the number of steps of `hmc` from trial moves [@buchholz2021adaptive]. Before each step's moves:
+
+1. Every particle makes a trial path, with a step drawn uniformly up to $\epsilon^\star$ and a number of steps drawn uniformly from 1 to $L_{\max}$. The trial moves are then thrown away.
+2. Each pair of settings is scored as in `esjd`, and the settings for the real moves are drawn in proportion to the scores.
+3. For next time, $\epsilon^\star$ is set by a median regression of the energy errors on the squared step, so that the predicted acceptance rate at $\epsilon^\star$ is `target`. $L_{\max}$ is raised or lowered if most of the chosen numbers of steps are high or low.
+
+**Kind.** For `hmc` in `metropolis_hastings`.
+
+**Syntax.** `pretune()`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `max_step` | number above 0 | twice the `step` of `hmc` | the first $\epsilon^\star$ |
+| `max_steps` | whole number, 1 or more | 100 | the first $L_{\max}$ |
+| `target` | number between 0 and 1 | 0.9 | the acceptance rate that sets $\epsilon^\star$ |
+| `metric` | `"diagonal"` or `"full"` | `"diagonal"` | as for `esjd` |
+| `steps_change` | whole number, 0 or more | 5 | how much $L_{\max}$ is raised or lowered at a time; 0 keeps it fixed |
+| `raise_share`, `raise_above` | numbers between 0 and 1 | 0.5, 0.8 | raise $L_{\max}$ when more than this share of the chosen numbers are above this fraction of it |
+| `lower_share`, `lower_below` | numbers between 0 and 1 | 0.9, 0.5 | lower it when more than this share are below this fraction of it |
+
+**Refuses.** `nuts` and `hug`: use `esjd(step = ...)`. Waste-free SMC and `rounds`.
+
+**Output.** `load_smc_tuning()`, with $\epsilon^\star$ and $L_{\max}$ as `step_max` and `steps_max`.
+
+**Example.**
+
+```
+move m = metropolis_hastings(hmc([beta, sigma], step = 0.1, steps = 5), smc_adapt = [gaussian(), pretune(max_steps = 50)])
+```
+
+**Advice.** It costs one extra path for each particle at each step. In return it adjusts at once when the best settings change quickly along the sequence of targets, where `esjd` lags one step behind.
+
+### `choose`: let the particles choose the proposal {#choose}
+
+Gives each particle one of several proposals [@fearnhead2013adaptive]. After the moves, each choice is scored by the expected squared jump divided by the proposal's cost. The choices are then drawn again in proportion to the scores, and each changes to another proposal with a small probability.
+
+**Kind.** A proposal, for `metropolis_hastings` in `SMC_with_MCMC`. Each particle uses its proposal for the whole of its move, so the targets are unchanged.
+
+**Syntax.** `choose([q1, q2, ...], cost, change = 0.1, smc_adapt)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| the proposals | list of two or more | required | built-in proposals that move the same variables |
+| `cost` | list of numbers above 0 | 1 for a random walk, 2 for `langevin` and `barker`, `steps` + 1 for `hmc` | the relative cost of each |
+| `change` | number from 0 to 1 | 0.1 | the probability of changing to another proposal |
+| `smc_adapt` | list, one for each proposal | none | an adaptor for each, or `none`. It learns only from the particles that used its proposal |
+
+**Refuses.** `MCMC`, where there are no particles to learn from. Moves of their own, such as `nuts` and `slice`. `adapt` and `smc_adapt` on the move itself: write `smc_adapt` inside `choose`. Fewer than two proposals.
+
+**With a transform.** `transform = ...` on the move is given to each proposal inside, so every one of them moves on the transformed scale. The choice between them compares their jumps on that scale too.
+
+**Output.** `load_smc_tuning()` gives the share of the particles using each proposal, as `kernel1.share` and so on. The column `tuner` tells the adaptors of one step apart.
+
+**Example.**
+
+```
+move m = metropolis_hastings(choose([mvnorm_rw([beta, sigma], diag(3)), hmc([beta, sigma], step = 0.1, steps = 10)],
+                                    smc_adapt = [esjd(scale = [0.1, 3]), none]), transform = auto)
+```
+
+**Advice.** The default costs count a gradient as much as a value. If yours is dearer or cheaper than that, give `cost`.
+
+## Moves on an active subspace {#smc-subspace}
+
+When the likelihood informs only a few directions of a long parameter vector $\theta$, it pays to move those directions and the others separately. The *active subspace* is spanned by the leading eigenvectors of
+
+$$\hat C = \sum_m w_m\, \nabla\log l(\theta_m)\, \nabla\log l(\theta_m)^\top$$
+
+the likelihood's gradients at the weighted particles [@constantine_accelerating_2016]. With $A$ the first $k$ eigenvectors and $B$ the others, the *active* coordinates are $a = A^\top(\theta - c)$ and the *inactive* ones are $B^\top(\theta - c)$, with $c$ the prior mean.
+
+This section is about a subspace declared in an algorithm section. To rewrite the *model* in these coordinates instead, or to look at the subspace from R, see section \@ref(active-subspaces).
+
+A complete algorithm, for a vector `theta` with a Gaussian prior, and `S0` a starting covariance for the active coordinates:
+
+```
+algorithm smc {
+  subspace s = active_subspace(theta, k = 0.9, estimate = adaptive)
+  move mi = metropolis_hastings(prior(theta, subspace = s.inactive))
+  move ma = metropolis(mvnorm_rw(theta, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))
+  sweep = deterministic(mi, ma)
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.01, 0.1, 0.3, 1])
+}
+```
+
+The inactive directions are drawn from the prior, and the active ones moved by a random walk. This is the sampler of @ripoli_sequential_2024.
+
+### `active_subspace`: declare a subspace {#subspace-declaration}
+
+**Kind.** A statement `subspace s = active_subspace(...)` of an algorithm section. It is for `SMC_with_MCMC`, and in a simpler form for `MCMC`. This is not the R function of the same name (section \@ref(active-subspaces)).
+
+**Syntax.** `subspace s = active_subspace(theta, k = 0.9, estimate = adaptive, draws)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `theta` | variable | required | the vector whose subspace it is |
+| `k` | see below | 0.9 | how many directions are active, always fewer than the length of `theta` |
+| `estimate` | `adaptive` or `prior` | `adaptive` | estimate the subspace again before each step's moves, or once, at the start |
+| `draws` | whole number, 1 or more | none | with `estimate = prior`: use this many draws from the prior, which must be Gaussian, instead of the initial particles |
+
+| `k =` | The number of active directions |
+|---|---|
+| a number between 0 and 1 | the smallest number whose eigenvalues hold that share of the sum, at most 50 |
+| a whole number | that number |
+| `[k1, ..., kT]` | a schedule of whole numbers, one for each target; the last is used for any further targets |
+| `ess(floor, ...)` | chosen at each step, by how well draws from the prior cover the inactive directions |
+
+**`k = ess(...)`** [@ripoli_sequential_2024]. For a number of particles, points are drawn from the prior of $\theta$ given the active coordinates, and weighted by the current target's likelihood. The smallest $k$ is used whose median effective sample size is at least `floor` of the draws.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `floor` (first argument) | number between 0 and 1 | 0.2 | the share of the draws that the median effective sample size must reach |
+| `particles` | whole number, 2 or more | 50 | how many particles are used |
+| `draws` | whole number, 2 or more | 100 | how many points for each |
+| `grid` | increasing whole numbers | 1 to 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, then these times 10, and so on | the values of $k$ tried |
+| `from` | `previous` or `1` | `previous` | start the search at the last step's $k$, or at 1 |
+
+Each $k$ tried costs `particles` times `draws` evaluations of the likelihood. If no $k$ reaches the floor, the largest is used, with a warning.
+
+**Refuses.** `k = ess(...)` without a Gaussian prior known when compiling. `draws` with `estimate = adaptive`. Subspaces in `SMC_marginal`, backward weighting, `unbiased_MCMC` and `rounds`. In `MCMC` the subspace is fixed before the chain starts, so it needs `estimate = prior`, `draws = n`, a Gaussian prior and a single `k` that is not `ess(...)`.
+
+**Output.** `load_smc_output()` gives each step's $k$ in the column `SubspaceK_s`, and for `ess` the median effective sample size in `SubspaceESS_s`.
+
+**Advice.** Leave `floor` at 0.2: a lower value can choose too few directions and bias the run, and a higher one costs more for little gain. To save the search in later runs, take the values of `SubspaceK_s` from a pilot run as the schedule. Each estimate of the subspace costs one gradient of the likelihood for each particle.
+
+### Moves on a block: `subspace` and `fresh` {#subspace-moves}
+
+`subspace = s.active` or `subspace = s.inactive`, as an argument of a built-in proposal, makes it move those coordinates only. Since the coordinates are a rotation of $\theta$, the move keeps the current target like any other.
+
+**Kind.** For any built-in proposal in `metropolis`, `metropolis_hastings` or `unadjusted`, and for `nuts`. The proposal's first argument is the subspace's variable.
+
+| Proposal | On a block |
+|---|---|
+| `mvnorm_rw`, `norm_rw`, `langevin`, `hmc`, ... | the covariance has the size of the block. `smc_adapt = gaussian(c)` sets it from the particles' coordinates, shrunk towards its diagonal with weight $k/(N + k)$ for $N$ particles. `esjd` applies too |
+| `prior(theta, subspace = ...)` | the block is drawn from the prior given the other block. Nothing to tune |
+| `pcn(theta, rho = r, subspace = ...)` | `pcn` with the prior given the other block as its reference. `rho` is given by name (0.5 if left out). `smc_adapt = esjd(beta = [lower, upper])` tunes it |
+| `pcn_mala(theta, delta = d, subspace = ...)` | the same with the gradient. `delta` is given by name |
+
+The last three take their mean and covariance from $\theta$'s prior, which must be a Gaussian known when compiling: `theta ~ mvnorm(m, S)`, or `for (j in 1:d) theta[j] ~ norm(m, s)`.
+
+**Fresh points.** When $\theta$ is integrated out by importance sampling and its points are kept as a variable `T` (`integrate theta with is(points = N, as = T)`, section \@ref(active-subspaces)), a subspace can be declared on `T`. A move of the active block can then also redraw the inactive part of every point:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `fresh` | `s.inactive` | none | after moving the active block, draw the inactive part of every point from the prior given the new active part |
+| `fresh_rho` | number from 0, below 1, or the name of a constant | 0 | make the new points correlated with the current ones, instead of new draws. `smc_adapt = esjd(fresh = [lower, upper])` tunes $\sqrt{1 - \rho^2}$ |
+
+```
+move ma = metropolis_hastings(mvnorm_rw(T, cov = S0, subspace = s.active, fresh = s.inactive), smc_adapt = gaussian(2.38))
+```
+
+**Refuses.** `transform`, and proposals of `independent_mh`. `mean` or `cov` for `pcn` and `pcn_mala`. `fresh` in `metropolis`, since the proposal is no longer symmetric; with `hmc`, `hug`, `pcn` or `pcn_mala`; and for a subspace of $\theta$ itself, where you move the other block with `prior(theta, subspace = s.inactive)`.
+
+**Advice.** Make sure that both blocks are moved. These moves stay cheap for thousands of parameters, because the inactive coordinates are never formed.
+
+### `low_rank`: a covariance from the subspace {#low-rank}
+
+Sets the covariance of a move on *all* of $\theta$ to
+
+$$M = A \hat S_a A^\top + B (B^\top \Sigma B) B^\top$$
+
+with $\hat S_a$ the particles' covariance in the active coordinates (shrunk towards its diagonal with weight $k/(N + k)$) and $\Sigma$ the prior covariance. The directions that the data inform are scaled by the particles, and the rest by the prior.
+
+**Kind.** For `langevin`, `mvnorm_rw`, `hmc` and `nuts` (as the inverse mass), in an SMC section that declares the subspace.
+
+**Syntax.** `low_rank(s, sd)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `s` | a subspace | required | declared in the same section |
+| `sd` | number above 0 | none: the prior's covariance is used | use $\text{sd}^2 (I - A A^\top)$ for the other directions |
+
+**Refuses.** A move of another variable than the subspace's. A `transform`. A prior that is not a Gaussian known when compiling, unless `sd` is given. Metrics that depend on the position.
+
+**Example.**
+
+```
+move m = metropolis_hastings(langevin(theta, diag(100), 0.1), smc_adapt = [low_rank(s), esjd(scale = [0.05, 2])])
+```
+
+**Advice.** With many parameters and few distinct particles, the covariance used by `gaussian()` is too small in many directions, and so the particles' spread becomes too small. This avoids that. It does not set the size of the step, so combine it with `esjd`.

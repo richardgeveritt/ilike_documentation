@@ -6,24 +6,50 @@ The ilike language is specific to this package, so its syntax should be taken fr
 
 ## The book, as single files
 
-- [llms-core.txt](https://richardgeveritt.github.io/ilike_documentation/llms-core.txt): the language, models and running inference: what is needed to write an ilike file
+- [llms-core.txt](https://richardgeveritt.github.io/ilike_documentation/llms-core.txt): what is needed to write an ilike file: the language, models and distributions, and the syntax of every algorithm, move and setting
 - [llms-full.txt](https://richardgeveritt.github.io/ilike_documentation/llms-full.txt): the whole book
 
 ## Chapters
 
-- [ilike files](https://richardgeveritt.github.io/ilike_documentation/ilike-files.html)
-- [Models](https://richardgeveritt.github.io/ilike_documentation/models.html)
-- [State-space models](https://richardgeveritt.github.io/ilike_documentation/ssm.html)
-- [Inference algorithms](https://richardgeveritt.github.io/ilike_documentation/inference.html)
+- [What ilike does](https://richardgeveritt.github.io/ilike_documentation/index.html)
+- [A first model](https://richardgeveritt.github.io/ilike_documentation/toy-example.html)
+- [How ilike works](https://richardgeveritt.github.io/ilike_documentation/how-ilike-works.html)
+- [Getting help](https://richardgeveritt.github.io/ilike_documentation/getting-help.html)
+- [About the tutorials](https://richardgeveritt.github.io/ilike_documentation/tutorials.html)
+- [A regression](https://richardgeveritt.github.io/ilike_documentation/tutorial-regression.html)
+- [Eight schools: gradients and hierarchical models](https://richardgeveritt.github.io/ilike_documentation/tutorial-schools.html)
+- [From MCMC to SMC](https://richardgeveritt.github.io/ilike_documentation/tutorial-smc.html)
+- [Importance sampling, and reusing a run](https://richardgeveritt.github.io/ilike_documentation/tutorial-is.html)
+- [Tracking an object](https://richardgeveritt.github.io/ilike_documentation/tutorial-tracking.html)
+- [Parameters of a state-space model](https://richardgeveritt.github.io/ilike_documentation/tutorial-pmmh.html)
+- [A simulator without a likelihood](https://richardgeveritt.github.io/ilike_documentation/tutorial-simulator.html)
+- [Evidence and model comparison](https://richardgeveritt.github.io/ilike_documentation/tutorial-evidence.html)
+- [Discrete unknowns](https://richardgeveritt.github.io/ilike_documentation/tutorial-discrete.html)
+- [How many components? Reversible jump](https://richardgeveritt.github.io/ilike_documentation/tutorial-rj.html)
+- [A smooth trend in counts](https://richardgeveritt.github.io/ilike_documentation/tutorial-field.html)
+- [Modes and maximum likelihood](https://richardgeveritt.github.io/ilike_documentation/tutorial-modes.html)
+- [An unknown normalising constant](https://richardgeveritt.github.io/ilike_documentation/tutorial-ising.html)
+- [Many observations](https://richardgeveritt.github.io/ilike_documentation/tutorial-big-data.html)
+- [A gallery of case studies](https://richardgeveritt.github.io/ilike_documentation/examples.html)
 - [Choosing an algorithm](https://richardgeveritt.github.io/ilike_documentation/choosing.html)
-- [Markov chain Monte Carlo](https://richardgeveritt.github.io/ilike_documentation/mcmc.html)
-- [Importance sampling and sequential Monte Carlo](https://richardgeveritt.github.io/ilike_documentation/smc.html)
-- [Writing functions](https://richardgeveritt.github.io/ilike_documentation/functions.html)
-- [Loading and visualising output](https://richardgeveritt.github.io/ilike_documentation/output.html)
-- [Examples](https://richardgeveritt.github.io/ilike_documentation/examples.html)
-- [Known issues and glaring omissions](https://richardgeveritt.github.io/ilike_documentation/bugs.html)
-- [Debugging ilike](https://richardgeveritt.github.io/ilike_documentation/debugging.html)
-- [The earlier format of ilike files](https://richardgeveritt.github.io/ilike_documentation/old-format.html)
+- [The ilike file](https://richardgeveritt.github.io/ilike_documentation/ilike-files.html)
+- [Model statements](https://richardgeveritt.github.io/ilike_documentation/models.html)
+- [Distributions](https://richardgeveritt.github.io/ilike_documentation/distributions.html)
+- [Factors: functions, simulators and losses](https://richardgeveritt.github.io/ilike_documentation/factor-functions.html)
+- [Latent variables: integrated out or estimated](https://richardgeveritt.github.io/ilike_documentation/latent-variables.html)
+- [State-space models](https://richardgeveritt.github.io/ilike_documentation/ssm.html)
+- [Algorithms](https://richardgeveritt.github.io/ilike_documentation/inference.html)
+- [Moves and proposals](https://richardgeveritt.github.io/ilike_documentation/mcmc.html)
+- [Adaptation](https://richardgeveritt.github.io/ilike_documentation/adaptive-mcmc.html)
+- [Settings of importance sampling, SMC and filters](https://richardgeveritt.github.io/ilike_documentation/smc.html)
+- [Optimisers](https://richardgeveritt.github.io/ilike_documentation/optimisers.html)
+- [Functions in C++, R, Python and Julia](https://richardgeveritt.github.io/ilike_documentation/functions.html)
+- [Results](https://richardgeveritt.github.io/ilike_documentation/output.html)
+- [Tuning and preparing](https://richardgeveritt.github.io/ilike_documentation/tuning.html)
+- [Models from Stan, PyMC and BUGS](https://richardgeveritt.github.io/ilike_documentation/converters.html)
+- [What has been verified](https://richardgeveritt.github.io/ilike_documentation/verified.html)
+- [Files from earlier versions](https://richardgeveritt.github.io/ilike_documentation/old-format.html)
+- [Index of names](https://richardgeveritt.github.io/ilike_documentation/names.html)
 
 ## Optional
 

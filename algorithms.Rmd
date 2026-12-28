@@ -1,0 +1,1748 @@
+# Algorithms {#inference}
+
+An ilike file says what the model is and how to compute with it. A run is started from R, by calling the function for the kind of algorithm you want. This chapter has one entry for each of these functions. It begins with what they have in common: the arguments, running in parallel, settings written in the file, and what is returned. Read the next five sections once, then go to the entry you need.
+
+The ideas behind the algorithms are in the introduction to the book, so an entry only says briefly what is computed. To decide which algorithm to use, see chapter \@ref(choosing).
+
+## The functions {#inference-functions}
+
+| Function | What it is for | Returns |
+|---|---|---|
+| `MCMC` (\@ref(inference-mcmc)) | draws from the posterior, by one or more Markov chains | nothing: read the results folder |
+| `unbiased_MCMC` (\@ref(inference-unbiased-mcmc)) | posterior expectations with no bias from the start of the chain | the meeting times |
+| `IS` (\@ref(inference-is)) | weighted draws, and the evidence, by importance sampling | the log evidence |
+| `SMC` (\@ref(smc-weighting)) | weighted draws, and the evidence, through a sequence of targets | the log evidence |
+| `SMC_with_MCMC` (\@ref(inference-smc)) | `SMC` with MCMC moves | the log evidence |
+| `SMC_marginal` (\@ref(inference-smc-marginal)) | `SMC` with a kernel that need not be an MCMC move | the log evidence |
+| `continue_SMC` (\@ref(continue-smc)) | carry on an SMC run when new data arrive | the log evidence of the new data |
+| `PF` (\@ref(inference-pf)) | the state of a state-space model, by a particle filter | the log evidence |
+| `KF` (\@ref(inference-kf)) | the same, exactly, for a linear Gaussian model | the log evidence |
+| `EnKF` (\@ref(inference-enkf)) | the same, approximately, for Gaussian measurements | the log evidence |
+| `Laplace` (\@ref(inference-laplace)) | a normal approximation at the posterior mode | a list |
+| `INLA` (\@ref(inference-inla)) | a fast approximation for latent Gaussian models | a list |
+| `IENKI` (\@ref(inference-enki)) | an approximate posterior for a Gaussian likelihood, by an ensemble | the log evidence |
+| `MFDS` (\@ref(inference-mfds)) | a specialised method for expensive, nearly linear simulators | the results folder |
+| `maximise` (\@ref(inference-maximise)) | the posterior mode or the maximum likelihood estimate | a list |
+| `find_root` (\@ref(inference-find-root)) | a zero of a function, which may be noisy | a list |
+| `path_sampling` (\@ref(inference-path-sampling)) | the log evidence from a path of distributions | a data frame |
+| `bridge_sampling` (\@ref(inference-bridge-sampling)) | the log evidence from posterior draws | a data frame |
+| `evaluate_log` (\@ref(inference-eval)) | the log density of the model at one point | a number |
+
+The functions `tune_unbiased_MCMC`, `unbiased_estimate`, `coupling_bounds` and `smc_bias_bound` go with unbiased MCMC, and are described after it.
+
+**Several algorithms in one file.** A file may have any number of algorithm sections. The function you call decides what is run, and `algorithm = "name"` says which section it reads. So one model can be used with all of these functions. One section may also hold the lines of several algorithms: each algorithm passes over the lines that are another's (section \@ref(algorithm-sections)).
+
+**Example files.** Files whose names begin with `lang_` come with the package. `system.file("extdata", "lang_inla.ilike", package = "ilike")` gives the path of one. In the examples, `recipe` stands for a file name or a compiled recipe.
+
+The first examples in this chapter use this file, `mean.ilike`. It estimates the mean of five observations.
+
+```
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:5) y[i] ~ norm(mu, 1)
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 0.8))
+  termination = iterations(10000)
+}
+
+algorithm is {
+  importance_points = 10000
+}
+
+algorithm smc {
+  move m = metropolis(norm_rw(mu, 0.8), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 1000
+}
+```
+
+## Arguments that many functions share {#inference-arguments}
+
+| Argument | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | a file name, a vector of file names, or a compiled recipe | required | the model and its algorithms (below) |
+| `algorithm` | string | the only section | the algorithm section to run. Needed when the file has several |
+| `results_name` | string | `""` | the name of the folder for the results. With `""`, nothing is written. Required by `MFDS` and `continue_SMC` |
+| `results_path` | string | the working directory | where that folder is made. It must exist |
+| `constants` | named list | `list()` | values for this run (below) |
+| `seed` | number | a random seed | the seed of the random numbers. The default is 1, so that every run is the same, for `Laplace`, `INLA`, `maximise`, `find_root`, `path_sampling` and `bridge_sampling` |
+| `parallel` | `TRUE` or `FALSE` | `FALSE` | share the work between threads (section \@ref(inference-parallel)) |
+| `grain_size` | whole number, 1 or more | see the next table | how many points, particles, chains or members are handled together as one chunk (section \@ref(inference-parallel)) |
+| `progress` | `TRUE` or `FALSE` | `TRUE` in an interactive session only | show a progress bar. `options(ilike.progress = FALSE)` switches it off for a whole session |
+| `store` | vector of names | `NULL`: every variable | the variables written to the results, as in `store = c("theta", "beta")` (below) |
+| `write_factor_output` | `TRUE` or `FALSE` | `TRUE`; `FALSE` for `unbiased_MCMC` | also write what each factor computed at each point, such as the particles of a filter inside the model. They are needed to load nested output, `load_smc_output(..., nesting_level = 1)`. `FALSE` saves time and disk space |
+| `external_packages` | vector of strings | none | the R packages that the file's R functions use (section \@ref(functions-other-languages)) |
+| `julia_bin_dir` | string | `""` | the folder of the Julia program. Needed if the file has Julia functions |
+| `julia_required_libraries` | vector of strings | none | the Julia libraries that they use |
+| `verify_cpp_function_types` | `TRUE` or `FALSE` | `FALSE` | check the types of the arguments of the C++ functions in the file |
+| `keep_temporary_recipe_code` | `TRUE` or `FALSE` | `FALSE` | keep the C++ file that ilike generates, for debugging |
+
+Which function takes which. "Packages" stands for the last five arguments. A value is a default that differs from the first table or, for `grain_size`, the default. An arrow means that the argument may be given and is passed on to the function named at the end of the row.
+
+| Function | `results_name`, `results_path` | `constants` | `seed` | `parallel` | `grain_size` | `progress` | `store` | `write_factor_output` | Packages | Passes on to |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `MCMC` | ✓ | ✓ | ✓ | ✓ | 1 | ✓ | ✓ | ✓ | ✓ | |
+| `unbiased_MCMC` | ✓ | ✓ | ✓ | ✓ | 1 | ✓ | ✓ | `FALSE` | ✓ | |
+| `IS` | ✓ | ✓ | ✓ | ✓ | 256 | ✓ | ✓ | ✓ | ✓ | |
+| `SMC` | → | ✓ | → | → | → | → | → | → | → | `SMC_with_MCMC` or `SMC_marginal` |
+| `SMC_with_MCMC` | ✓ | ✓ | ✓ | ✓ | 64 | ✓ | ✓ | ✓ | ✓ | |
+| `SMC_marginal` | ✓ | ✓ | ✓ | ✓ | 64 | ✓ | ✓ | ✓ | ✓ | |
+| `continue_SMC` | required | ✓ | ✓ | → | → | → | → | → | | `SMC_with_MCMC` |
+| `PF` | ✓ | ✓ | ✓ | ✓ | 64 | ✓ | | ✓ | ✓ | |
+| `KF` | ✓ | ✓ | | | | | | | ✓ | |
+| `EnKF` | ✓ | ✓ | ✓ | ✓ | 64 | | | | ✓ | |
+| `IENKI` | ✓ | ✓ | ✓ | ✓ | 64 | | | | ✓ | |
+| `MFDS` | required | ✓ | ✓ | ✓ | 64 | | | | ✓ | |
+| `Laplace` | ✓ | ✓ | 1 | ✓ | 1 | | | | | |
+| `INLA` | | ✓ | 1 | | | | | | | |
+| `maximise` | ✓ | ✓ | 1 | → | → | → | → | → | | `MCMC` or `SMC_with_MCMC` |
+| `find_root` | ✓ | ✓ | 1 | → | → | → | → | → | | `MCMC` |
+| `path_sampling` | | → | 1 | → | → | → | | | | `unbiased_MCMC`, `MCMC` or `SMC_with_MCMC` |
+| `bridge_sampling` | | ✓ | 1 | → | → | → | | | | with `bridge = "path"`: `MCMC` or `SMC_with_MCMC` |
+| `evaluate_log` | ✓ | ✓ | ✓ | | no effect | | | | ✓ | |
+
+Every function takes `recipe` and `algorithm`. `KF` uses no random numbers, so it has no `seed`.
+
+**A function without "Packages"** compiles the file with none. If the file has R functions that need packages, or Julia functions, compile it first and give the result: `Laplace(compile("model.ilike", external_packages = "mvtnorm"), ...)`.
+
+### `recipe`: the model {#recipe-argument}
+
+There are three ways to give it.
+
+| Give | When |
+|---|---|
+| the name of a file, `"mean.ilike"` | for a single run |
+| several names, `c("model.ilike", "algorithm.ilike")` | when the model and the algorithm are in separate files |
+| what `compile` returned (section \@ref(compiling)) | for several runs of the same model, since it is then compiled once |
+
+### `constants`: values for a run {#constants-argument}
+
+`constants = list(Sigma0 = diag(2), n_iter = 50000)` gives values by name to
+
+- the constants of the file (section \@ref(constants)). Those with a default may be left out;
+- anything that the file's C++ functions read as `parameters["name"]` or `proposal_parameters["name"]` and that is not a variable of the model, whether or not the constants section declares it;
+- the constants of an imported file, as a list under the import's name: `constants = list(inner = list(sd = 2))`.
+
+A compiled recipe can so be run many times with different values. There is one exception. A constant used in a model statement, or as data, is fixed when the file is compiled. If a run gives it another value, ilike compiles the model again, and says so. A name that nothing in the file uses gives a warning.
+
+To hold a variable of the *model* at a value, give it in the data section instead (section \@ref(data)).
+
+### `results_name`: where the results go {#results-argument}
+
+Each run writes to a folder of its own, `results_path/results_name`, which ilike creates. If the folder exists already, an interactive session asks whether to delete it and everything in it, and a script stops with an error. So use a new name for each run, or delete the old folder first.
+
+Leave `results_name` out when you only want the value that the function returns, such as the log evidence from `SMC` or a density from `evaluate_log`. Chapter \@ref(output) describes how to load the results.
+
+### `store`: writing fewer variables {#store-argument}
+
+`store` changes only what is written. The run itself is the same, with the same random numbers. The weights, likelihoods and other records are always written. The variables are written in the order in which the run holds them, not the order given.
+
+**Refuses.** A name that the run does not have. A variable that is padded to the largest value of an indicator (section \@ref(model-statements)) without its indicator.
+
+### How many iterations are written {#iterations-to-store}
+
+These two arguments are taken by `SMC` (in all its forms), `PF`, `KF`, `EnKF` and `IENKI`.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `smc_iterations_to_store` for `SMC` and `PF`; `kf_iterations_to_store`, `enkf_iterations_to_store` or `enki_iterations_to_store` for the others | 2 | how many iterations are kept in memory while the algorithm runs. The least is 2 |
+| `write_to_file_at_each_iteration` | `TRUE` | `TRUE`: each iteration is written as soon as it is made, so the results hold all of them. `FALSE`: the iterations kept in memory are written once, at the end |
+
+So with the defaults you get the whole history. To save the time and space of writing it, set `write_to_file_at_each_iteration = FALSE`, and only the last `smc_iterations_to_store` iterations are written. `MFDS` has `iterations_to_store` alone, with the first meaning, and always writes as it goes.
+
+## Running in parallel {#inference-parallel}
+
+`parallel = TRUE` shares the work between threads. The number of threads is every core of the computer, unless you set it before the run:
+
+```r
+RcppParallel::setThreadOptions(numThreads = 4)
+```
+
+A parallel run gives *exactly* the results of a sequential run with the same `seed` and `grain_size`. The points are divided into chunks of `grain_size`, and each chunk has its own stream of random numbers, so it does not matter which thread handles which chunk.
+
+| Function | Shared between threads | Also needed (besides C++, below) |
+|---|---|---|
+| `MCMC` | the chains: with `grain_size = 1`, each chain is a chunk | moves that do not adapt (no `adapt = ...`); no surrogate `fitted(...)`, which is refused |
+| `unbiased_MCMC` | the pairs of chains | factors that are exact, annealed or ABC: pairs with other estimated likelihoods run in turn |
+| `IS` | drawing and weighting the points | |
+| `SMC_with_MCMC` | the first generation, the reweighting and the moves | moves that do not adapt within a step (`smc_adapt` is allowed), and `termination = iterations(n)` |
+| `SMC_marginal`, `weighting = marginal` | the mixture in each particle's weight, which is most of the work with thousands of particles; also the target and the kernel's gradients. `grain_size` has no effect | exact or annealed factors, for the target and gradients |
+| `SMC_marginal`, `weighting = backward` | the target, and the kernel's gradients and densities, at each particle; and, in chunks, any moves beside the kernel. Without such moves `grain_size` has no effect | exact or annealed factors |
+| `PF` | moving and weighting the particles | `random_numbers = "independent"`: `"rqmc"` is refused |
+| `EnKF`, `IENKI` | each member's own work: drawing it, moving it and simulating its measurement. The gain and the update are made on one thread | Gaussian measurements; members that hold only the state (for `IENKI`, the parameters); independent random numbers; for `IENKI`, no `transform` |
+| `MFDS` | running the simulator, or the data's mean, for each member. For a hierarchical model, the MCMC chains instead | |
+| `Laplace` | drawing and weighting the draws | |
+| `KF`, `INLA`, `evaluate_log` | nothing | |
+
+Resampling and the writing of results are always sequential.
+
+**When a condition is not met:**
+
+- The model must be in C++: model statements, built-in functions, or C++ functions of your own. With functions written in R, Python or Julia, or R expressions, a run with `parallel = TRUE` stops, because they cannot be called from several threads.
+- If one of the other conditions is not met, that part of the run is done sequentially, and the results are the same. All functions except `EnKF` and `IENKI` warn when this happens.
+
+**A likelihood that is itself estimated.** When the model contains an algorithm, there are two places for parallel work: the outer algorithm, or the inner one (`pf(inner, parallel = true)`).
+
+| Likelihood | With `parallel = TRUE` in the outer `MCMC`, `IS` or `SMC_with_MCMC` |
+|---|---|
+| a filter: `pf`, `kf`, `enkf`, also when `SMC` takes in one observation at a time | runs in parallel: each group of chunks has its own copy of the filter |
+| `integrate u with smc(...)` | the same. `parallel` inside `smc(...)` does nothing |
+| a simulator, `sbi(...)` | the same, except with `random_numbers = rqmc` and for simulators that run a sampler of their own |
+
+These inner samplers stay sequential, with the warning: `keep = true` where the sampler has a sequence of its own, `twisting`, a `tree`, and moves tuned by `esjd`, `choose` or a subspace.
+
+**Advice.**
+
+- Prefer the outer algorithm. The gain is usually larger.
+- A single MCMC chain has only one point at a time, so there the inner filter's `parallel` is the only choice. The threads are started again at each time step, so it helps only with thousands of particles or a costly model.
+- For a target that costs a few microseconds there is little to gain. The results are the same both ways, so time a short run of each.
+- On a computer with cores of two speeds, try setting the number of threads to the number of fast cores.
+
+**Choosing `grain_size`.** The defaults suit most runs. Results depend on it when there are more points than `grain_size`, so keep it fixed when comparing runs.
+
+- Smaller chunks share expensive work better. If there are few particles and each is costly, set `grain_size` to the number of particles divided by the number of threads, or less: 100 particles in chunks of 64 make only two chunks.
+- Larger chunks have less overhead, but use more memory when the likelihood is estimated, since each point keeps its inner particles until its chunk has been weighted.
+- With waste-free SMC, a `grain_size` that you give counts *chains*. Without one, ilike chooses it so that a chunk has about 64 particles.
+
+## Settings in the file {#settings-in-files}
+
+Most arguments that describe the run can be written in the algorithm section instead:
+
+```
+algorithm filter {
+  particles = 500
+  iterations_to_store = 3
+  seed = 1
+}
+```
+
+**Names.** A setting has the name of the argument. Two kinds also have a short name:
+
+| Argument in R | In the file |
+|---|---|
+| `number_of_particles`, `number_of_chains`, `number_of_importance_points`, `number_of_ensemble_members`, `number_of_iterations` | the same, or without `number_of_`: `particles`, `chains`, `importance_points`, `ensemble_members`, `iterations` |
+| `smc_iterations_to_store` and the like | the same, or `iterations_to_store` |
+
+**Rules.**
+
+- An argument given in the call overrides the setting in the file.
+- Logical values are `true` and `false` in a file, and names are written without quotes: `store = [theta, beta]`, `noise = known`.
+- These can be given only in the call: `recipe`, `algorithm`, `results_name`, `results_path`, `constants` and the five "Packages" arguments.
+- A setting that belongs to another algorithm function is passed over without a message, so a section with `particles = 500` can be run with `MCMC`. A name that no algorithm function has stops the run, except in `evaluate_log`, which ignores it.
+- `path_sampling`, `bridge_sampling`, `maximise`, `find_root` and `continue_SMC` run another function on the section. Their own arguments, which their entries list, are given in the call. The section's settings are those of the function that they run.
+
+**Inside another file.** The same names set up an algorithm used as a likelihood (section \@ref(algorithmic-likelihood)). `factor f = pf(inner, particles = 500)` runs the filter with 500 particles. Without `particles`, it uses the setting in `inner`'s own algorithm section, which is also what `PF("inner.ilike")` uses. So a model file behaves in the same way on its own and inside another.
+
+The settings that define an algorithm, such as `move`, `sequence`, `target` and `resampling`, are not arguments of the R functions. They are described in chapters \@ref(mcmc) and \@ref(smc).
+
+## What is returned {#inference-returns}
+
+`IS`, `SMC`, `PF`, `KF`, `EnKF` and `IENKI` return **the logarithm of the evidence** (also called the marginal likelihood), not the evidence itself:
+
+$$\log Z = \log \int p(\theta)\, p(y \mid \theta)\, d\theta .$$
+
+It is an estimate, except from `KF`. The draws are not returned: they are in the results folder, if you gave a `results_name`. The number carries further information as *attributes*, read with `attr`:
+
+```r
+z = SMC("mean.ilike", algorithm = "smc", seed = 1)
+as.numeric(z)                 # the log evidence alone
+attributes(z)                 # everything that came with it
+attr(z, "distinct_ancestors")
+```
+
+| Attribute | From | Meaning |
+|---|---|---|
+| `relative_variance` | `IS`, `SMC_with_MCMC`, `PF` | an estimate, from this one run, of the variance of the evidence estimate divided by the evidence squared (section \@ref(evidence-variance)). After resampling it needs `resampling_scheme = multinomial`, and is `NA` otherwise |
+| `distinct_ancestors` | the same | how many of the first particles have descendants among the last ones. If it is 1, use more particles |
+| `variance_note` | the same, when it applies | a caution about `relative_variance` |
+| `components` | `IS`, `SMC` with `proposal = mixture(...)` | for each component, its number of points, its share of the weight and its contribution to the log evidence |
+| `sign`, `mean_sign` | `IS`, `SMC` with likelihood estimates that can be negative | the sign of the estimate, and the average sign of the points. The value returned is then the log of the absolute value, with a warning if the estimate is not positive |
+
+Attributes of one method only are listed in its entry.
+
+**Improper priors.** With a flat prior on an unbounded parameter, the evidence is defined only up to a constant. `IS`, `SMC`, `Laplace`, `INLA` and `bridge_sampling` warn of this. Do not then compare it with the evidence of another model.
+
+**Comparing models.** Subtract the log evidences to get the log Bayes factor. Do not exponentiate them one by one, since for many data they are too large or small for the computer.
+
+## Stopping a run {#stopping-a-run}
+
+Press Esc in RStudio, or Ctrl-C in a terminal. ilike looks for the request between chunks of points, between SMC iterations, and every 1024 iterations of a long chain, so it stops shortly afterwards. Nothing is returned, but results already written stay in the folder. The next run works as normal.
+
+## Sampling with Markov chains {#mcmc-functions}
+
+### `MCMC`: Markov chain Monte Carlo {#inference-mcmc}
+
+Runs one or more Markov chains whose long-run distribution is the posterior. At each iteration the chain makes the moves of the algorithm section (chapter \@ref(mcmc)).
+
+**Syntax.** `MCMC(recipe, results_name, number_of_chains = 1, initial_values, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_chains` | whole number, 1 or more | 1 | the number of chains. With `initial_values`, it is the number of values given |
+| `initial_values` | list of named lists, one for each chain | drawn for each chain | where the chains start (below) |
+| `burn_in` | whole number, 0 or more | 0 | iterations at the start of each chain that are made but not stored |
+| `thin` | whole number, 1 or more | 1 | store only every `thin`-th iteration after the burn-in: `burn_in + thin`, `burn_in + 2 * thin`, ... |
+| `check_chains` | `TRUE` or `FALSE` | `FALSE` | compare the chains at the end, and warn if they disagree (below) |
+| `check_factor_index` | `TRUE` or `FALSE` | `FALSE` | check that the factors each move leaves out really cancel (section \@ref(selecting-factors)). Slow: for a short run on a new file |
+
+It takes all the shared arguments of section \@ref(inference-arguments).
+
+#### What the algorithm section needs {#requirements-mcmc}
+
+1. one or more moves, `move m = metropolis(...)`;
+2. when to stop, `termination = iterations(10000)`. Without it, ilike says so and makes 100,000 iterations.
+
+It may also have a `proposal`, from which the chains start, and `sweep` or `weights`, for the order of the moves (section \@ref(mcmc-sweeps)).
+
+**Starting values.** Each chain has a named list, with an element for each variable of the model:
+
+```r
+initial_values = list(list(alpha = 1, beta = c(0, 0)))                         # one chain
+initial_values = replicate(3, list(alpha = 1, beta = c(0, 0)), simplify = FALSE)  # three, from one point
+```
+
+Without `initial_values`, each chain starts at its own draw from the section's `proposal` (section \@ref(is-proposal)), or from the prior if there is none. A value must be inside the limits of its parameter, and not on a limit if the moves work on a transformed scale, as `nuts` does: a standard deviation must start above 0.
+
+**Refuses.**
+
+- Starting values of the wrong type or size, or outside the declared limits.
+- `check_chains` without `results_name`.
+- A section with `estimator = unbiased(...)`: use `unbiased_MCMC`. A section with `saem` or `pgd`: use `maximise`.
+- `parallel = TRUE` with a surrogate `fitted(...)`.
+
+If `burn_in + thin` is more than the number of iterations, nothing is stored, and there is a warning.
+
+**Output.** Nothing is returned, because a chain gives no direct estimate of the evidence. Load the chains with `load_mcmc_output` (section \@ref(mcmc-output)), what the moves recorded with `load_mcmc_diagnostics`, and any adapted settings with `load_mcmc_adaptation`. With `check_chains = TRUE` the R-hat of each parameter is returned, invisibly, as a named vector.
+
+**Example.**
+
+```r
+MCMC("mean.ilike", algorithm = "mcmc", results_name = "mean", number_of_chains = 4,
+     burn_in = 1000, check_chains = TRUE, parallel = TRUE, seed = 1)
+output = load_mcmc_output("mean")
+```
+
+**Advice.**
+
+- *Run several chains from different places,* with `check_chains = TRUE`. It computes R-hat, rank-normalised and split, from the second half of each chain. The value is near 1 when the chains agree, and ilike warns above 1.05. Agreement does not prove that the chains have found all of the posterior. With a single chain, its two parts are compared, which only shows drift. At least 40 stored iterations are needed.
+- *Discard the start,* with `burn_in` here or when loading. If a move adapts until some iteration, discard at least up to there.
+- *Thin only to save space or memory.* The iterations left out hold information too.
+
+**See also.** `unbiased_MCMC`; the choice of moves in chapter \@ref(choosing).
+
+### `unbiased_MCMC`: pairs of coupled chains {#inference-unbiased-mcmc}
+
+An ordinary MCMC average is biased by where the chain starts, and a burn-in is a guess at how much to leave out. `unbiased_MCMC` removes this bias. It runs chains in pairs, coupled so that the two chains of a pair meet exactly after a random number of steps [@jacob2020unbiased; @atchade2024unbiased]. Each pair gives an estimate that is right on average wherever the chains start, so many short pairs can run in parallel, and their spread gives a standard error.
+
+A pair has two chains, $X$ and $Y$, and three settings: the burn-in $k$, the length $l$ and the lag $L$. $X$ first moves alone for $L$ steps. Then the two move together until $X_t = Y_{t - L}$, at the *meeting time* $\tau$. Then $X$ moves alone up to time $l$. The estimate of the posterior mean of $h$ is
+
+$$H = \frac{1}{l - k + 1} \sum_{t = k}^{l} h(X_t) + \sum_{t = k + L}^{\tau - 1} v_t \{h(X_t) - h(Y_{t - L})\}, \qquad v_t = \frac{\lfloor (t - k)/L \rfloor - \lceil \max(L, t - l)/L \rceil + 1}{l - k + 1}.$$
+
+The first part is the usual average after a burn-in. The second removes its bias, and is zero if the chains meet early.
+
+**Syntax.** `unbiased_MCMC(recipe, results_name, pairs = 1, burn_in = 0, length = burn_in, lag = 1, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `pairs` | whole number, 1 or more | 1 | the number of pairs |
+| `burn_in` | whole number, 0 or more | 0 | $k$ |
+| `length` | whole number, at least `burn_in` | `burn_in` | $l$ |
+| `lag` | whole number, 1 or more | 1 | $L$ |
+| `initial_values` | list of one named list, or of two for each pair | drawn for each chain | where the chains start (below) |
+| `workers`, `budget` | whole number; number above 0 | none | run to a budget instead of a number of pairs (below) |
+| `cap` | whole number, at least `length` and more than `lag` | none | give up on a pair that has not met by this time (below). Without it a pair runs until it meets, and ilike gives a message after 100,000 steps, or 100 times `length` if that is more |
+| `tau_one` | `TRUE` or `FALSE` | `FALSE` | let the chains meet at the first step (below) |
+
+It takes all the shared arguments. `write_factor_output` is `FALSE` by default.
+
+**The algorithm section** needs one or more moves that can be coupled, and **no** `termination`, because each pair runs until its chains meet and then on to `length`. The settings can be written in it:
+
+```
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.5))
+  estimator = unbiased(burn_in = 50, length = 500, lag = 50)
+  pairs = 100
+}
+```
+
+`estimator = unbiased(burn_in, length, lag, cap)` takes the first three in this order or by name, and `cap` by name. `MCMC` refuses such a section. An example file is `lang_unbiased_mcmc.ilike`.
+
+**Moves and their couplings.** The option `coupling = ...` of a move chooses how the two chains' proposals are drawn together. What each coupling means is in section \@ref(coupling). Each chain on its own still moves exactly as it would alone.
+
+| Move | Couplings allowed | Default |
+|---|---|---|
+| `norm_rw`, `mvnorm_rw` | `reflection`, `maximal`, `gcrn`, `gcrefl`, `common` | `reflection` |
+| `langevin`, `pcn`, `pcn_mala` | `reflection`, `maximal`, `common` | `reflection` |
+| `hop` | `maximal`, `gcrn`, `common` | `maximal` |
+| `unif_rw`, `mvunif_rw`, `mirror`, `barker`, and proposals of your own with a density | `maximal`, `common` | `maximal` |
+| `independent_mh(...)` | one draw for both chains | the same |
+| `hmc` | `common`; with `sampling = multinomial`, also `w2` | `common` |
+| `nuts` | not chosen | the same random numbers |
+| `gibbs` on elements, random walks on elements | `maximal`, `maximal_then_common`, `common` | `maximal` |
+| `gibbs` on a whole vector, or on a mean and a variance together | `common` | `common`, then maximal once the two conditionals agree |
+| `exchange` | not chosen | that of the proposal inside, with the same auxiliary draws |
+| `conditional_smc`, `conditional_is` | not chosen | the same random numbers, with ancestors and final choices coupled maximally |
+| `pimh`, `sample_path` | not chosen | the same runs and paths |
+| `bps`, `boomerang` | not chosen | the refreshments of the velocity are coupled |
+
+The options that go inside these:
+
+| Option | Meaning |
+|---|---|
+| `maximal(eta = e)`, $0 < e \le 1$ | a smaller `e` limits how much the cost of a step varies |
+| `gcrn(switch = d)`, `gcrefl(switch = d)`, default 1 | use `reflection` once the chains are within `d` standard deviations of the proposal. These need the gradient of the target |
+| `reflection(accept = maximal)`, `maximal(accept = maximal)` | couple the accept decisions too [@wang2021maximal]. The gain is modest. Needs the `metropolis` acceptance rule, no `screen`, and no `bernoulli_factory` |
+
+- *Some moves cannot make chains meet by themselves.* `hmc` and `nuts`, and any random walk with `common`, only bring them close. Add a random walk with small steps, either in the same sweep or chosen about one time in ten to twenty: `weights = [0.9, 0.1]`. An algorithm whose moves can never make the chains meet is refused.
+- *`hmc` depends on its path length.* A path of near half a period of the posterior (about $\pi$ standard deviations) hardly brings the chains together. `sampling = multinomial` is far less sensitive [@xu2021couplings].
+- *`bps` and `boomerang`* need `refresh` above 0, and a `time` of a few times the mean time between refreshments [@corenflos2023debiasing].
+- *`conditional_smc`* meets sooner on long series with `path = backward` [@lee2020coupled].
+- *A transformed scale* is coupled on that scale.
+- *Estimated likelihoods* (a particle filter, a simulator, an integral by `is`) are given the same random numbers in both chains, so that chains with equal parameters get equal estimates [@middleton2020unbiased]. See `lang_unbiased_pseudo_marginal.ilike`.
+
+**Starting values.** Give one named list for every chain, or one for each chain in the order $X$, $Y$ of pair 1, $X$, $Y$ of pair 2, and so on. The estimate is unbiased only if $X$ and $Y$ start from the same distribution. So with one value for each chain, the values of the $X$ chains must be those of the $Y$ chains in some order. To start from draws of your own, start $X$ of pair $p$ at draw $p$, and its $Y$ at draw $p + 1$, with draw 1 for the last pair.
+
+A variable that no move changes must start at the same value in both chains, or they can never meet: ilike checks this. It cannot see what a proposal of your own changes, so tell it with `changes = [theta]` on the move.
+
+**A budget.** With `workers = W` and `budget = B`, each worker runs pairs one after another, and keeps those that end within its budget. Its first pair is always kept. The budget is a cost, counted in steps of one chain (a coupled step counts as two), so the run is the same on any computer. The estimate is the average over the workers of each one's average, which is unbiased. Averaging all the pairs kept would not be, since cheap pairs are kept more often.
+
+**A cap.** By default a pair runs until it meets, however long that takes. With `cap = T`, a pair that has not met by time `T` is stopped, and the run warns. There is then no unbiased estimate, unless you ask for a truncated one (`capped = "truncate"` below), which is biased. A cap that no pair reaches changes nothing.
+
+**`tau_one`.** For a single `independent_mh` or `pimh` move with `lag = 1`. Both chains start from the proposal, and $X$ first proposes the start of $Y$, so with a good proposal most pairs meet at the first step [@deligiannidis2024importance]. The variables that the move draws are then drawn from the proposal, whatever `initial_values` says. The others should have the same value in every chain.
+
+**A tempered or changing target.** If the section has `sequence = annealing(power, ..., factors = [...])` or `sequence = parameter(s, ...)`, the power or `s` is held fixed in each pair. Give its value in `initial_values`, the same for both chains of a pair. This is what `path_sampling` does for you.
+
+**Refuses.**
+
+- A `termination`.
+- Moves with `adapt`, and unadjusted moves. Adapt in an ordinary run first, then write in the values found.
+- `multiple_try`, `annealed`, `averaged` and `involution` moves, jumps between models, `zig_zag`, `local_bps`, subsampled gradients, locally balanced moves, `gibbs` with free labels, moves on elements limited by a model indicator, proposals without a density, and subspaces.
+- Any other `sequence`.
+- `budget` without `workers`, or with `pairs`, a `cap`, or more than one starting value.
+- Different starting values for the $X$ and the $Y$ chains.
+
+**Output.** A data frame, returned invisibly, with a row for each pair: `Pair`, `MeetingTime`, `Met` and `Cost`. With a budget it also has `Worker`, `Round` and `Kept`. The chains themselves are written to the results folder, so give `results_name` if you want estimates.
+
+| Function | Gives |
+|---|---|
+| `load_unbiased_mcmc_output(folder)` | the states of the chains with their weights, some of them negative |
+| `unbiased_estimate(output, "mu")` | a posterior expectation, with its standard error (next entry) |
+| `meeting_times(output)` | each pair's meeting time and cost |
+| `coupling_bounds(folder)` | how far an ordinary chain is from the posterior at each time |
+
+**Example.**
+
+```r
+unbiased_MCMC("lang_unbiased_mcmc.ilike", algorithm = "unbiased", results_name = "u", parallel = TRUE, seed = 1)
+output = load_unbiased_mcmc_output("u")
+unbiased_estimate(output, "mu")
+```
+
+**Advice.** The settings change the cost and the variance, never the average. Good values depend on the meeting times, so let `tune_unbiased_MCMC` find them. Do not average only the pairs that finish first: an estimate and its cost are related. If the posterior has several modes and all chains start in one, they may meet quickly while missing the rest, so start them spread out. Where the likelihood can be exactly 0, as with a uniform ABC kernel, start near the data: two chains that start at the same point of zero density and never move count as having met, and the estimate is then that point, with a standard error of 0. A warning says how many pairs ended at such a point (`MCMC` gives the same warning for its chains).
+
+**See also.** `MCMC`; `path_sampling`, which uses these pairs.
+
+### `tune_unbiased_MCMC`: choose the settings {#tune-unbiased-mcmc}
+
+Runs a pilot of `unbiased_MCMC` with `lag = 1`, `burn_in = 0` and `length = 0`, and suggests settings from its meeting times: `burn_in` a high quantile of $\tau - 1$, `lag` equal to it (at least 1), and `length` ten times as long [@atchade2024unbiased]. Nothing is written.
+
+**Syntax.** `tune_unbiased_MCMC(recipe, pairs = 100, quantile = 0.99, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `pairs` | whole number, 1 or more | 100 | the number of pairs of the pilot |
+| `quantile` | number between 0 and 1 | 0.99 | the quantile that sets `burn_in` |
+| `...` | | | other arguments of `unbiased_MCMC`, such as `algorithm`, `initial_values`, `seed` and `parallel` |
+
+**Refuses.** `burn_in`, `length`, `lag`, `results_name` and `results_path`, which the pilot sets. A pilot in which a pair reached its cap.
+
+**Output.** A list: `burn_in`, `length` and `lag`; `meeting_times`, the pilot's; and `bounds`, from `coupling_bounds`.
+
+**Example.**
+
+```r
+t = tune_unbiased_MCMC(recipe, algorithm = "unbiased", pairs = 200)
+unbiased_MCMC(recipe, results_name = "u", algorithm = "unbiased", pairs = 1000,
+              burn_in = t$burn_in, length = t$length, lag = t$lag)
+```
+
+### `unbiased_estimate`: estimates from the pairs {#unbiased-estimate}
+
+The unbiased estimate of a posterior expectation, with a standard error and an interval, from a run of `unbiased_MCMC`. Any function can be chosen after the run.
+
+**Syntax.** `unbiased_estimate(output, parameter, dimension = 1, h = identity, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | data frame, or a folder name | required | what `load_unbiased_mcmc_output` gave, or the results folder |
+| `parameter` | string | none | the variable. Leave it out to make `h` a function of the whole state |
+| `dimension` | whole number | 1 | the element of the variable |
+| `h` | function | the identity: the posterior mean | with `parameter`, a function applied to the values of the element, which must work on a whole vector at once. Without it, a function of a named list of all the stored variables |
+| `level` | number between 0 and 1 | 0.95 | the level of the interval |
+| `capped` | `"refuse"` or `"truncate"` | `"refuse"` | what to do about pairs stopped at the cap, when `output` is a folder. `"truncate"` treats them as met there, which is biased |
+| `method` | `"mean"` or `"median_of_means"` | `"mean"` | the average over the pairs, or a median of the means of blocks of pairs, which resists a few extreme pairs |
+| `g` | function | none | estimate $g(E[h])$ without bias, for a smooth function $g$ (below) |
+| `p` | number between 0.5 and 1 | $1 - 2^{-1.5}$ | with `g`: how the sizes of the groups are drawn. A group has about 4.4 pairs on average with the default |
+| `groups` | whole number, 1 or more | about half the pairs are used | with `g`: the number of groups |
+| `seed` | number | 1 | with `g`: the seed of the group sizes |
+| `rao_blackwell` | `TRUE` or `FALSE` | `FALSE` | for a path kept by a particle filter: use all of its particles (below) |
+
+`load_unbiased_mcmc_output(results_directory, nonzero = TRUE, capped = "refuse")` leaves out the states whose weight is zero, unless `nonzero = FALSE`.
+
+**Example.**
+
+```r
+unbiased_estimate(output, "mu")                                    # the mean
+unbiased_estimate(output, "mu", h = function(x) x^2)               # the second moment
+unbiased_estimate(output, h = function(s) s$mu * s$tau)            # of several variables
+unbiased_estimate(output, h = function(s) all(s$beta > 0))         # a probability
+unbiased_estimate(output, h = function(s) c(s$a, s$b),
+                  g = function(m) m[1] / m[2])                     # E[a] / E[b]
+```
+
+**A function of expectations.** A ratio of two estimates is biased even if both are unbiased. With `g`, the pairs are put into groups of random size, and each group gives an unbiased estimate of $g(E[h])$ [@wang2022unbiased]. A few groups can be very large, so more pairs may be needed than were run. The message then says how many. Choose `groups` and `seed` before you look at the results.
+
+**`rao_blackwell`.** When a path is kept by `pf(inner, ..., path = x)` and moved by `pimh(x)` or drawn by `sample_path(x)`, each state holds a whole run of the filter. This option averages over that run instead of the one path drawn from it, which is less variable and still unbiased [@middleton2019unbiased]. Run `unbiased_MCMC` with `write_factor_output = TRUE`, and give the folder with `parameter` and `dimension`. No other factor may read the path.
+
+**Refuses.** `g` or `rao_blackwell` with `method = "median_of_means"`, or with each other. Too few pairs for the number of blocks of `"median_of_means"`, which is $\lceil 8 \log(1/(1 - \texttt{level})) \rceil$.
+
+**Output.** A data frame with one row: `Estimate`, `StandardError`, `Lower`, `Upper` and `Pairs`. The attribute `per_pair` has each pair's estimate, and `truncated` says whether the estimate is the biased, truncated one. With `method = "median_of_means"` there are also `Blocks` and `Used`. With `g` there are `Groups`, `Used` and the attribute `per_group`. With a budget there are two standard errors: `StandardError`, from the spread of the workers, which suits many workers and gives the interval, and `StandardErrorLargeBudget`, which suits a few workers with large budgets. The number of `Workers` and the attribute `per_worker` are given too.
+
+### `coupling_bounds`: how long a burn-in is needed {#coupling-bounds}
+
+The meeting times bound how far a chain is from the posterior after $k$ steps, for every $k$ at once [@biswas2019estimating; @atchade2024unbiased]. So a run of `unbiased_MCMC` also tells you how long a burn-in an ordinary chain from the same start needs. The total variation distance is at most
+
+$$E\left[\max\left(0, \left\lceil \frac{\tau - L - k}{L} \right\rceil\right)\right].$$
+
+**Syntax.** `coupling_bounds(output, k = NULL, metric = "euclidean")`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | folder name, or data frame | required | the results folder, for all the bounds. What `unbiased_MCMC` returned gives the total variation bounds only. So does the output of `load_unbiased_mcmc_output`, unless it was loaded with `nonzero = FALSE` |
+| `k` | vector of whole numbers | 0 to the largest $\tau - L$ | the times at which to give the bounds |
+| `metric` | `"euclidean"`, `"l1"`, or a function of two states | `"euclidean"` | the distance between two states, for `W1` and `W2`. `"l1"` is the sum of absolute differences |
+
+**Output.** A data frame with a row for each `k`.
+
+| Column | Bound |
+|---|---|
+| `TV`, `TVBound` | on the total variation distance, and the same limited to 1 |
+| `TVCraiuMeng` | another one, never larger, and smaller when the meeting times are spread out [@craiu2022double] |
+| `W1` | on the 1-Wasserstein distance over the stored variables |
+| `W2` | on the 2-Wasserstein distance: valid, but loose |
+
+Each has a column for its Monte Carlo standard error, such as `TVStandardError`.
+
+**Refuses.** A run in which a pair reached its cap.
+
+**Advice.** A larger `lag` usually gives tighter bounds. The bounds are estimates from the pairs run, and can be small and wrong if every chain starts in one mode. With a budget, only each worker's first pair is used, because the later ones were kept only if they were short.
+
+### `smc_bias_bound`: the bias of an importance or SMC sampler {#smc-bias-bound}
+
+Bounds the total variation distance between a point drawn from the weighted sample of `IS` or `SMC` and the posterior, using only the spread of the log evidence over independent runs [@biswas2019estimating].
+
+**Syntax.** `smc_bias_bound(log_evidence, lag = 1, seed = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `log_evidence` | vector of 2 or more finite numbers | required | the log evidence from runs with different seeds |
+| `lag` | whole number, 1 or more | 1 | larger values usually give a tighter bound |
+| `seed` | number | 1 | the seed of the draws made when `lag` is above 1 |
+
+**Output.** A data frame with one row: `Bound`, `TVBound` (the same, limited to 1), `StandardError` and `Runs`. It is 0 when every run gives the same estimate, and grows with their spread.
+
+**Example.**
+
+```r
+z = sapply(1:50, function(s) as.numeric(IS("mean.ilike", algorithm = "is", seed = s)))
+smc_bias_bound(z)
+```
+
+## Weighted samples {#weighted-functions}
+
+### `IS`: importance sampling {#inference-is}
+
+Draws independent points from a proposal distribution $q$, and weights each one by the unnormalised posterior over $q$. The average weight estimates the evidence, without bias:
+
+\begin{equation}
+\tilde w^i = \frac{p(\theta^i)\, p(y \mid \theta^i)}{q(\theta^i)} (\#eq:is-weight)
+\end{equation}
+
+\begin{equation}
+\hat Z = \frac{1}{n} \sum_{i = 1}^{n} \tilde w^i (\#eq:is-Z)
+\end{equation}
+
+It is the simplest method, and works well when there are few parameters and a proposal close to the posterior [@chopin2020introduction].
+
+**Syntax.** `IS(recipe, results_name, number_of_importance_points, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_importance_points` | whole number, 1 or more | required | the number of points $n$. In a file, `importance_points` |
+| `proposal` | string, or the result of `fit_proposal` | the section's, or the prior | the proposal, in place of the section's (below) |
+| `iterations` | whole number, 1 or more | 1 | with `adapt`: the number of runs |
+| `adapt` | `"none"`, `"means"` or `"amis"` | `"none"` | how the proposal changes between the runs (section \@ref(adaptive-is)) |
+
+It takes all the shared arguments.
+
+#### What the algorithm section needs {#requirements-is}
+
+Nothing. The section may be empty, `algorithm is { }`, or absent, if the number of points is given in the call. Without a `proposal`, the points are drawn from the prior, and their weights are the likelihood. This needs only that the prior can be simulated: model statements and built-in priors can, and a prior written as a function needs `simulate` (section \@ref(user-factors)). A flat prior cannot. A prior given by its log density alone, beside priors that can be simulated (for example `prior p = density(log = cpp::f)`, a restriction of the parameters), is not drawn from: it stays in the weights, which are then that density times the likelihood. The same holds for SMC and the particle filter.
+
+A `proposal` of the section (section \@ref(is-proposal)) must be one that can be both simulated and evaluated, and the prior must then have a density. The settings of the weights, such as `smoothing`, are in chapter \@ref(smc).
+
+**The proposal in the call.** There are two forms:
+
+```r
+IS("model.ilike", proposal = "norm(theta, 0, 5)", number_of_importance_points = 1000)   # as in a section
+IS(recipe, proposal = fit_proposal("fit"), number_of_importance_points = 10000)         # fitted to another run
+```
+
+The first needs the recipe as a file, since it is compiled with it. The second also takes a compiled recipe (section \@ref(inference-fit-proposal)).
+
+**Refuses.** Parameters on which an unknown normalising constant depends (section \@ref(unnormalised)). Surrogates and `bernoulli_factory`, which only moves can use. `adapt` without `iterations`, and the reverse.
+
+**Output.** The log evidence, with the attributes of section \@ref(inference-returns). The points and their weights are in the results folder: load them with `load_smc_output` (section \@ref(smc-output)).
+
+**Example.**
+
+```r
+z = IS("mean.ilike", algorithm = "is", results_name = "mean_is", seed = 1)
+sqrt(attr(z, "relative_variance"))     # about the standard error of the log evidence
+```
+
+**Advice.** Look at the effective sample size of the weights. If a few points carry most of the weight, more points help only slowly: use a better proposal, for example `fit_proposal` on a short MCMC run, or `SMC`. A proposal should have heavier tails than the posterior.
+
+**See also.** `SMC`; `fit_proposal`; `proposal = mixture(...)` for several modes.
+
+**Several runs.** With `iterations = T` and `adapt = means` or `adapt = amis`, each run's points improve the next proposal. Section \@ref(adaptive-is) describes this, and section \@ref(mixture-centres) a relative that takes the centres of a mixture from MCMC chains.
+
+### `SMC`: sequential Monte Carlo {#smc-weighting}
+
+Moves a population of weighted points, called *particles*, through a sequence of distributions, from one that is easy to sample, usually the prior, to the posterior [@del2006sequential]. It gives a weighted sample and an estimate of the evidence. `SMC` is the main function for all such samplers. It looks at the algorithm section and calls `SMC_with_MCMC` or `SMC_marginal`, whose names you may also use directly.
+
+**Syntax.** `SMC(recipe, weighting = NULL, algorithm = NULL, constants = list(), ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `weighting` | `"invariant"`, `"backward"` or `"marginal"` | from the section (below) | how a moved particle is weighted |
+| `...` | | | the arguments of `SMC_with_MCMC` for `"invariant"`, or of `SMC_marginal` for the others: `number_of_particles`, `results_name`, `seed` and so on |
+
+**The three weightings.** They differ in how particles are moved, and so in how they are weighted.
+
+| `weighting =` | The section has | Each step | Particles move by | Run by |
+|---|---|---|---|---|
+| `invariant` | `move`s | reweight, resample, move | MCMC moves, which leave the current target unchanged | `SMC_with_MCMC` |
+| `marginal` | a `kernel` | move, reweight, resample | a kernel $K$. The weight is the target over the mixture of $K$ around all the previous particles | `SMC_marginal` |
+| `backward` | a `kernel`, and perhaps `move`s | move, reweight, resample | a kernel $K$. The weight compares each step with the same step taken backwards | `SMC_marginal` |
+
+Without `weighting`, a section with `kernel = ...` is run as `marginal`, and any other as `invariant`. In a file, write `weighting = backward`. The longer form `backward(reverse)` means the same.
+
+**Which to use.** Start with `invariant`. The other two are for a kernel that does not leave the target unchanged, such as a Langevin step without an accept step: their evidence is unbiased even so.
+
+**Refuses.** A `weighting` other than the three. A `tree` (section \@ref(dc-smc)) with `backward` or `marginal`: these are options of its nodes.
+
+**Output.** The log evidence, as the function that was called returns it.
+
+**Example.**
+
+```r
+z = SMC("mean.ilike", algorithm = "smc", results_name = "mean_smc", seed = 1)
+output = load_smc_output("mean_smc")
+```
+
+`lang_smc_backward.ilike` has a section for each weighting on one model.
+
+### `SMC_with_MCMC`: SMC with MCMC moves {#inference-smc}
+
+The most used form of SMC. Each step does three things, in this order:
+
+1. **Reweight.** Choose the next target $\pi_t$, and weight each particle by the ratio of $\pi_t$ to the last target at its point. The weighted particles now approximate $\pi_t$.
+2. **Resample.** If the weights are too uneven, draw the particles again in proportion to their weights, and make the weights equal.
+3. **Move.** Move each particle by MCMC moves that leave $\pi_t$ unchanged. This separates the copies. It does not change what the particles estimate.
+
+The evidence is the product over the steps of the average weights,
+
+$$\hat Z = \prod_{t} \sum_{i = 1}^{n} W_{t-1}^i\, w_t^i,$$
+
+where $W_{t-1}^i$ are the normalised weights before step $t$, and $w_t^i$ the ratios in part 1.
+
+**Syntax.** `SMC_with_MCMC(recipe, results_name, number_of_particles, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_particles` | whole number, 1 or more | required | the number of particles $n$. In a file, `particles` |
+| `waste_free_chains` | whole number that divides the number of particles | 0: off | the number of chains of waste-free SMC (section \@ref(waste-free-smc)) |
+| `move_only_after_resampling` | `TRUE` or `FALSE` | `FALSE` | skip the moves at the steps that do not resample (section \@ref(moves-after-resampling)) |
+| `initial_points` | whole number that divides the number of particles | 0: off | draw only this many points for the first generation, and copy each. Only for models whose factors are expensive, since the moves must then spread out the copies |
+| `proposal` | string, or the result of `fit_proposal` | the section's, or the prior | the distribution of the first generation, as for `IS` |
+| `estimator` | `"product"`, `"path"` or `"corrected_path"` | `"product"` | how the evidence is estimated (section \@ref(evidence-estimator)) |
+| `rounds` | whole number, 1 or more | 1 | rerun on improved fixed schedules, so that the last estimate of the evidence is unbiased (section \@ref(smc-rounds)) |
+| `round_growth` | number, 1 or more | 2 | with `rounds`: how many times more steps each round has than the last |
+| `record_schedule` | `TRUE` or `FALSE` | `FALSE` | also return the sequence of targets used, so that another run can reuse it |
+| `unbiased` | `TRUE` or `FALSE` | `FALSE` | with `sequence = nested_sampling(...)`: run again on the levels found, for an unbiased evidence (section \@ref(nested-sampling)) |
+| `check_factor_index` | `TRUE` or `FALSE` | `FALSE` | as for `MCMC` |
+| `weighting` | `"invariant"` | `"invariant"` | any other value is refused: use `SMC` |
+| `smc_iterations_to_store`, `write_to_file_at_each_iteration` | | 2, `TRUE` | section \@ref(iterations-to-store) |
+
+It takes all the shared arguments.
+
+#### What the algorithm section needs {#requirements-smc}
+
+| Setting | If you leave it out |
+|---|---|
+| `move`s (chapter \@ref(mcmc)), with `smc_adapt = ...` to tune them from the particles (section \@ref(smc-adaptor)) | the particles do not move |
+| `sequence` (section \@ref(smc-sequence)) | one step from the prior to the posterior, which is importance sampling. **Always give one** |
+| `termination = iterations(n)`: the moves made by each particle at each step | 1 iteration |
+| `target`, such as `cess(0.9)`: choose the steps while running | the values written in the sequence |
+| `proposal` (section \@ref(is-proposal)) | the prior, which must be one that can be simulated |
+| `resampling` and `resampling_scheme` | resample whenever the effective sample size is below the number of particles |
+
+ilike prints a message for each of the first defaults that it uses. Chapter \@ref(smc) describes all of these settings.
+
+**Refuses.**
+
+- A `target` with a single particle, which gives it nothing to choose by.
+- `estimator = "path"` or `"corrected_path"` without an annealing sequence. `"gaussian"` and `"unbiased_gaussian"`, which are for `IENKI`.
+- `rounds` with waste-free SMC, a `tree`, `unbiased = TRUE`, or a sequence other than one `annealing` or `parameter` with its values given. It is also not available with moves that adapt within a step (`adapt = ...`), the tunings `esjd` and `score_fit`, or subspaces.
+- `unbiased = TRUE` without nested sampling.
+- `twisting`: use `weighting = backward`.
+- `bernoulli_factory` factors: use `MCMC`.
+- Parameters on which an unknown normalising constant depends. Give an estimate of it, `normaliser = sav(...)`.
+- With a `tree`: waste-free SMC, `move_only_after_resampling`, `unbiased`, other estimators, and a `termination` of the sampler.
+
+With `sequence = parameter(s, ..., factors = [...])`, ilike checks at one draw that every factor left out of `factors` does not change with `s`, and warns if one does.
+
+**Output.** The log evidence, with the attributes of section \@ref(inference-returns), and these when they apply:
+
+| Attribute | With | Meaning |
+|---|---|---|
+| `schedule`, `cess`, `barrier` | `record_schedule = TRUE` | the values of the sequence; the conditional effective sample size of each step; and a measure of how hard the path is |
+| `rounds`, `schedules`, `log_evidence_adaptive` | `rounds` | each round's steps, log evidence and barrier; its schedule; and the first round's estimate |
+| `estimator`, `log_evidence_product`, `log_evidence_start` | a path estimator | the estimator used; the usual estimate; and the part that is the evidence of the start of the path |
+| `nested_sample`, `levels`, `log_prior_mass` | nested sampling | the weighted sample (read it with `nested_sampling_weights`), the levels, and the log prior mass above the last |
+| `models` | `sequence = models(...)` | each model's log evidence and probability |
+| `nodes` | a `tree` | each node's variables and log evidence |
+
+**Example.** Find a schedule in one run, and use it in another, with `sequence = annealing(power, betas)` in the section `fixed`:
+
+```r
+z = SMC_with_MCMC(file, algorithm = "adaptive", number_of_particles = 500, record_schedule = TRUE)
+SMC_with_MCMC(file, algorithm = "fixed", number_of_particles = 500, constants = list(betas = attr(z, "schedule")))
+```
+
+**Advice.**
+
+- A good first section is `sequence = annealing(power, [0, 1])`, `target = cess(0.9)`, moves with `smc_adapt = gaussian(2.38)`, and `termination = iterations(5)`.
+- Repeat the run with a few seeds. If the log evidence varies by more than about 1, use more particles, more iterations or smaller steps.
+- Any move written for `MCMC` works here unchanged.
+
+**See also.** `path_sampling` and `bridge_sampling`, for the evidence from MCMC.
+
+**Keeping every state.** With `waste_free_chains = M`, every state of the moves becomes a particle, not only the last of each chain. This often gives better estimates for the same cost (section \@ref(waste-free-smc)).
+
+### `SMC_marginal`: SMC with a kernel {#inference-smc-marginal}
+
+SMC in which each particle is drawn from a kernel $K$ around a resampled particle of the last generation, and then weighted. $K$ need not leave the target unchanged. This function runs the weightings `marginal` and `backward`.
+
+With `marginal`, particle $x'$ has weight
+
+$$w(x') = \frac{\tilde\pi_t(x')}{\sum_j W_{t-1}^j\, K(x' \mid x_{t-1}^j)},$$
+
+and each step estimates the evidence afresh. With `backward`, a particle moved from $x$ to $x'$ has its weight multiplied by
+
+$$\frac{\tilde\pi_t(x')\, K(x \mid x')}{\tilde\pi_{t-1}(x)\, K(x' \mid x)} .$$
+
+For a random walk, $K$ cancels in the second formula and is not evaluated.
+
+**Syntax.** `SMC_marginal(recipe, results_name, number_of_particles, weighting = "marginal", ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_particles` | whole number, 1 or more | required | the number of particles |
+| `weighting` | `"marginal"` or `"backward"` | the section's, or `"marginal"` | the weighting |
+| `proposal` | string, or the result of `fit_proposal` | the section's, or the prior | the first generation, as for `IS`. With `marginal` only |
+| `smc_iterations_to_store`, `write_to_file_at_each_iteration` | | 2, `TRUE` | section \@ref(iterations-to-store) |
+
+It takes all the shared arguments.
+
+**The algorithm section** needs
+
+- `kernel = norm_rw(...)`, `mvnorm_rw(...)` or `langevin(...)`, with `smc_adapt = ...` inside it to tune it from the particles;
+- `sequence = annealing(...)`, or `sequence = repeat(T)` (section \@ref(pmc));
+- if you wish, `target`, `resampling`, `smoothing` and a `termination` of the sampler, as in chapter \@ref(smc).
+
+```
+algorithm random_walk {
+  weighting = backward
+  kernel = mvnorm_rw(theta, diag(2), smc_adapt = gaussian(c = 0.5))
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+}
+```
+
+**Where the posterior falls to zero at the edge of a parameter's range** (a standard deviation with a `gamma(2, 2)` prior, say), do not use `backward` with a random walk. A few particles then get very large weights, and the evidence comes out low in most runs: 0.9 of its value on average in one check, with 30 particles or 300. Use `marginal`, or `SMC_with_MCMC` with `transform = auto` on the moves.
+
+**Moves beside the kernel.** With `backward`, the section may also have moves. After each resampling, each particle is first moved by them at the current target, then by the kernel. They must leave the target unchanged. `termination = iterations(n)` sets how many iterations they make (1 by default).
+
+```
+algorithm rejuvenated {
+  weighting = backward
+  kernel = langevin(theta, diag(2), 0.1)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(1)
+  sequence = annealing(power, [0, 0.01, 0.05, 0.2, 0.5, 1])
+}
+```
+
+**Limits on the parameters.** With `backward`, a kernel may step to where the prior or the likelihood is zero, for example with a `gamma` prior or an ABC likelihood. ilike corrects the weights for this by itself, so that the evidence stays unbiased, by drawing from the kernel around the new point until a draw falls inside. The cost can be large when the likelihood is rarely positive, as in ABC with a small tolerance.
+
+**Refuses.**
+
+- With both weightings: a section without a `kernel`; sequences other than `annealing` and `repeat`; subspaces; `sweep`; a kernel of another kind.
+- With `backward`: a `proposal`, since the first generation is drawn from the prior.
+- With `marginal`: a kernel that does not move every variable of the model, since the weights are over the mixture of the kernel from every particle; moves beside the kernel, and `twisting`.
+
+**Output.** The log evidence. With `sequence = repeat(T)` there is also the attribute `iterations`. With `proposal = mixture(...)` there is `components`.
+
+**Advice.**
+
+- With `backward`, keep the kernel's steps small. With large steps the weights vary a lot, and the estimates with them: use `gaussian(c = 0.5)`, not the full covariance of the particles.
+- With `backward`, if the likelihood falls very steeply towards zero, as that of a standard deviation does near 0, the estimate is too small in most runs. Use smaller steps or `marginal`.
+- With `marginal`, the work at each step grows with the square of the number of particles. `parallel = TRUE` helps.
+
+**See also.** `SMC`, which is the usual way to call it; `lang_smc_backward.ilike` and `lang_marginal_smc.ilike`.
+
+**Two special forms.** `sequence = repeat(T)` stays at the posterior for $T$ generations, which with `marginal` weighting is population Monte Carlo (section \@ref(pmc)). `twisting = controlled(...)` improves the kernel of `backward` weighting from pilot runs (section \@ref(smc-controlled)).
+
+### `continue_SMC`: carry on when new data arrive {#continue-smc}
+
+An SMC run that takes in the data in order ends with the posterior given the data so far. When more observations arrive, `continue_SMC` starts from its last generation instead of from the prior, and takes in only the new rows.
+
+**Syntax.** `continue_SMC(results, data, recipe, results_name, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results` | string | required | the results folder of the run to continue. It is not changed |
+| `data` | named list | required | the new rows of each data variable that grows. A vector is a column: one row for each value |
+| `recipe` | file name or compiled recipe | required | the recipe of the run continued, with its *old* data |
+| `results_name` | string | required | a new folder for the continuation |
+| `algorithm` | string | the only section | the SMC section |
+| `schedule` | increasing vector ending at 1 | see below | the shares of all the data at which to stop on the way, the first being the share of the old data |
+| `number_of_particles` | whole number, 1 or more | that of the stored run | the number of particles |
+| `store_output` | `TRUE` or `FALSE` | `TRUE` | keep the simulations of simulation-based likelihoods, so that this run can itself be continued exactly |
+| `...` | | | other arguments of `SMC_with_MCMC` |
+
+It also takes `results_path`, `constants` and `seed`.
+
+**The algorithm section** needs `sequence = data(fraction, [0, 1], order = given)` (section \@ref(smc-sequence)). `order = given` is not needed if the sequence takes in only filters, which go through time in order anyway. The default `schedule` goes from the old data's share to 1, through the section's own later points. With a filter it takes in the new observations one at a time.
+
+**The likelihood must read the size of its data:** `for (i in 1:length(y)) ...`, not `for (i in 1:20) ...`.
+
+**What can be continued.** *Exactly* means that the particles start in the state in which the stored run ended.
+
+| Factor | Continues | Needs |
+|---|---|---|
+| exact densities | exactly | loops over the data's size |
+| a prequential scoring rule (section \@ref(scoring-rules)) | exactly: only the new rows are forecast | `write_factor_output = TRUE` in the stored run. With `rows = r`, give the new rows scored in `r` too, numbered among all the rows |
+| filters `pf`, `kf`, `enkf` that the sequence takes in one observation at a time | exactly: each particle's filter is read back | one row for each observation; `write_factor_output = TRUE`. `last_index` is raised for you. With the exchange step, the run starts from the last number of particles or members |
+| a hidden Markov model, `forward(...)` | exactly: it keeps nothing between steps | the same. As statements, loops that run to `length(y)` |
+| simulation-based likelihoods `sl`, `energy_score`, `kernel_score`, `mmd`, and ABC with `euclidean_uniform_abc`, `lp_uniform_abc` or `gaussian_abc`, in the sequence or outside it | exactly, if the stored run kept its simulations; otherwise by the exchange step (below) | `store_output = TRUE` in the estimator, as in `energy_score(10, store_output = TRUE)`; `write_factor_output = TRUE`; for `kernel_score` and `mmd`, a `bandwidth` given |
+| a simulator of whole data sets at covariates | in the sequence, by drawing new simulations; outside it, as in the row above | outside the sequence, covariates that do not grow |
+| ABC with `wasserstein_abc` or `mmd_abc`; `integrate u with is(...)`; `normaliser = sav(...)` | by the exchange step | factors outside the data sequence |
+
+These cannot be continued:
+
+- estimates with `debias = ...`;
+- `is(..., by = element)` and `is(..., keep = true)`;
+- a filter that keeps its path, `path = x`;
+- a state-space model as statements whose number of times is fixed when compiling;
+- `is(...)` or `sav(...)` inside the data sequence, or a filter outside it;
+- a simulation-based likelihood that kept only its estimates, in the sequence beside a filter.
+
+**The exchange step.** When a run kept only its estimates, not the simulations behind them, the continuation goes back to the point of the sequence before the last. It takes the last step again, and each particle draws new simulations, weighted by the ratio of the new estimate to the stored one. This is still exact in what it estimates, but it lowers the effective sample size at the start, so ilike warns.
+
+**Refuses.** Besides the above: a recipe whose data are not those of the stored run, or are in another order. Data variables that grow by different shares. A `schedule` that does not start at the old data's share. A recipe without `sequence = data(...)`.
+
+**Output.** An estimate of the log evidence of the new data given the old, $\log p(y_{\text{new}} \mid y_{\text{old}})$, with these attributes:
+
+| Attribute | Meaning |
+|---|---|
+| `log_evidence` | the log evidence of all the data so far |
+| `start` | the old data's share |
+| `continued` | the folder continued |
+
+The results folder also keeps the data and the total, so a continuation can be continued in turn, with the same recipe.
+
+**Example.** The section has `sequence = data(fraction, [0, 1], order = given)`.
+
+```r
+recipe = compile("model.ilike")
+SMC(recipe, results_name = "day1", seed = 1)
+z = continue_SMC("day1", data = list(y = c(1.1, 0.7)), recipe, results_name = "day2", seed = 2)
+attr(z, "log_evidence")                                                     # of all the data
+z = continue_SMC("day2", data = list(y = 0.9), recipe, results_name = "day3", seed = 3)
+```
+
+**Advice.** If you expect to continue a run with a simulation-based likelihood, set `store_output = TRUE` from the start. It makes the results larger. For many new data at once, a `target` in the section lets the run choose its steps.
+
+## Filters for state-space models {#filter-functions}
+
+These functions work on a state-space model on its own (chapter \@ref(ssm)): they estimate the state at each time given the data up to then, and the evidence. To learn the *parameters* of such a model, use a filter as a likelihood inside `MCMC` or `SMC` instead (section \@ref(algorithmic-likelihood)). The examples use this file, `ssm.ilike`.
+
+```
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(matrix = 0.9, covariance = 0.5)
+  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm kf { }
+
+algorithm pf {
+  particles = 1000
+}
+
+algorithm enkf {
+  ensemble_members = 1000
+  shifter = stochastic()
+}
+```
+
+| Function | Transition | Measurement | Result |
+|---|---|---|---|
+| `KF` | linear and Gaussian | linear and Gaussian | exact |
+| `EnKF` | anything that can be simulated | Gaussian around a function of the state | approximate, but works for a large state |
+| `PF` | anything that can be simulated | anything with a density | the estimated evidence is unbiased, but a large state needs very many particles |
+
+### `PF`: particle filter {#inference-pf}
+
+SMC through time. At each time, particles are moved by the transition, weighted by the density of the new observation, and resampled. The product of the average weights estimates the evidence without bias.
+
+**Syntax.** `PF(recipe, results_name, number_of_particles, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_particles` | whole number, 1 or more | required | the number of particles. In a file, `particles` |
+| `random_numbers` | `"independent"` or `"rqmc"` | `"independent"` | `"rqmc"` uses quasi-random numbers, which often make the estimate less variable for the same number of particles |
+| `scramble` | `"owen"` or `"shift"` | `"owen"` | with `"rqmc"`: how the quasi-random points are randomised. `"shift"` is cheaper, but usually less accurate |
+| `smc_iterations_to_store`, `write_to_file_at_each_iteration` | | 2, `TRUE` | section \@ref(iterations-to-store) |
+
+It takes the shared arguments except `store`.
+
+#### What the file needs {#requirements-pf}
+
+1. A state-space model (chapter \@ref(ssm)). The state's prior and its transition must be ones that can be simulated.
+2. If you wish, `proposal`: how the state at the first time is drawn (section \@ref(is-proposal)). Without it, from the prior.
+3. If you wish, `transition_proposal`: how the state is moved at later times. Without it, by the transition itself, which is the *bootstrap* filter, and the transition then needs no density.
+
+The section may also have `resampling`, `resampling_scheme`, `lookahead`, `twisting` and `bridges`, which are described in chapters \@ref(smc) and \@ref(ssm).
+
+**Refuses.** A file without a time line, `time = ssm(...)`. `random_numbers = "rqmc"` with a `transition_proposal` or with `parallel = TRUE`. A model whose data are read through a latent Gaussian observation: use `EnKF`.
+
+**Output.** The log evidence, with `relative_variance` and `distinct_ancestors`. Load the particles with `load_smc_output` (section \@ref(smc-output)).
+
+**Example.**
+
+```r
+PF("ssm.ilike", algorithm = "pf", results_name = "pf", seed = 1)
+output = load_smc_output("pf")
+```
+
+**Advice.** Repeat the run with several seeds. If the log evidence varies a lot between them, use more particles. If a few observations make the weights collapse, use a `transition_proposal` or `lookahead` that sees the next observation. With `"rqmc"`, use a power of 2 particles.
+
+**See also.** `pf(...)` as a likelihood; `estimate_variability`; `conditional_smc`, for the whole path.
+
+### `KF`: Kalman filter {#inference-kf}
+
+The exact answer for a linear Gaussian model. The distribution of the state is normal at each time, so only its mean and covariance are computed.
+
+**Syntax.** `KF(recipe, results_name, steady_state = 0, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `steady_state` | number, 0 or more | 0: never | once the covariances change by at most this from one time to the next, relative to their largest element, stop updating them. Faster for long series, with an error of about this size |
+| `kf_iterations_to_store`, `write_to_file_at_each_iteration` | | 2, `TRUE` | section \@ref(iterations-to-store) |
+
+It takes `results_name`, `results_path`, `constants` and the "Packages" arguments. It has no `seed`, `parallel`, `grain_size` or `progress`.
+
+**The file needs** a linear Gaussian state-space model:
+
+- the state's prior: `norm` for one number, or `mvnorm`. It is the distribution at the first time;
+- `transition x = linear_gaussian(...)`;
+- measurements `factor obs = linear_gaussian(...)` (section \@ref(gaussian-data-models)).
+
+The algorithm section may be empty, `algorithm kf { }`, or absent.
+
+**Refuses.** Other priors, transitions and measurements, including `nonlinear_gaussian`. Any other factor of the model that it cannot use. A file without a time line. A missing observation (`NaN`). `bridges`, which is for particle filters: use `predictions_per_update`.
+
+**Output.** The log evidence, exactly. Load the mean and standard deviation of the state at each time with `load_kf_output` (section \@ref(kf-output)).
+
+**Example.**
+
+```r
+KF("ssm.ilike", algorithm = "kf")
+```
+
+**Advice.** Use it whenever the model allows. It is also a good check of a particle filter on a simplified model. ilike uses the standard form of the filter, which can lose accuracy on badly conditioned models.
+
+### `EnKF`: ensemble Kalman filter {#inference-enkf}
+
+Follows the steps of the Kalman filter with a set of simulated states, the *ensemble*, in place of the mean and covariance. At each time the members are moved by the transition, then shifted towards the new observation using the ensemble's own covariances. For a linear Gaussian model it tends to the exact answer as the ensemble grows. Otherwise it is an approximation [@katzfuss2016understanding].
+
+**Syntax.** `EnKF(recipe, results_name, number_of_ensemble_members, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_ensemble_members` | whole number, 2 or more | required | the number of members. In a file, `ensemble_members` |
+| `estimator` | `"gaussian"` or `"unbiased_gaussian"` | `"gaussian"` | the density of each observation: the normal density with the ensemble's mean and covariance, or an unbiased estimate of that density, which depends less on the number of members [@drovandi2022ensemble]. The second needs more members than the size of the measurement plus 3 |
+| `random_numbers` | `"independent"` or `"rqmc"` | `"independent"` | `"rqmc"` uses quasi-random numbers, which usually make the estimate less variable. Every random draw of the model must then be a built-in Gaussian: a `norm` or `mvnorm` prior, and Gaussian transitions and measurements. Best with a power of 2 members |
+| `scramble` | `"owen"` or `"shift"` | `"owen"` | as for `PF` |
+| `smoother` | `TRUE` or `FALSE` | `FALSE` | also update the earlier states with each new observation (the ensemble Kalman smoother) |
+| `lag` | whole number, 0 or more | 0: all | with `smoother`: update only the states of this many last times |
+| `enkf_iterations_to_store`, `write_to_file_at_each_iteration` | | 2, `TRUE` | section \@ref(iterations-to-store) |
+
+It takes the shared arguments except `progress`, `store` and `write_factor_output`.
+
+**The file needs** a state-space model with any transition that can be simulated, and measurements that are `linear_gaussian(...)` or `nonlinear_gaussian(...)`. The algorithm section may have
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `shifter` | `stochastic()` | how the members are shifted: `stochastic()` adds noise to the data for each member; `sqrt()` and `adjustment()` use none. `sqrt()` needs `linear_gaussian(...)` measurements |
+| `likelihood = [obs1, obs2]` | every measurement | the measurement factors that the update uses. The others are left out of the run, as if they were not in the model |
+
+**Refuses.** A file without a time line. A factor of the model that it cannot use. A missing observation (`NaN`). `bridges`: use `predictions_per_update`. `"rqmc"` with `estimator = "unbiased_gaussian"`. A `transform`. For data read through a latent Gaussian observation, a shifter other than `stochastic()`.
+
+**Output.** The log evidence. It is biased, unlike that of `PF`. With `smoother = TRUE` the attribute `smoothed` is an array of the smoothed states: member, time, element of the state. Load the ensembles with `load_enk_output` (section \@ref(enk-output)).
+
+**Example.**
+
+```r
+z = EnKF("ssm.ilike", algorithm = "enkf", results_name = "enkf", smoother = TRUE, seed = 1)
+dim(attr(z, "smoothed"))
+```
+
+**Advice.** Its strength is a large state, with a few hundred members. For a small state, prefer `PF`, whose error shrinks as particles are added. To use it for parameters without its bias, correct it with a particle filter: `sequence = annealing(power, ..., factors = [f], from = [e])` in SMC (section \@ref(smc-sequence)).
+
+## Approximations and optimisers {#approximation-functions}
+
+These are fast, and are often enough on their own. Most give an approximation that can then be corrected by importance sampling.
+
+### `Laplace`: a normal at the mode {#inference-laplace}
+
+Finds the posterior mode $m$ and approximates the posterior by a normal there. Its covariance $\Sigma$ is the inverse of the negative Hessian of the log posterior. This also gives an approximation of the evidence, for $d$ parameters:
+
+$$\log Z \approx \log \tilde\pi(m) + \tfrac{d}{2} \log 2\pi + \tfrac12 \log |\Sigma| .$$
+
+It is exact for a normal posterior, and the fastest way to an approximate one.
+
+**Syntax.** `Laplace(recipe, initial_values, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `initial_values` | named list | required, unless the section has optimisers | where the search starts, with a value for every parameter. One plain list, `list(mu = 0)`, not a list of lists as in `MCMC` |
+| `draws` | whole number, 0 or more | 10000 | the number of draws from the normal, written to the results |
+| `correct` | `TRUE` or `FALSE` | `FALSE` | weight the draws by the posterior over the normal |
+| `transform` | `"auto"` or `"none"` | `"auto"` | make the approximation on the scale where each parameter is unbounded (the log of a positive one, for example; elements of one variable may have different scales), or on the model's scale |
+| `tolerance` | number | 1e-8 | stop when the norm of the gradient is below this |
+| `max_iterations` | whole number, 1 or more | 1000 | the most steps of the search |
+| `derivatives` | `"exact"` or `"differences"` | `"exact"` | what to do about a factor without a gradient or second derivatives: stop, or use differences |
+| `...` | | | arguments for `maximise`, when the section has optimisers |
+
+It also takes `results_name`, `results_path`, `algorithm`, `constants`, `seed`, `parallel` and `grain_size`.
+
+**The algorithm section** is optional. It may hold
+
+- these arguments as settings (`draws`, `correct`, ...), with `transform = auto`, `none` or a list such as `[log(s), logit(p)]`;
+- optimisers (section \@ref(optimisers)). They are run first, and the search starts from where they end.
+
+Moves of other kinds are ignored, so a section written for `MCMC` does no harm.
+
+```
+algorithm lap {
+  draws = 5000
+  correct = true
+}
+```
+
+**How the mode is found.** By Newton's method with the model's own derivatives. If only the second derivatives are missing and there are more than 10 parameters, `derivatives = "differences"` uses L-BFGS, and makes the Hessian once at the end.
+
+**Refuses.** Estimated factors, such as filters and simulators, since the Hessian of a noisy function is not useful. A discrete parameter, which has no normal approximation: sum it out with `integrate z with enumeration`, or use MCMC. A model without parameters. A missing starting value. A transform that has no exact derivatives here (`simplex`, `cov`, `corr`): use `transform = "none"`. A mode at which the Hessian is not negative definite.
+
+**Output.** A list.
+
+| Element | Meaning |
+|---|---|
+| `mode`, `covariance` | on the model's scale. The covariance is mapped there approximately (the delta method), in the order of `variables` |
+| `mode_transformed`, `covariance_transformed` | the normal itself, on the unbounded scale |
+| `log_evidence` | the approximation above |
+| `importance_log_evidence` | with `correct = TRUE`: the estimate by importance sampling |
+| `log_target`, `gradient_norm` | at the mode, on the transformed scale |
+| `converged`, `iterations` | whether and when the search stopped. There is a warning if it did not converge |
+| `search`, `hessian_by_differences` | `"newton"` or `"lbfgs"`; and whether differences were used |
+| `transformed`, `scale`, `variables` | the scale used, and the order of the parameters |
+
+With `results_name`, the draws can be loaded with `load_smc_output`.
+
+**Example.**
+
+```r
+L = Laplace("mean.ilike", algorithm = "mcmc", initial_values = list(mu = 0), correct = TRUE, results_name = "lap")
+L$mode
+c(L$log_evidence, L$importance_log_evidence)
+```
+
+**Advice.** Keep `transform = "auto"`: a normal fits much better there. The mode is then that of the density on the new scale, so it differs from the mode on the model's own scale, which `maximise` gives. Use `correct = TRUE` to see whether the approximation is good. If the two estimates of the evidence agree and the effective sample size of the draws is high, it is. A joint model with group parameters often has no useful mode: integrate them out first, with `integrate x with laplace()`.
+
+**See also.** `INLA`; `maximise`; `fit_proposal`, which makes a proposal from the result.
+
+### `INLA`: integrated nested Laplace approximation {#inference-inla}
+
+For models with a latent Gaussian field $x$, such as a random effect for each area or a smooth curve over time, and a few other parameters $\theta$, called *hyperparameters* [@rue2009approximate]. It gives the posterior of $\theta$, the marginal distribution of each element of $x$, and the evidence, without sampling. It is much faster than MCMC, and accurate for most models of this kind.
+
+**How it works.** The field is integrated out by a Laplace approximation at any given $\theta$. `INLA` finds the mode of $\theta$, evaluates its posterior at a set of points around the mode (the *design*), and combines the distributions of $x$ at those points.
+
+**Syntax.** `INLA(recipe, initial_values, theta_derivatives = "differences", ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `initial_values` | named list | required | where the search for the mode of $\theta$ starts. One plain list, as for `Laplace` |
+| `theta_derivatives` | `"differences"` | required | the Hessian in $\theta$ is made by differences of its exact gradient. This must be asked for |
+| `design` | `"auto"`, `"grid"` or `"ccd"` | `"auto"` | the points: a regular grid, or a small central composite design. `"auto"` is the grid for one or two hyperparameters, and `"ccd"` for more |
+| `step` | number above 0 | 1 | the spacing of the grid, in standard deviations |
+| `cut` | number above 0 | 4 | how far the grid goes: to where the log density is `cut`$^2/2$ below its top |
+| `f0` | number above 1 | 1.1 | the size of the `"ccd"` design |
+| `latent` | `"auto"`, `"simplified"` or `"gaussian"` | `"auto"` | the marginals of $x$. `"simplified"` corrects their mean and skewness, and needs third derivatives, which model statements have. `"auto"` uses it if it can, and says why if not |
+| `elements` | vector of whole numbers | all | correct only these elements of $x$, to save time |
+| `simplified_cutoff` | number from 0 to less than 1 | 0: exact | leave out of the correction the elements whose correlation is below this. Faster for large fields |
+| `draws` | whole number, 0 or more | 0 | the number of joint draws of $\theta$ and $x$ |
+| `transform` | `"auto"` or `"none"` | `"auto"` | the scale of $\theta$, as for `Laplace` |
+
+It also takes `algorithm`, `constants` and `seed`. Nothing is written to a folder.
+
+These check the answer:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `check` | whole number, 0 or more | 0 | at each point, compare the Laplace approximation with an estimate from this many draws of $x$ |
+| `check_method` | `"importance"` or `"annealed"` | `"importance"` | how: by importance sampling, or by an SMC sampler with `check` particles, which costs more but still works for a large field |
+| `check_moves` | whole number, 1 or more | 5 | for `"annealed"`: the moves at each step |
+| `check_rho` | number from 0 to less than 1 | tuned | for `"annealed"`: fix the size of the moves. Nearer 1 is smaller |
+| `check_joint` | whole number, 0 or more | 0 | check everything together, the design included, with this many draws of $\theta$ |
+
+**The file needs** `integrate x with laplace()` (section \@ref(integrate-laplace)) and at least one other parameter. No algorithm section is needed.
+
+**In the file.** These arguments may also be written as settings in an algorithm section, such as `design = grid` or `check = 1000`. The section may hold moves too, for `MCMC`.
+
+**Refuses.** A call without `theta_derivatives = "differences"`. A model with no variable integrated out by Laplace, or with no hyperparameters. The `"ccd"` design with more than 8 hyperparameters: `design = "grid"` is then possible, but its size grows very fast. `latent = "simplified"` where third derivatives are missing. `check_method = "annealed"` with `check` below 2.
+
+**Output.** A list.
+
+| Element | Meaning |
+|---|---|
+| `theta_summary` | the mean and sd of each hyperparameter |
+| `latent` | a row for each element of $x$: mean, sd, quantiles `q025`, `q50` and `q975`, and the method used |
+| `log_evidence` | the log evidence |
+| `theta` | the points, with their log density and weight |
+| `draws` | the joint draws, if asked for |
+| `mode`, `design`, `laplace` | the mode, the design used, and what `Laplace` gave for $\theta$ |
+| `latent_note`, `simplified_passes` | notes on the correction, and its cost at each point |
+| `check` | a row for each point: the effective sample size `ess` (or, for `"annealed"`, the number of `steps`), the `laplace` and `importance` values of $\log p(y \mid \theta)$, and their `difference` |
+| `check_theta_summary`, `check_log_evidence`, `check_latent` | the answers computed again with the corrected values |
+| `joint` | the result of `check_joint`. Its `theta_summary` and `log_evidence` give each answer three ways: `inla`, `laplace` and `exact`. It also has `ess`, `latent` and `draws` |
+
+In `joint`, the difference between `inla` and `laplace` is the error of the design. The difference between `laplace` and `exact` is the error of the approximation of $x$.
+
+**Example.** With the file `lang_inla.ilike`, weekly counts with a smooth rate:
+
+```r
+file = system.file("extdata", "lang_inla.ilike", package = "ilike")
+I = INLA(file, initial_values = list(s = 0.2, mu = 0), theta_derivatives = "differences", check = 1000)
+I$theta_summary
+head(I$latent)
+I$check
+```
+
+The file also has a section for `MCMC` on the same model, to compare with.
+
+**Advice.**
+
+- Run once with `check = 1000`. If `difference` is small at the points with most weight, the answer is good.
+- `check` cannot see a design that is too coarse. `check_joint` can.
+- For a large field, `ess` can be low even when each marginal is good, because many small errors add up. Use `check_method = "annealed"` there.
+- The `"ccd"` design has few points, so the sds of skewed hyperparameters can come out too small. If they matter, use a `"grid"` with up to three or so.
+- Large fields use sparse matrices by themselves. `simplified_cutoff = 0.01` saves time if correlations die out quickly.
+
+**See also.** `Laplace`; `sample_path(x)`, to bring the field back in MCMC.
+
+### `IENKI`: iterative ensemble Kalman inversion {#inference-enki}
+
+Moves an ensemble from the prior to the posterior of a model with a Gaussian likelihood, by ensemble Kalman updates along the tempered targets $p(\theta)\, p(y \mid \theta)^{\phi_t}$ [@iglesias2018bayesian]. It needs few evaluations of the model and no gradients. It is exact in the limit for a linear model with a normal prior, and an approximation otherwise.
+
+The update needs a likelihood that it can predict measurements from: a factor `linear_gaussian(...)` or `nonlinear_gaussian(...)`, or one with a simulator, `sbi(..., simulate = ...)`. A model with none of these stops with a message, and so does one with another factor as well, which the method would have to leave out (`likelihood = [f]` leaves factors out on purpose). A data statement such as `y ~ norm(theta, 1)` is not used by this method: write it as `factor f = linear_gaussian(y, theta, 1, 1)`. With an ABC factor, only its simulator is used, not its tolerance, and the run says so.
+
+**Syntax.** `IENKI(recipe, results_name, number_of_ensemble_members, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_ensemble_members` | whole number, 2 or more | required | the number of members. In a file, `ensemble_members` |
+| `estimator` | `"product"`, `"gaussian"`, `"unbiased_gaussian"`, `"path"` or `"corrected_path"` | `"product"` | how the evidence is estimated (section \@ref(evidence-estimator)). The two path estimators need a sequence of many steps, and simulate each member twice at each step |
+| `enki_iterations_to_store`, `write_to_file_at_each_iteration` | | 2, `TRUE` | section \@ref(iterations-to-store) |
+
+It takes the shared arguments except `progress`, `store` and `write_factor_output`.
+
+**The file needs** a prior that can be simulated, and a likelihood `linear_gaussian(...)` or `nonlinear_gaussian(...)` (section \@ref(gaussian-data-models)). Several likelihood factors are used together at each step. The algorithm section may have
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `sequence = annealing(power, [...])` | one step from the prior to the posterior | the powers $\phi_t$ |
+| `target`, such as `cess(0.7)` | the powers in the sequence | choose the powers while running (chapter \@ref(smc)) |
+| `shifter` | `stochastic()` | as for `EnKF` |
+| `transform` | none | `auto`, or a list such as `[log(sigma), logit(p)]`: move the ensemble on an unbounded scale (section \@ref(move-transforms)) |
+| `likelihood = [...]` | every likelihood factor | the factors that the update uses |
+
+```
+model {
+  theta ~ norm(0, 1)
+  factor obs = linear_gaussian(data = y, state = theta, matrix = 1, covariance = 1)
+}
+
+algorithm enki {
+  sequence = annealing(power, [0, 0.25, 0.5, 1])
+  shifter = stochastic()
+  ensemble_members = 4000
+}
+```
+
+**Refuses.** Sequences other than `annealing`.
+
+**Output.** The log evidence, with the attribute `estimator` if it is not the default. Load the ensembles, one for each target, with `load_enk_output` (section \@ref(enk-output)). They are on the model's own scale.
+
+**Example.**
+
+```r
+IENKI("enki.ilike", algorithm = "enki", results_name = "enki", seed = 1)
+output = load_enk_output("enki")
+```
+
+**Advice.** Always give a `sequence` of several steps. Use `transform = auto` when a parameter is positive or bounded, since otherwise members can leave its range. Check the answer by importance sampling from `fit_proposal("enki")`.
+
+**See also.** `EnKF`; `ienki_abc`, which uses the same idea for a simulator.
+
+### `MFDS`: ensembles for expensive simulators {#inference-mfds}
+
+A specialised method, for a model that is close to linear and too expensive for MCMC. The posterior is written as the resting point of a filter, and an ensemble is moved towards it by repeated Kalman updates without gradients [@huang2022efficient]. It gives an approximate posterior, and no evidence.
+
+**When to use it.** It is for a restricted range of models, and is not a first choice. *All* of these should hold:
+
+- the simulator is close to linear in the parameters over the whole of the prior;
+- the noise is close to normal;
+- the posterior has one mode;
+- each evaluation is too expensive for `MCMC` or `SMC`.
+
+Elsewhere the ensemble can settle far from the posterior, usually too wide, and nothing in its output shows it. So treat the result as an approximation to be checked, with `correct = TRUE`. The exception is a hierarchical model with data in groups (section \@ref(inference-mfds-hierarchical)). There MFDS only chooses where to evaluate the model, and the answer does not rest on its approximation.
+
+**Syntax.** `MFDS(recipe, results_name, number_of_ensemble_members, number_of_iterations = NULL, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `number_of_ensemble_members` | whole number, 2 or more | required | the number of members (below). In a file, `ensemble_members` |
+| `number_of_iterations` | whole number, 1 or more | until it settles | the number of iterations. With `tolerance`, the most made (1000 if not given). In a file, `iterations` |
+| `delta_t` | number between 0 and 1 | 0.5 | the size of a step |
+| `noise` | `"auto"`, `"known"` or `"estimated"` | `"auto"` | where the covariance of the data's noise comes from (below) |
+| `tolerance` | number above 0 | 0.01 if no number of iterations is given; otherwise off | stop when the ensemble is within about this many posterior standard deviations of where it is going |
+| `iterations_to_store` | whole number | 2 | how many iterations are kept in memory |
+| `correct` | `TRUE` or `FALSE` | `FALSE` | correct the answer by importance sampling (below) |
+| `draws` | whole number | 10000; 1000 for a hierarchical model | the points of the correction, or the points for each group |
+| `df` | number above 0 | 5 | the degrees of freedom of the fitted proposal, as in `fit_proposal` |
+| `prior_weight` | number from 0 to less than 1 | 0.1 | the share of the prior in it |
+| `working_prior`, `number_of_chains`, `initial_values` | | | hierarchical models only (section \@ref(inference-mfds-hierarchical)) |
+
+It takes the shared arguments except `progress`, `store` and `write_factor_output`. `results_name` is required.
+
+**The file needs**
+
+- *a normal prior with fixed arguments*: `norm` or `mvnorm`, also in loops, or `lnorm` or `mvlnorm`, for which it moves the logarithm. Write any other transformation as a deterministic node: `u ~ norm(0, 1)`, then `sigma <- exp(u)`;
+- *a likelihood that can be simulated*: model statements on the data, `linear_gaussian`, `nonlinear_gaussian`, or `sbi(simulate = ..., data = ...)`. Several such factors are simulated together.
+
+The algorithm section may have `shifter = adjustment()` or `stochastic()`, and `transform = cpp::f`. The last is a function `Parameters f(const Parameters &parameters)` that gives the model's parameters, under the same names, from the normal ones in the prior statements. Prefer a deterministic node: with `transform`, the same file means a different prior to every other algorithm.
+
+```
+data {
+  y = [0.3, 1.4, 0.9]
+}
+
+model {
+  theta ~ lnorm(0, 1)
+  for (i in 1:3) y[i] ~ norm(log(theta), 1)
+}
+
+algorithm mfds {
+  ensemble_members = 100
+}
+```
+
+**The noise of the data.**
+
+| `noise =` | The covariance is | Needs | More members than |
+|---|---|---|---|
+| `known` | that of the model. The members go through the data's mean, without simulated noise | normal data, with a covariance that depends on no parameter | the number of parameters |
+| `estimated` | estimated from the ensemble | any simulator | parameters and data values together, and many more to be accurate |
+| `auto` | `known` where the model allows it, otherwise `estimated` | | |
+
+With an ABC likelihood that has a normal kernel, `sbi(gaussian_abc(..., tolerance = e, scale = s), ...)`, the kernel is part of the noise. `auto` adds it to the simulator's own noise, which is estimated. `known` takes it as all of the noise, for a simulator without randomness. `estimated` ignores it. The tolerance of other ABC kernels is not used, and a message says so.
+
+**The update.** `adjustment()` is the default when the noise is known, and `stochastic()` when it is estimated. With known noise and `adjustment()`, no random numbers are used after the first ensemble, and the answer for a linear normal model is exact.
+
+**When it stops.** With known noise and `adjustment()` the ensemble settles, so no number of iterations is needed. Otherwise it keeps wandering: `tolerance` is refused, and you must give `number_of_iterations`. A settled ensemble is not necessarily right.
+
+**Correcting it.** `correct = TRUE` fits a proposal to the last ensemble (section \@ref(inference-fit-proposal)) and draws `draws` points from it, weighted by the exact posterior. A likelihood that can be evaluated or estimated is needed. The weighted points are in the folder `corrected` inside the results. If they have a small effective sample size, ilike warns that the correction is not reliable. A few rounds of `IS`, each with a proposal fitted to the last, often work better then:
+
+```r
+IS("abc.ilike", results_name = "round1", number_of_importance_points = 2000)
+for (i in 2:5)
+  IS("abc.ilike", results_name = paste0("round", i), number_of_importance_points = 2000,
+     proposal = fit_proposal(paste0("round", i - 1)))
+```
+
+**Refuses.** Other priors. `transform = auto`, or a list of transforms. A likelihood that cannot be simulated: a density written as a function, `+=` terms, or a filter. Too few members. `shifter = sqrt()`. `correct = TRUE` with `transform = cpp::f`.
+
+**Output.** The name of the results folder, invisibly. Load the ensembles, one target for each iteration, with `load_enk_output`. They are on the model's scale. With `correct = TRUE` it has the attributes `importance_log_evidence`, the log evidence, and `effective_draws`, the effective sample size.
+
+**Example.**
+
+```r
+fit = MFDS("mfds.ilike", results_name = "mfds", correct = TRUE, seed = 1)
+attributes(fit)
+output = load_enk_output("mfds")
+```
+
+**Advice.** Compare two values of `delta_t`, such as 0.5 and 0.1 with more iterations: a nonlinear model gives different answers. More members do not remove the approximation. For long data, use a few summaries, so that fewer members are enough.
+
+#### Hierarchical models {#inference-mfds-hierarchical}
+
+When the prior of each group's parameters depends on hyperparameters, `MFDS` sees it, and works in two stages.
+
+1. *All the evaluations of the data's mean.* Each group's parameters are given a wide *working prior* in place of their own, so that the groups are independent. All are fitted by MFDS at once: one evaluation of the mean serves every group. Then `draws` points are drawn for each group from a proposal fitted to it, and the mean is evaluated there.
+2. *MCMC on the hyperparameters*, by the section's moves. The likelihood is an average over the stored points [@lunn2013fully; @hogg2010inferring], so it needs no more evaluations of the mean:
+
+$$p(y_k \mid \phi) \approx \frac{1}{N} \sum_{i = 1}^{N} \frac{p(y_k \mid \theta_{ki})\, p(\theta_{ki} \mid \phi)}{q_k(\theta_{ki})} .$$
+
+The answer becomes exact as `draws` grows, and the number of evaluations does not grow with the number of groups.
+
+```
+model {
+  mu ~ norm(0, 2)
+  tau ~ lnorm(0, 1)
+  for (k in 1:8) theta[k] ~ norm(mu, tau)
+  for (k in 1:8) y[k] ~ norm(theta[k] + 0.1 * theta[k]^3, 1)
+}
+
+algorithm mfds {
+  ensemble_members = 10
+  draws = 1000
+  move a = metropolis(norm_rw(mu, 1))
+  move b = metropolis(norm_rw(tau, 0.8), transform = auto)
+  termination = iterations(4000)
+}
+```
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `draws` | whole number, 10 or more | 1000 | the points for each group |
+| `working_prior` | named list of `c(mean, sd)` | from draws of the file's own prior | the working prior, as in `list(theta = c(0, 5))`. On the log scale for a positive parameter |
+| `number_of_chains` | whole number, 1 or more | 4 | the number of chains for the hyperparameters |
+| `initial_values` | list of named lists | drawn from the prior | where these chains start, as for `MCMC`. If a prior is improper, they are needed, with a value of every parameter |
+
+**The model needs**
+
+- normal data, whose noise is fixed or depends on hyperparameters only (`y[k, j] ~ norm(theta[k], s)`, with a move for `s`);
+- the centred form, `theta[k] ~ norm(mu, tau)`, not `mu + tau * z[k]`;
+- moves for the hyperparameters only, and a `termination`, which is theirs. `nuts`, `hmc` and `langevin` work too;
+- more members than one group has parameters.
+
+The groups' parameters need not have a normal prior. A parameter that the mean of every group reads joins the groups into one, which works only if there are few of them.
+
+**Refuses.** `correct = TRUE`, which is not needed. `noise = "estimated"`. `shifter = stochastic()`. `transform = cpp::f`. A section without moves.
+
+**Output.** The folder's name, with the attributes `effective_points`, how many points represent each group; `evaluations`, of the data's mean; and `rhat`, for each hyperparameter. Load the draws with `load_mcmc_output`, the groups' parameters included.
+
+```r
+fit = MFDS("mfds_hierarchical.ilike", results_name = "groups", seed = 1)
+attr(fit, "effective_points")
+output = load_mcmc_output("groups")
+```
+
+**Advice.** It pays when the mean is expensive to evaluate and each group has few parameters. With several modes in a group there is little gain.
+
+- If ilike warns that a group has few effective points, use more `draws`.
+- If it warns that the chains disagree, run them longer. This costs no evaluations. With many hyperparameters, use `nuts`.
+- The working prior must cover the posterior of every group. It is not part of the answer.
+- A few divergent paths of `nuts` can come from the sum over the points. More `draws` make them rarer.
+
+### `maximise`: the mode, or maximum likelihood {#inference-maximise}
+
+Runs an algorithm section that climbs instead of sampling, and returns the point it reaches. There are three kinds of section, all described in chapter \@ref(optimisers).
+
+| The section has | What is done | For |
+|---|---|---|
+| moves `sgd`, `adam`, `newton` or `lbfgs` | climbs from each starting value | a function with one peak, or a good starting value |
+| `sequence = annealing(power, [0, 1, 1000])`, with powers beyond 1, or `sequence = level_set(...)` | a global search by `SMC_with_MCMC`; simulated annealing with `particles = 1` | several peaks |
+| `saem(...)` or `pgd(...)`, beside moves on latent variables | averages over the latent variables | maximum likelihood with latent variables |
+
+**Syntax.** `maximise(recipe, initial_values, algorithm, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `initial_values` | list of named lists | drawn from the prior, for optimisers | for optimisers, one for each start. For `saem` and `pgd`, exactly one, with the variables maximised over. Not for a global search |
+| `refine` | string | none | after a global search: the name of a section of optimisers, to be run from the best point found. Give it the same objective |
+| `...` | | | arguments of `MCMC` (such as `number_of_chains`), or for the other two kinds of section, of `SMC_with_MCMC` |
+
+It also takes `results_name`, `results_path`, `algorithm`, `constants` and `seed`. Without `results_name`, the path is written to a temporary folder, which is then removed.
+
+**What is maximised.** The log of the factors that the moves use. By default these are all of them, so the result is the posterior mode. With `factors = [y]` on every move it is the maximum likelihood estimate. A global search takes `objective = likelihood` (the default) or `posterior` in its sequence.
+
+**The algorithm section** needs a `termination`, for optimisers: `converged(gradient = 1e-8, max_iterations = 10000)`, which stops each chain when its last gradient is this small, or `iterations(n)`.
+
+```
+algorithm mle {
+  move m = newton(theta, hessian = model, factors = [y])
+  termination = converged(gradient = 1e-10)
+}
+```
+
+**Refuses.** Moves that are not optimisers: use `MCMC`. `robbins_monro`: use `find_root`. An annealing that ends at power 1 or below. A global search with `initial_values`, or with a `proposal` and neither an `objective` nor `factors`. `refine` without a global search.
+
+**Output.** A list. For optimisers:
+
+| Element | Meaning |
+|---|---|
+| `optimum` | the last point of each chain, a list of named lists |
+| `average` | the average of the second half of each chain. Use it when the gradient is noisy |
+| `objective` | the log of the factors at each optimum |
+| `hessian` | their Hessian at the first optimum, in the order of `variables`. `NULL`, with a warning, if a factor has no second derivatives |
+| `gradient_norm`, `iterations` | for each chain |
+| `path` | the whole path |
+| `variables`, `factors` | what was moved, and the numbers of the factors maximised (`NULL` for all) |
+
+A global search also gives `best` and `best_objective`, the best point seen at any step; `particles` and `particle_objectives`, the last generation; and `method`. With `refine`, `optimum` is the refined point, and `annealed_optimum` and `annealed_objective` are the point before. The output of `saem` and `pgd`, with their standard errors, is in section \@ref(saem).
+
+**Example.**
+
+```r
+m = maximise(recipe, algorithm = "mle", initial_values = list(list(theta = 0), list(theta = 5)))
+m$optimum[[which.max(m$objective)]]
+sqrt(diag(solve(-m$hessian)))          # approximate standard errors
+```
+
+**Advice.** Start from several points, and compare their `objective`. For a smooth exact model use `lbfgs` or `newton`; for noisy gradients use `adam` or `sgd`, and read `average`.
+
+**See also.** `Laplace`, which adds a covariance and the evidence; `find_root`.
+
+### `find_root`: a zero of a function {#inference-find-root}
+
+Looks for the value of a parameter at which a function $h$ of yours is zero, by stochastic approximation [@robbins1951stochastic]. The function may be noisy. One use is the method of simulated moments: $h$ is the observed summary minus the average of some simulated ones.
+
+**Syntax.** `find_root(recipe, initial_values, algorithm, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `initial_values` | list of named lists | drawn from the prior | one for each start |
+| `...` | | | arguments of `MCMC`, such as `number_of_chains` |
+
+It also takes `results_name`, `results_path`, `algorithm`, `constants` and `seed`. Without `results_name`, the path is not kept in a folder.
+
+**The algorithm section** needs moves of the kind `robbins_monro(x, h = cpp::h, ...)`, whose options are in section \@ref(robbins-monro), and a `termination`, as for `maximise`. In `converged(gradient = g)`, the size of $h$ takes the place of the gradient. $h$ is a C++ function that returns its value under the name of the variable. The model must give the variable a distribution, which plays no part.
+
+```
+model {
+  theta ~ norm(0, 10)
+}
+
+algorithm root {
+  move m = robbins_monro(theta, h = cpp::h, rate = 0.1, decay = 0)
+  termination = converged(gradient = 1e-10, max_iterations = 5000)
+}
+
+cpp {
+Parameters h(RandomNumberGenerator &rng, const Parameters &parameters) {
+  double t = parameters["theta"][0];
+  Parameters out;
+  out["theta"] = arma::mat(1, 1, arma::fill::value(2.0 - t*t*t));
+  return out;
+}
+}
+```
+
+**Refuses.** Moves other than `robbins_monro`: use `maximise` for a maximum. `factors` and `transform` on the move, since $h$ is not a factor and is on the variable's own scale.
+
+**Output.** A list: `root`, the last point of each chain; `average`, the average of the second half of each; `h_norm`, the last size of $h$; `iterations`; `variables`; and `path`.
+
+**Example.**
+
+```r
+r = find_root("root.ilike", algorithm = "root", initial_values = list(list(theta = 0.5)))
+r$root[[1]]$theta
+```
+
+**Advice.** For an exact $h$, use a constant gain (`decay = 0`) and read `root`. For a noisy one, use a decaying gain and `iterations(n)`, and read `average`. If the path runs away from the root, $h$ has the wrong sign: return $-h$ from the function. (`scale` must be a positive number or a symmetric positive definite matrix; a negative one is refused.)
+
+## The evidence from MCMC, and the density at a point {#evidence-functions}
+
+`IS` and `SMC` estimate the evidence as they run. The next two functions estimate it for algorithms that do not, and give more precise estimates when used well.
+
+| Method | Good for |
+|---|---|
+| `bridge_sampling(recipe)` | a posterior that is close to normal after bounded parameters are transformed: the most precise for the effort |
+| `bridge_sampling(recipe, bridge = "path")` | a posterior far from normal |
+| `path_sampling(recipe, method = ...)` | the same, and an estimate that is unbiased for the *log* evidence |
+| either, with `sequence = parameter(s, ...)` | the evidence as a function of a parameter or hyperparameter (section \@ref(inference-parameter-paths)) |
+
+### `path_sampling`: along a path {#inference-path-sampling}
+
+The *path* joins the prior to the posterior by raising the likelihood to a power $\lambda$ from 0 to 1. The log evidence is an integral along it [@gelman1998simulating]:
+
+$$\log Z = \int_0^1 E_\lambda[\log p(y \mid \theta)]\, d\lambda,$$
+
+where $E_\lambda$ is the average under the posterior tempered by $\lambda$. Four methods estimate it.
+
+| `method =` | What is run | The section is for | The estimate |
+|---|---|---|---|
+| `"unbiased"` | pairs of coupled chains, each pair at its own random power [@rischard2018unbiased] | `unbiased_MCMC` | unbiased for $\log Z$, with a standard error |
+| `"mcmc"` | one MCMC run at each power of a grid (*power posteriors*) [@friel2008marginal] | `MCMC` | consistent, with an error from the grid. No standard error |
+| `"smc"` | one SMC run, with `estimator = "path"` | `SMC` | the same |
+| `"tempering"` | one MCMC chain that also moves along the grid (*simulated tempering*) | `MCMC` | with a standard error |
+
+**Syntax.** `path_sampling(recipe, method = "unbiased", ...)`
+
+| Name | Type | Default | For | Meaning |
+|---|---|---|---|---|
+| `method` | string | `"unbiased"` | | one of the four |
+| `initial_values` | list of one named list | draws from the prior | all but `"smc"` | one starting value for every chain, without the power |
+| `pairs` | whole number, 2 or more | 1000 | `"unbiased"` | the number of pairs |
+| `powers` | `"uniform"` or `"tuned"` | `"uniform"` | `"unbiased"` | how each pair's power is drawn. `"tuned"` runs a pilot, and draws more powers where the estimates vary most |
+| `pilot_pairs` | whole number | 20 | `"tuned"` | the pairs of the pilot at each point of `grid` |
+| `level` | number between 0 and 1 | 0.95 | `"unbiased"` | the level of the interval |
+| `grid` | increasing vector from 0 to 1 | $(j/20)^5$ for $j = 0, \ldots, 20$; for `"tuned"`, 0, 0.1, ..., 1 | all but `"smc"` | the powers. The default puts most near 0, where the average changes fastest |
+| `discard` | number from 0 to less than 1 | 0.1 | `"mcmc"`, `"tempering"` | the share of each run that is left out at its start |
+| `pilot` | number above 0 and at most 1 | 0.2 | `"tempering"` | the length of the pilot run, as a share of the section's iterations |
+| `rounds` | whole number, 1 or more | 1 | `"tempering"` | with more than 1, first improve the balance between the points by `rounds - 1` short runs |
+| `...` | | | | arguments of the function that is run: `constants`, `parallel`, and `burn_in`, `length` and `lag` for `"unbiased"` |
+
+It also takes `algorithm` and `seed` (1 by default).
+
+**The algorithm section** needs moves for the parameters, and one sequence that names the factors to raise: `sequence = annealing(power, [0, 1], factors = [y])`. Its values are used by `"smc"` only. It also needs what its algorithm needs: `estimator = unbiased(...)`, `termination = iterations(n)`, or `particles`.
+
+```
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = annealing(power, [0, 1], factors = [y])
+  estimator = unbiased(burn_in = 5, length = 50, lag = 5)
+}
+
+algorithm grid {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = annealing(power, [0, 1], factors = [y])
+  termination = iterations(5000)
+}
+
+algorithm smc {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = annealing(power, (0:30/30)^5, factors = [y])
+  particles = 1000
+}
+```
+
+**Between two models.** With `from = [z]` in the sequence, those factors are raised to $1 - \lambda$. The path then goes from one model to another, and the estimate is the log ratio of their evidences.
+
+**Refuses.** Factors along the path that are estimates, since the average log of an estimate is not the log likelihood. A section without such a sequence, or with several. `results_name`, `results_path`, `store`, `write_factor_output`, `workers` and `budget`, which it sets itself. A `grid` that does not run from 0 to 1. More than one starting value.
+
+**Output.** A data frame with one row: `Estimate`, `StandardError`, `Lower`, `Upper` and `Pairs`, with `NA` for what the method does not give. Its attributes:
+
+| Attribute | Method | Meaning |
+|---|---|---|
+| `method` | all | the method |
+| `per_pair` | `"unbiased"` | each pair's `Power`, its estimate `H`, and the density with which the power was drawn |
+| `pilot` | `"tuned"` | the powers of the pilot, and how much the estimates vary there |
+| `per_power` | `"mcmc"` | the average log likelihood at each power |
+| `curve` | `"tempering"` | the log evidence at each point, less that at the first |
+| `visits` | `"tempering"` | how often each point was visited |
+| `pseudo_prior` | `"tempering"` | the weights that balance the points |
+| `bridges_estimate` | `"tempering"` | a second estimate, by bridges between neighbouring points. `NA` if a point has fewer than 20 visits |
+
+**Example.** With `lang_path_sampling.ilike`, which has the three sections above:
+
+```r
+path_sampling(recipe, algorithm = "unbiased", pairs = 1000, powers = "tuned")
+path_sampling(recipe, algorithm = "grid", method = "mcmc")
+path_sampling(recipe, algorithm = "smc", method = "smc")
+e = path_sampling(recipe, algorithm = "grid", method = "tempering", rounds = 3)
+attr(e, "visits")
+```
+
+**Advice.**
+
+- `"mcmc"` is the simplest to check: plot `per_power`, and add powers where it bends.
+- For `"unbiased"`, choose `burn_in` and `lag` of a few times the meeting time (`tune_unbiased_MCMC`). If the chains have often not met, the estimates have very heavy tails. `powers = "tuned"` helps when the log likelihood changes fast near 0.
+- For `"tempering"`, look at `visits`. A point that is rarely visited means that the points or their balance need to change: use more points or `rounds`.
+
+**See also.** `bridge_sampling(..., bridge = "path")`, which uses the same draws without the error of the grid.
+
+### `bridge_sampling`: from posterior draws {#inference-bridge-sampling}
+
+Estimates the evidence by comparing draws from the posterior with draws from a distribution whose normalising constant is known [@meng1996simulating; @gelman1998simulating]. With $l = \tilde\pi/g$ the ratio of the unnormalised posterior to that distribution $g$, and $s_1$ and $s_g$ the shares of the two sets of draws, it repeats
+
+$$\hat Z \leftarrow \frac{\text{average over } g \text{ of } \; l / (s_1 l + s_g \hat Z)}{\text{average over the posterior of } \; 1 / (s_1 l + s_g \hat Z)}$$
+
+until it no longer changes.
+
+**Two forms.**
+
+| `bridge =` | What is compared | The section |
+|---|---|---|
+| `"normal"` | the posterior with a normal, fitted to half of the draws. The other half enter the estimate [@overstall2010default; @gronau2017tutorial] | an ordinary one for `MCMC` |
+| `"path"` | neighbouring points of a path from the prior to the posterior. The log evidence is the sum of the steps. No normal is fitted | as for `path_sampling`, with a `sequence` |
+
+**Syntax.** `bridge_sampling(recipe, algorithm = NULL, ...)`
+
+| Name | Type | Default | For | Meaning |
+|---|---|---|---|---|
+| `bridge` | `"normal"` or `"path"` | `"normal"` | | the form |
+| `samples` | data frame | none: run `MCMC` | `"normal"` | posterior draws from `load_mcmc_output`, after any burn-in. At least 20 |
+| `burn_in` | number from 0 to less than 1 | 0.1 | `"normal"` | the *share* of the MCMC run left out at its start (not a number of iterations). Not used with `samples` |
+| `transform` | `TRUE` or `FALSE` | `TRUE` | `"normal"` | map bounded parameters to the whole line first, where a normal fits much better |
+| `sampler` | `"mcmc"`, `"smc"` or `"tempering"` | `"mcmc"` | `"path"` | where the draws come from: one MCMC run at each point, one SMC run, or one tempering chain as in `path_sampling` |
+| `grid` | increasing vector from 0 to 1, or `"tuned"` | $(j/20)^5$ for $j = 0, \ldots, 20$ | `"path"`, not `"smc"` | the points. `"tuned"` places as many points from a pilot run, so that every step is equally hard. It is for `sampler = "mcmc"` only |
+| `pilot` | number above 0 and at most 1 | 0.2 | `"tuned"`, `"tempering"` | the length of the pilot run, as a share of the section's iterations |
+| `discard` | number from 0 to less than 1 | 0.1 | `"path"` | the share of each run left out at its start |
+| `initial_values` | list of named lists; for `"path"`, of one | draws from the prior | `MCMC` runs | where the chains start |
+| `tolerance` | number | 1e-10 | | stop when the log of the estimate changes by less than this |
+| `max_iterations` | whole number | 1000 | | the most repeats |
+| `...` | | | `"path"` | arguments of `MCMC` or `SMC_with_MCMC`; `rounds` for `"tempering"` |
+
+It also takes `constants` and `seed` (1 by default).
+
+**Refuses.**
+
+- With `"normal"`: any likelihood that is an estimate (`pf`, `enkf`, `sbi`, and integrals by `is` or `smc`), since the density of each draw must be exact. `kf`, `forward` and `laplace()` are exact, and allowed. With `"path"`, only the factors along the path must be exact. For estimates, use `IS` or `SMC`.
+- With `"normal"`: discrete and matrix parameters, and simplex, covariance, correlation and ordered ones.
+- Parameters that change an unknown normalising constant, estimated or not (section \@ref(unnormalised)). With `"path"`, only if the path changes the factors of that distribution.
+- Draws with no overlap between neighbouring points of a path: use more points.
+- `sampler = "tempering"` when a point has fewer than 20 visits.
+
+**Output.** A data frame with one row: `Estimate` (of $\log Z$), `StandardError`, `Iterations` and `Draws`. Its attributes:
+
+| Attribute | With | Meaning |
+|---|---|---|
+| `proposal`, `transforms` | `"normal"` | the normal's mean and covariance, and how each element was transformed |
+| `bridges` | `"path"` | each step's two points and log ratio |
+| `curve` | `"path"` | the log evidence at each point, less that at the first, with standard errors |
+| `path_sampling`, `per_point` | `"path"`, except `"tempering"` | what path sampling gives from the same draws, and the averages it uses |
+| `pilot`, `grid` | `grid = "tuned"` | the pilot's points, and the points used |
+| `rao_blackwellised`, `visits` | `"tempering"` | the estimate that `path_sampling` gives, which is the better one, and the visits |
+
+**Example.**
+
+```r
+bridge_sampling("mean.ilike", algorithm = "mcmc")
+
+e = bridge_sampling(recipe, algorithm = "grid", bridge = "path", grid = "tuned")
+attr(e, "path_sampling")
+bridge_sampling(recipe, algorithm = "smc", bridge = "path", sampler = "smc")
+```
+
+**Advice.**
+
+- Begin with the normal form. It needs one ordinary MCMC run that has converged.
+- If `Estimate` and `attr(e, "path_sampling")` disagree, run longer or use more points. The first has a small bias that shrinks with longer runs, and the second an error that shrinks with more points.
+- With `sampler = "smc"` and `"tempering"` the standard error of the bridges is too small. Repeat the run with a few seeds to see the real spread.
+
+### Along a parameter: the evidence as a curve {#inference-parameter-paths}
+
+Both functions also take a path along a parameter $s$ of the model, instead of a power. They then estimate $\log z(s_K) - \log z(s_1)$, where $z(s)$ is the evidence with $s$ held at that value, and give the whole curve. If $s$ is a hyperparameter of a prior, the curve is its marginal likelihood, as used in empirical Bayes.
+
+```
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:5) y[i] ~ norm(mu, s)
+}
+
+algorithm runs {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = parameter(s, (20:4)/4, factors = [y])
+  termination = iterations(2000)
+}
+```
+
+`parameter(s, [...], factors = [...])` gives the parameter, its values, and the factors that read it. The parameter has no distribution in the model.
+
+```r
+e = bridge_sampling(recipe, algorithm = "runs", bridge = "path")
+attr(e, "curve")
+path_sampling(recipe, algorithm = "runs", method = "mcmc")
+```
+
+**What is run.** The methods and samplers are those above, with the values of $s$ in place of the powers: one MCMC run at each value, one SMC run along the sequence, one tempering chain, or, for `method = "unbiased"`, pairs of chains, each at its own $s$. `grid` gives other values than those of the sequence. For `powers = "tuned"` it must cover the same interval.
+
+**Extra output.** `curve` gives $\log z(s) - \log z(s_1)$ at each value (not for `method = "unbiased"`). `cdf`, given with it, reads the curve as a distribution of $s$: it is the posterior of $s$ under a uniform prior between the two ends. `path_sampling` with `"mcmc"` or `"smc"` has `per_value` in place of `per_power`, and with `"unbiased"`, `per_pair` has `Value` in place of `Power`.
+
+**When the prior reads `s`,** as in `mu ~ norm(0, s)`:
+
+- it is added to `factors` by itself;
+- every algorithm section of the file needs the sequence, since it gives $s$ its value. For a run without one, give `s` in `constants`;
+- a prior written as `density(log = ...)` must keep every term that depends on $s$;
+- `SMC` along the sequence gives $\log p(y \mid s)$ at each value of $s$ by itself;
+- the prior of a variable integrated out may read `s` with `integrate u with conjugate`, but not with `is` or `smc`.
+
+**Refuses.** A move that changes $s$. Factors reading $s$ that are estimates. Infinite values, or the same value twice in a row.
+
+**Caution.** List every factor that reads $s$, or leave `factors` out, in which case every factor is evaluated again. One that is left out keeps its first value, and the answer is then wrong. ilike warns when it can see this.
+
+**Advice.** Path sampling needs closely spaced values, since its error comes from the spacing. The bridges do not have this error. For `"unbiased"`, a `burn_in` and `lag` that are too short give very heavy tails. An example file is `lang_parameter_path.ilike`.
+
+### `evaluate_log`: the density at a point {#inference-eval}
+
+Computes the log of the unnormalised posterior, $\log p(\theta) + \log p(y \mid \theta)$, at one point. Use it to check a model before running anything.
+
+**Syntax.** `evaluate_log(recipe, parameters, index, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `parameters` | named list | required | a value for every variable |
+| `index` | vector of whole numbers | every factor | which factors to add up, numbered from 1 in the order in which they first appear in the model section (below) |
+
+It also takes `results_name`, `results_path`, `algorithm`, `constants`, `seed` and the "Packages" arguments. `grain_size` has no effect, and a warning says so.
+
+#### What the file needs {#requirements-eval}
+
+Factors that can be evaluated: for each prior, a density, not only a simulator; for each likelihood, a density or an estimate of one, and the data. No algorithm section is needed. If there are several, name one, although its settings hardly matter: `evaluate_log` uses `seed` if it is there, and ignores the rest.
+
+**Numbering the factors.** All the model statements that give parameters their priors are one factor. All the statements on one data variable are another. Each `factor` or `prior` with a name is one more.
+
+**Output.** One number: the log density. It is `-Inf` outside the support. If a factor is an estimate, so is the result, and it changes with `seed`. For an estimate that can be negative (section \@ref(signed-mean)) it is the log of the absolute value, and `attr(value, "sign")` is 1 or -1. To average such estimates over seeds, use `sign * exp(value)`.
+
+**Example.**
+
+```r
+evaluate_log("mean.ilike", algorithm = "mcmc", parameters = list(mu = 0.5))
+evaluate_log("mean.ilike", algorithm = "mcmc", parameters = list(mu = 0.5), index = 1)     # the prior alone
+dnorm(0.5, 0, 3, log = TRUE)                                                                # the same
+```
+
+**Advice.** Compare the value at a point with a calculation of your own, factor by factor with `index`. If a run fails at its start, evaluate each factor at the starting value to find the one that is `-Inf` or `NaN`.
+
+**See also.** `check_gradient` and `check_hessian` (section \@ref(check-gradient)), for derivatives; `check_ilike_model`; chapter \@ref(debugging).

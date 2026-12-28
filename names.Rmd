@@ -1,0 +1,374 @@
+<!-- Written by tools/make_names.py: do not edit. -->
+
+# Index of names {#names}
+
+Every name in the language and every R function that has an entry of its own in the reference.
+
+### Symbols {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `<-` | values computed from other values | \@ref(deterministic-nodes) |
+
+### A {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `abc_gaussian` | ABC kernels | \@ref(abc-kernels) |
+| `abc_uniform` | ABC kernels | \@ref(abc-kernels) |
+| `acceptance_rate` | a constant of your own proposal | \@ref(acceptance-rate) |
+| `active_subspace` | declare a subspace | \@ref(subspace-declaration) |
+| `active_subspace` | find the directions | \@ref(active-subspace-function) |
+| `adam` | a step for each parameter | \@ref(adam) |
+| `adapt` | adaptive importance sampling | \@ref(adaptive-is) |
+| `adaptive_langevin` | a thermostat for noisy gradients | \@ref(adaptive-langevin) |
+| `am` | the covariance alone | \@ref(am) |
+| `annealed` | carry the latent variables along | \@ref(annealed-moves) |
+| `annealing` | raise the likelihood to a power | \@ref(seq-annealing) |
+| `ar1` | independent values, random walks, autoregression | \@ref(rw1) |
+| `arma_spectrum` | spectral densities | \@ref(spectral-densities) |
+| `ar_spectrum` | spectral densities | \@ref(spectral-densities) |
+| `autodiff` | a gradient generated from the log density | \@ref(density-autodiff) |
+| `averaged` | try many values of the latent variables | \@ref(averaged-moves) |
+
+### B {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `barker` | Barker proposal | \@ref(barker) |
+| `bernoulli_factory` | a likelihood known only as coin flips | \@ref(bernoulli-factory) |
+| `besag` | neighbours on a graph | \@ref(besag) |
+| `birth_death` | add or remove a component | \@ref(birth-death) |
+| `block_poisson` | the block-Poisson estimator | \@ref(constant-block-poisson) |
+| `block_poisson` | removing the bias | \@ref(sbi-debias) |
+| `boomerang` | piecewise-deterministic moves | \@ref(pdmp) |
+| `bouncy` | keep going in one direction | \@ref(bouncy) |
+| `bps` | piecewise-deterministic moves | \@ref(pdmp) |
+| `bridges` | steps between observations | \@ref(bridges) |
+| `bridge_sampling` | from posterior draws | \@ref(inference-bridge-sampling) |
+| `bym2` | a map with structured and unstructured variation | \@ref(bym2) |
+
+### C {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `calibrate_rate` | by a rule | \@ref(calibrate-rate) |
+| `categorical` | a state with finitely many values | \@ref(finite-state) |
+| `check_gradient` | are the derivatives right? | \@ref(check-gradient) |
+| `check_hessian` | are the derivatives right? | \@ref(check-gradient) |
+| `check_ilike_model` | does it compile? | \@ref(check-ilike-model) |
+| `choose` | let the particles choose the proposal | \@ref(choose) |
+| `compile` | read a file and compile it | \@ref(compile) |
+| `componentwise_am` | a scale for each element | \@ref(componentwise-am) |
+| `componentwise_rw` | one element at a time | \@ref(componentwise-rw) |
+| `conditional_is` | redraw by importance sampling | \@ref(conditional-is) |
+| `conditional_smc` | redraw the path of a state-space model | \@ref(conditional-smc) |
+| `conditional_smc` | with a sampler of its own | \@ref(conditional-smc-sampler) |
+| `conjugate` | in closed form | \@ref(integrate-conjugate) |
+| `constants` | values for a run | \@ref(constants-argument) |
+| `continue_SMC` | carry on when new data arrive | \@ref(continue-smc) |
+| `control_variate` | less noisy minibatches | \@ref(control-variate) |
+| `convert_bugs_model` | from the BUGS language | \@ref(convert-bugs-model) |
+| `convert_ilike_file` | from the old format to the language | \@ref(convert-ilike-file) |
+| `convert_ilike_version` | rewrite a file for another version | \@ref(convert-ilike-version) |
+| `convert_pymc_model` | from a PyMC model | \@ref(convert-pymc-model) |
+| `convert_stan_model` | from a Stan program | \@ref(convert-stan-model) |
+| `coupling_bounds` | how long a burn-in is needed | \@ref(coupling-bounds) |
+| `covariates` | a simulator that reads the data | \@ref(sbi-covariates) |
+
+### D {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `Data` |  | \@ref(ilike-cpp-classes) |
+| `data` | bring in the observations gradually | \@ref(seq-data) |
+| `dc_tree()` | look at a tree | \@ref(dc-tree) |
+| `debias` | removing the bias | \@ref(debias) |
+| `delayed_rejection` | a second chance | \@ref(delayed-rejection) |
+| `density` | a prior or likelihood as a function | \@ref(density) |
+| `density` | a transition of your own | \@ref(own-transition) |
+| `dirichlet_process` | priors for a clustering | \@ref(partition-priors) |
+| `discrete_langevin` | using a gradient on discrete variables | \@ref(discrete-gradients) |
+| `dual_averaging` | the step and mass of `nuts` and `hmc` | \@ref(dual-averaging) |
+
+### E {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `elliptical` | elliptical slice sampling | \@ref(elliptical) |
+| `EnKF` | ensemble Kalman filter | \@ref(inference-enkf) |
+| `enkf` | ensemble Kalman filter | \@ref(enkf-factor) |
+| `enumeration` | independent discrete variables | \@ref(integrate-enumeration) |
+| `esjd` | tune from how far the particles jump | \@ref(esjd) |
+| `estimate` | the constant estimated at each value | \@ref(estimate-normaliser) |
+| `estimate_variability` |  | \@ref(estimate-variability-entry) |
+| `estimator` | how the evidence is estimated | \@ref(evidence-estimator) |
+| `evaluate_log` | the density at a point | \@ref(inference-eval) |
+| `exchange` | the exchange algorithm | \@ref(exchange) |
+
+### F {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `factor name += ...` | terms of a named factor | \@ref(factor-terms) |
+| `ffbs` | exact paths of a finite state | \@ref(ffbs) |
+| `find_root` | a zero of a function | \@ref(inference-find-root) |
+| `fit_proposal` | a proposal fitted to another run | \@ref(inference-fit-proposal) |
+| `flat` | an improper flat prior | \@ref(flat) |
+| `forecast` | scoring rules for time series and episodes | \@ref(sbi-forecasts) |
+| `forward` | a hidden Markov chain | \@ref(integrate-forward) |
+| `forward` | forward algorithm | \@ref(algorithmic-forward) |
+| `forward_backward` | the states, given the parameters | \@ref(forward-backward-entry) |
+| `fourier_frequencies` | prepare the data | \@ref(periodogram) |
+
+### G {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `gaussian` | the particles' covariance | \@ref(smc-gaussian) |
+| `generator` | a simulator with gradients | \@ref(generators) |
+| `gibbs` | draw from the full conditional | \@ref(gibbs) |
+| `gibbs_with_gradients` | using a gradient on discrete variables | \@ref(discrete-gradients) |
+| `gmrf` | a given precision matrix | \@ref(gmrf) |
+| `gradient = estimate(...)` | the gradient of the constant | \@ref(field-gradient) |
+| `grid` | the values of a grid | \@ref(grid) |
+| `grid_rw` | walk on a grid | \@ref(grid-rw) |
+
+### H {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `hmc` | Hamiltonian Monte Carlo | \@ref(hmc) |
+| `hop` | between contours | \@ref(hop) |
+| `hug` | along a contour | \@ref(hug-hop) |
+
+### I {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `IENKI` | iterative ensemble Kalman inversion | \@ref(inference-enki) |
+| `ienki_abc` | ABC by ensemble Kalman inversion | \@ref(ienki-abc) |
+| `ifelse` | a choice between two values | \@ref(statement-ifelse) |
+| `iid` | independent values, random walks, autoregression | \@ref(rw1) |
+| `ilike_pivot_longer` |  | \@ref(ilike-pivot) |
+| `ilike_pivot_wider` |  | \@ref(ilike-pivot) |
+| `ilike_versions` | the versions and their dates | \@ref(ilike-versions) |
+| `initial_points` | a first generation from fewer points | \@ref(initial-points) |
+| `INLA` | integrated nested Laplace approximation | \@ref(inference-inla) |
+| `involution` | any reversible move, from its map | \@ref(involution) |
+| `IS` | importance sampling | \@ref(inference-is) |
+| `is` | importance sampling | \@ref(integrate-is) |
+| `ising` | a field of 0s and 1s | \@ref(ising) |
+| `iterations` | adaptive importance sampling | \@ref(adaptive-is) |
+
+### K {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `KF` | Kalman filter | \@ref(inference-kf) |
+| `kf` | Kalman filter | \@ref(algorithmic-kf) |
+
+### L {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `langevin` | Langevin proposal | \@ref(langevin) |
+| `Laplace` | a normal at the mode | \@ref(inference-laplace) |
+| `laplace` | the Laplace approximation | \@ref(integrate-laplace) |
+| `lbfgs` | for exact models | \@ref(lbfgs) |
+| `leave_out` | predicting data not seen | \@ref(leave-out) |
+| `level_set` | optimise by raising a level | \@ref(seq-level-set) |
+| `likelihood = abc(...)` | simulation in place of the likelihood | \@ref(field-abc) |
+| `linear_gaussian` | a linear function plus noise | \@ref(linear-gaussian-data) |
+| `linear_gaussian` | linear with normal noise | \@ref(linear-gaussian-transition) |
+| `load_enk_output` | ensembles | \@ref(load-enk-output) |
+| `load_kf_output` | the filter's Gaussians | \@ref(load-kf-output) |
+| `load_mcmc_adaptation` | the tuned proposals | \@ref(load-mcmc-adaptation) |
+| `load_mcmc_diagnostics` |  | \@ref(load-diagnostics) |
+| `load_mcmc_output` | the draws of MCMC chains | \@ref(load-mcmc-output) |
+| `load_mcmc_skeleton` |  | \@ref(load-skeleton) |
+| `load_smc_diagnostics` |  | \@ref(load-diagnostics) |
+| `load_smc_inner_particles` | how many particles the filters had | \@ref(inner-particles) |
+| `load_smc_output` | weighted points | \@ref(load-smc-output) |
+| `load_smc_skeleton` |  | \@ref(load-skeleton) |
+| `load_smc_tuning` | the tuning of the moves in SMC | \@ref(smc-tuning-output) |
+| `load_unbiased_mcmc_output` | the weighted states of the pairs | \@ref(load-unbiased-mcmc-output) |
+| `local_bps` | a bouncy sampler for sparse models | \@ref(local-bps) |
+| `locally_balanced` | the best single change of a discrete variable | \@ref(informed-discrete) |
+| `local_whittle` | tracking a spectrum | \@ref(local-whittle) |
+| `lookahead` | the auxiliary particle filter | \@ref(apf) |
+| `lorentzian` | spectral densities | \@ref(spectral-densities) |
+| `loss` | losses and learning rates | \@ref(losses) |
+| `low_rank` | a covariance from the subspace | \@ref(low-rank) |
+
+### M {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `matnorm` | matrix normal | \@ref(matnorm) |
+| `max` | the largest and smallest term | \@ref(statement-max) |
+| `maximise` | the mode, or maximum likelihood | \@ref(inference-maximise) |
+| `MCMC` | Markov chain Monte Carlo | \@ref(inference-mcmc) |
+| `meeting_times` | when the pairs met | \@ref(meeting-times) |
+| `MFDS` | ensembles for expensive simulators | \@ref(inference-mfds) |
+| `min` | the largest and smallest term | \@ref(statement-max) |
+| `mirror` | mirror proposal | \@ref(mirror) |
+| `mixture` | several proposals at once | \@ref(is-mixture) |
+| `mixture_centres` | the states of chains as centres | \@ref(mixture-centres) |
+| `models` | go through a list of models | \@ref(tsmc) |
+| `move_only_after_resampling` | save moves | \@ref(moves-after-resampling) |
+| `multifidelity` | a cheap simulator corrected by an expensive one | \@ref(multifidelity) |
+| `multiple_try` | several proposals at once | \@ref(multiple-try) |
+| `mvnorm_rw` | multivariate normal random walk | \@ref(mvnorm-rw) |
+| `mvunif_rw` | uniform random walks | \@ref(unif-rw) |
+
+### N {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `nested_sampling` | evidence from likelihood levels | \@ref(nested-sampling) |
+| `nested_sampling_weights` |  | \@ref(nested-sampling-weights-entry) |
+| `newton` | with second derivatives | \@ref(newton) |
+| `nodes` | reuse the draws of earlier steps | \@ref(sav-nodes) |
+| `noise` | a simulator with gradients | \@ref(generators) |
+| `nonlinear_gaussian` | any function plus noise | \@ref(nonlinear-gaussian-data) |
+| `nonlinear_gaussian` | a function with normal noise | \@ref(nonlinear-gaussian-transition) |
+| `norm_rw` | others: random walks | \@ref(random-walk-transition) |
+| `norm_rw` | normal random walk | \@ref(norm-rw) |
+| `nuts` | the No-U-Turn sampler | \@ref(nuts) |
+
+### O {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `ode` | the solution of a differential equation | \@ref(ode) |
+| `online_pc_am` | principal directions | \@ref(pc-am) |
+| `ordered` | a vector in increasing order | \@ref(ordered) |
+
+### P {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `parameter` | change a parameter of the target | \@ref(seq-parameter) |
+| `Parameters` |  | \@ref(ilike-cpp-classes) |
+| `path_sampling` | along a path | \@ref(inference-path-sampling) |
+| `pc_am` | principal directions | \@ref(pc-am) |
+| `pc_bym2_phi` | a prior for `phi` | \@ref(pc-bym2-phi) |
+| `pcn` | for a variable with a Gaussian prior | \@ref(pcn) |
+| `pcn_mala` | `pcn` with the gradient | \@ref(pcn-mala) |
+| `pc_rw` | one principal direction at a time | \@ref(pc-rw) |
+| `periodogram` | prepare the data | \@ref(periodogram) |
+| `PF` | particle filter | \@ref(inference-pf) |
+| `pf` | particle filter | \@ref(algorithmic-pf) |
+| `pgd` | particle gradient descent | \@ref(pgd) |
+| `pimh` | propose a whole new run | \@ref(pimh) |
+| `pitman_yor` | priors for a clustering | \@ref(partition-priors) |
+| `potts` | a field of colours | \@ref(potts) |
+| `precondition` | a mass for Langevin moves | \@ref(precondition) |
+| `pretune` | trial moves for `hmc` | \@ref(pretune) |
+| `prior` | draw a variable from its prior | \@ref(prior-proposal) |
+| `pro` | a predictively oriented posterior | \@ref(pro-posteriors) |
+| `proposal` | the importance proposal | \@ref(is-proposal) |
+
+### R {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `rate` | losses and learning rates | \@ref(losses) |
+| `rb_am` | the covariance alone | \@ref(am) |
+| `recipe` | the model | \@ref(recipe-argument) |
+| `recommend_ilike_version` | guess a file's version | \@ref(recommend-ilike-version) |
+| `record_schedule` | use one run's schedule in another | \@ref(record-schedule) |
+| `reparameterise` | a model in the new variables | \@ref(reparameterise) |
+| `repeat` | population Monte Carlo | \@ref(pmc) |
+| `replicates` | several independent fields | \@ref(replicates) |
+| `reproject` | directions that follow the particles | \@ref(reproject) |
+| `resampling` | when to resample | \@ref(adaptive-resampling) |
+| `resampling_scheme` | how to resample | \@ref(resampling-scheme) |
+| `results_name` | where the results go | \@ref(results-argument) |
+| `reweight` | a nearby posterior | \@ref(reweight-entry) |
+| `rj` | jumps that you design | \@ref(rj) |
+| `robbins_monro` | find where a function is zero | \@ref(robbins-monro) |
+| `roulette` | Russian roulette | \@ref(roulette) |
+| `rounds` | an unbiased evidence from a tuned schedule | \@ref(smc-rounds) |
+| `rw1` | independent values, random walks, autoregression | \@ref(rw1) |
+| `rw2` | independent values, random walks, autoregression | \@ref(rw1) |
+
+### S {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `saem` | stochastic approximation EM | \@ref(saem) |
+| `sample_path` | draw the latent variables afterwards | \@ref(sample-path) |
+| `sav` | auxiliary variables | \@ref(sav) |
+| `sbi` | a likelihood from simulations | \@ref(sbi-entry) |
+| `scale` | the scale alone | \@ref(adapt-scale) |
+| `scaled_am` | the covariance and the scale | \@ref(scaled-am) |
+| `scheme` | how a step of an `sde` is approximated | \@ref(sde-schemes) |
+| `score_fit` | the masses of a hierarchical metric | \@ref(score-fit) |
+| `sde` | a stochastic differential equation | \@ref(sde) |
+| `sde_spectrum` | spectral densities | \@ref(spectral-densities) |
+| `sgd` | gradient ascent | \@ref(sgd) |
+| `sghmc` | stochastic gradient Hamiltonian Monte Carlo | \@ref(sghmc) |
+| `signed_mean` | when a likelihood estimate can be negative | \@ref(signed-mean-entry) |
+| `simulate_forecast` | draws of the next observation | \@ref(simulate-forecast) |
+| `skeleton_average` | averages along the path | \@ref(skeleton-average) |
+| `sl` | synthetic likelihood | \@ref(sl) |
+| `sl(...)` | simulation in place of the likelihood | \@ref(field-abc) |
+| `slice` | slice sampling, one element at a time | \@ref(slice) |
+| `SMC` | sequential Monte Carlo | \@ref(smc-weighting) |
+| `smc` | the settings of an estimate of the constant | \@ref(constant-smc) |
+| `smc` | an SMC sampler inside | \@ref(integrate-smc) |
+| `smc_bias_bound` | the bias of an importance or SMC sampler | \@ref(smc-bias-bound) |
+| `smc_draws` | draws with equal weights | \@ref(smc-draws) |
+| `SMC_marginal` | SMC with a kernel | \@ref(inference-smc-marginal) |
+| `SMC_with_MCMC` | SMC with MCMC moves | \@ref(inference-smc) |
+| `smoothing` | Pareto smoothing of the weights | \@ref(pareto-smoothing) |
+| `split_merge()` | redraw a clustering | \@ref(split-merge) |
+| `spsa` | tune for the distance moved | \@ref(spsa-adaptor) |
+| `ssm` | keep the path as a parameter | \@ref(ssm-factor) |
+| `store` | writing fewer variables | \@ref(store-argument) |
+| `sum` | a sum over an index | \@ref(statement-sum) |
+
+### T {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `taylor` | a randomly truncated Taylor series | \@ref(taylor) |
+| `termination` | iterations of the moves, and an early stop | \@ref(smc-termination) |
+| `thompson_sampling` | choose an action | \@ref(thompson-sampling) |
+| `time_frequency` | a spectrum that changes with time | \@ref(time-frequency) |
+| `time = ssm(...)` | the time index | \@ref(time-index) |
+| `tnorm_rw` | random walk between limits | \@ref(tnorm-rw) |
+| `transition_proposal` | guide the particles | \@ref(transition-proposal) |
+| `tune_rate` | by prediction | \@ref(tune-rate) |
+| `tune_unbiased_MCMC` | choose the settings | \@ref(tune-unbiased-mcmc) |
+| `twisting` | controlled SMC and the iterated auxiliary filter | \@ref(controlled-smc) |
+| `twisting` | improve the kernel from pilot runs | \@ref(smc-controlled) |
+
+### U {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `unbiased_estimate` | estimates from the pairs | \@ref(unbiased-estimate) |
+| `unbiased_MCMC` | pairs of coupled chains | \@ref(inference-unbiased-mcmc) |
+| `unif_rw` | uniform random walks | \@ref(unif-rw) |
+| `unnormalised` | written as statements | \@ref(unnormalised-statements) |
+| `unnormalised` | written in C++ | \@ref(unnormalised-cpp) |
+
+### W {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `waste_free_chains` | keep every state of the moves | \@ref(waste-free-smc) |
+| `whittle` | a time series through its spectrum | \@ref(whittle) |
+| `whittle_diagnostic` | is the Whittle likelihood accurate? | \@ref(whittle-diagnostic) |
+| `write_algorithm` | the steps of a run | \@ref(write-algorithm-entry) |
+| `write_model` | the equations of a file | \@ref(write-model-entry) |
+
+### Z {-}
+
+| Name | What it is | Section |
+|---|---|---|
+| `zero_variance` | more precise means from gradients | \@ref(zero-variance-entry) |
+| `zig_zag` | piecewise-deterministic moves | \@ref(pdmp) |

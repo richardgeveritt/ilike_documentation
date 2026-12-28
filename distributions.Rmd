@@ -1,0 +1,1164 @@
+# Distributions {#distributions}
+
+This chapter lists every distribution that can follow `~` in a model statement, with its parameters and what ilike can do with it. The tables come first. Then there is an entry for each distribution that needs more explanation, including those whose normalising constant is not known. How statements are written is in chapter \@ref(models).
+
+| Section | What it covers |
+|---|---|
+| \@ref(statement-distributions) | the tables of all distributions |
+| \@ref(statement-gradients) | gradients and second derivatives |
+| \@ref(discrete-parameters) | parameters with discrete distributions, and the moves for them |
+| \@ref(flat) | `flat`: an improper prior |
+| \@ref(ordered) | `ordered`: a vector in increasing order |
+| \@ref(matnorm) | `matnorm`: a matrix normal, also for Gaussian processes on a grid |
+| \@ref(structured-priors) | `iid`, `rw1`, `rw2`, `ar1`, `besag`, `bym2`, `pc_bym2_phi`, `gmrf`: priors for latent fields |
+| \@ref(partition-priors) | `dirichlet_process`, `pitman_yor`: priors for a clustering |
+| \@ref(whittle) | `whittle`: a time series through its spectrum |
+| \@ref(abc-kernels) | `abc_uniform`, `abc_gaussian`: ABC kernels |
+| \@ref(grid) | `grid`: the values of a grid |
+| \@ref(unnormalised) | `ising`, `potts`, `unnormalised`: distributions with an unknown constant |
+
+## All the distributions {#statement-distributions}
+
+Names are those of R, without the leading `d`, `r`, `p` or `q`, and the parameters are R's. Arguments are given in order, without names. Three points often cause mistakes:
+
+- **`norm` takes a standard deviation**, not a precision (as in BUGS and JAGS) or a variance. `mvnorm` takes a covariance matrix.
+- `gamma` and `exp` take a **rate**. `invgamma` takes a shape and a scale.
+- Distributions of a number are written for each element: `for (i in 1:n) y[i] ~ norm(mu, sigma)`.
+
+Every distribution in this section can be used for data and for parameters, and can be simulated from, unless its entry says otherwise.
+
+In the tables, **`gibbs`** says which full conditional the move `gibbs` can draw from, if the other statements allow it (section \@ref(gibbs)). **`auto`** is the transform that `transform = auto` chooses (section \@ref(move-transforms)). A dash means none.
+
+### Continuous distributions of a number {#continuous-distributions}
+
+All of these have gradients, with respect to the variable and every argument.
+
+| Written | Distribution | Values | Second derivatives | `gibbs` | `auto` |
+|---|---|---|---|---|---|
+| `norm(mean, sd)` | normal | all | yes | normal | - |
+| `t(df, location, scale)` | Student t: `location + scale * T` | all | yes | - | - |
+| `cauchy(location, scale)` | Cauchy | all | yes | - | - |
+| `laplace(location, scale)` | Laplace, density $e^{-\lvert x - m\rvert/b}/(2b)$ with $b$ the scale | all | yes | - | - |
+| `logis(location, scale)` | logistic | all | yes | - | - |
+| `vonmises(mu, kappa)` | von Mises on the circle: mean direction, concentration | an angle, in radians | no | - | - |
+| `lnorm(meanlog, sdlog)` | log-normal | $x > 0$ | yes | - | `log` |
+| `gamma(shape, rate)` | gamma | $x > 0$ | yes | gamma | `log` |
+| `invgamma(shape, scale)` | inverse gamma, density $b^a x^{-a-1} e^{-b/x}/\Gamma(a)$; $1/x$ is `gamma(shape, scale)` | $x > 0$ | yes | inverse gamma | `log` |
+| `exp(rate)` | exponential | $x \geq 0$ | yes | - | `log` |
+| `chisq(df)` | chi-squared | $x > 0$ | yes | - | `log` |
+| `weibull(shape, scale)` | Weibull | $x > 0$ | yes | - | `log` |
+| `halfnorm(scale)` | $\lvert x \rvert$ for a `norm(0, scale)` | $x \geq 0$ | yes | - | `log` |
+| `halfcauchy(scale)` | $\lvert x \rvert$ for a `cauchy(0, scale)` | $x \geq 0$ | yes | - | `log` |
+| `halft(df, scale)` | $\lvert x \rvert$ for a `t(df, 0, scale)` | $x \geq 0$ | yes | - | `log` |
+| `beta(a, b)` | beta | $0 < x < 1$ | yes | beta | `logit` |
+| `unif(lower, upper)` | uniform | between the limits | yes | - | `logit`, with the limits |
+| `tnorm(mean, sd, lower, upper)` | normal, cut off at the limits; `mean` and `sd` are those before cutting. Limits may be `-Inf` or `Inf` | between the limits | no | - | `lower`, `upper` or `logit`, from the finite limits |
+| `flat()`, `flat(lower, upper)` | improper flat (section \@ref(flat)) | between the limits | yes | normal, without limits | from the finite limit |
+
+`norm`, `mvnorm`, `lnorm`, `gamma` and `tnorm`, with `mvlnorm` and `grid`, have a second form for models with only simple priors, where arguments may have names (section \@ref(statements-factors)).
+
+**Advice.** For a standard deviation in a hierarchical model, `halfnorm`, `halft` and `halfcauchy` are the usual priors. For a regression with outliers, use `t` for the data.
+
+### Discrete distributions of a number {#discrete-distributions}
+
+The variable itself has no gradient. The gradient column says which arguments have one.
+
+| Written | Distribution | Values | Gradient in | Second derivatives | `gibbs` |
+|---|---|---|---|---|---|
+| `bern(p)` | Bernoulli: `p` is the probability of 1 | 0, 1 | `p` | yes | over the values |
+| `binom(n, p)` | binomial: trials, probability of success | 0, ..., `n` | `p` | yes | over the values, if `n` is known when compiling |
+| `pois(lambda)` | Poisson, mean `lambda` | 0, 1, ... | `lambda` | yes | with `values = [...]` |
+| `negbinom(size, prob)` | negative binomial: failures before `size` successes | 0, 1, ... | both | yes | with `values = [...]` |
+| `geom(prob)` | geometric: failures before the first success | 0, 1, ... | `prob` | yes | with `values = [...]` |
+| `categorical(p)` | a category, with probabilities `p`, which are divided by their sum | 1, ..., K | `p` | some forms (section \@ref(statement-gradients)) | over the values, if K is known when compiling |
+
+`auto` chooses no transform for any of them.
+
+### Distributions of a vector or matrix {#vector-distributions}
+
+The variable is written whole, without an index. Where the table says "or a row", it may also be a row of a matrix, `x[e, ]`.
+
+| Written | Distribution | Of | Gradient in | Second derivatives | `gibbs` | `auto` |
+|---|---|---|---|---|---|---|
+| `mvnorm(mean, cov)` | multivariate normal | a vector, or a row | variable, `mean`, `cov` | some forms | normal (not rows) | - |
+| `mvt(df, location, scale)` | multivariate t; `scale` is a matrix | a vector, or a row | variable, `location`, `scale`; not `df` | no | - | - |
+| `dirichlet(alpha)` | Dirichlet, concentrations `alpha` | a probability vector, or a row | variable, `alpha` | some forms | Dirichlet (not rows) | `simplex`, for each row if written by rows |
+| `multinom(n, p)` | multinomial: trials, probabilities (divided by their sum). Discrete | a vector of counts, or a row | `p` | some forms, for data | - | - |
+| `wishart(df, S)` | Wishart, mean `df * S` | a covariance matrix | variable | no | - | `cov` |
+| `invwishart(df, S)` | inverse Wishart, mean $S/(\mathrm{df} - p - 1)$ | a $p \times p$ covariance matrix | variable | no | - | `cov` |
+| `lkj(eta)`, `lkj(eta, d)` | LKJ, density proportional to $\det(R)^{\eta - 1}$ | a $d \times d$ correlation matrix | variable | no | - | `corr` |
+| `matnorm(M, U, V)`, `matnorm(M, U, V, v)` | matrix normal (section \@ref(matnorm)) | a matrix | variable, all arguments | no | - | - |
+
+- **Rows.** `for (k in 1:K) theta[k, ] ~ dirichlet(beta)` gives a Dirichlet vector in each row, and `for (i in 1:n) y[i] ~ categorical(theta[z[i], ])` reads the row for observation `i`. To move such a variable with `nuts` or `hmc`, the length of `beta` must be known when compiling. Rows can also be integrated out in closed form (section \@ref(integrate-conjugate)).
+- **`wishart`, `invwishart`, `lkj`.** Gradient-based moves are refused if their arguments depend on parameters.
+- **`lkj`.** `eta = 1` is uniform over correlation matrices, and a larger `eta` favours weak correlations. Give the dimension `d` when the statements do not show it, since ilike needs it to draw from the prior.
+- **Constraints.** A random walk that leaves the simplex or the positive definite matrices is rejected, so on these variables it usually moves poorly. Use `nuts` or `hmc`, which move them on an unconstrained scale.
+
+### Other distributions {#other-distributions}
+
+| Written | What it is | Section |
+|---|---|---|
+| `ordered(D, K)`, `ordered(K)` | a vector in increasing order | \@ref(ordered) |
+| `iid(s, n)`, `rw1(s, n)`, `rw2(s, n)`, `ar1(rho, s, n)` | independent values, random walks, an autoregression | \@ref(structured-priors) |
+| `besag(E, s, n)`, `bym2(E, s, phi, n)`, `gmrf(Q, s)` | fields on a graph, or with a given precision matrix | \@ref(structured-priors) |
+| `pc_bym2_phi(E, n)` | a prior for the `phi` of `bym2` | \@ref(pc-bym2-phi) |
+| `dirichlet_process(alpha, n)`, `pitman_yor(alpha, discount, n)` | the cluster of each of `n` points | \@ref(partition-priors) |
+| `whittle(...)` | a time series, or its periodogram. Data only | \@ref(whittle) |
+| `abc_uniform(s, epsilon)`, `abc_gaussian(s, epsilon)` | ABC kernels. Data only | \@ref(abc-kernels) |
+| `grid(values, log_weights)` | the values of a grid | \@ref(grid) |
+| `ising(...)`, `potts(...)`, `unnormalised(...)` | distributions with an unknown constant | \@ref(unnormalised) |
+| `sde(...)` | a state that follows a stochastic differential equation | \@ref(sde) |
+
+What ilike can do with those that have a closed form:
+
+| Distribution | Values | Gradient in | Second derivatives | `gibbs` | `auto` |
+|---|---|---|---|---|---|
+| `ordered` | an increasing vector | as for `D` | as for `D` | - | `ordered` |
+| `iid`, `rw1`, `rw2`, `ar1` | a vector | variable, all but `n` | yes | normal, for `iid` only | - |
+| `besag`, `gmrf` | a vector | variable, `s` | yes | - | - |
+| `bym2` | a vector | variable, `s`, `phi` | yes | - | - |
+| `pc_bym2_phi` | $0 < \phi < 1$ | variable | yes | - | `logit` |
+| `dirichlet_process`, `pitman_yor` | labels 1, ..., `n`. Discrete | `alpha`, `discount` | ? | over the labels | - |
+| `whittle` | data | the spectrum's arguments, `mean` | no | - | - |
+| `abc_gaussian` | data | `s`, `epsilon`, `scale` | no | - | - |
+| `abc_uniform` | data | none | no | - | - |
+| `grid` | the grid. Discrete | none | no | with `values = [...]`? | - |
+
+## Gradients and second derivatives {#statement-gradients}
+
+ilike works out the gradient of the log density from the model statements, when the file is compiled. Gradient-based moves such as `langevin`, `hmc` and `nuts`, the optimisers, and `Laplace` use it. It is exact, and costs a small multiple of one evaluation of the density. Gradients from statements and from factors that you write as functions are added together.
+
+**Where there is no gradient.** There is none for the following. In most cases a move that needs one is refused, with a message that says why.
+
+- a discrete variable, and the arguments that the tables above leave out (the `n` of `binom`: the gradient with respect to a parameter read there leaves that statement out, and `maximise()` refuses it. A move with a Metropolis-Hastings acceptance, such as `metropolis_hastings(langevin(...))` or `nuts`, is still exact but may mix slowly, and gives a warning when the file is compiled; `unadjusted(...)` and the piecewise-deterministic moves are refused, since they would sample the wrong distribution);
+- a value computed in C++ (`x <- cpp::f(...)`), and a factor with terms written in C++;
+- `abc_uniform`, and `grid`.
+
+**Points to know.**
+
+- An index that depends on a parameter, as in `mu[z[i]]`, adds nothing to the gradient in `z`.
+- `abs`, `min` and `max` have no derivative at one point; ilike uses the value from one side.
+- `equals` and `step` add nothing to the gradient, because they are constant except where they jump.
+- `gibbs_with_gradients` and `discrete_langevin` use a gradient with respect to a `bern` or `categorical` variable all the same, by treating it as continuous (section \@ref(discrete-gradients)).
+
+**Second derivatives** are needed by `Laplace`, `INLA`, `integrate ... with laplace()`, the optimiser `newton` with `hessian = model`, and moves with `metric = hessian`. They are exact. They cost about as many gradients as the variable has elements. Distributions of a number have them, apart from `tnorm` and `vonmises`. The vector distributions marked "some forms" have them in these cases:
+
+| Distribution | Second derivatives when |
+|---|---|
+| `mvnorm` | the covariance does not depend on parameters, and the variable and the mean are each data, a constant, or a parameter named directly (`beta`, or a row `x[e, ]`) |
+| `categorical(q)`, `multinom(n, q)`, `dirichlet(q)` | `q` is a list of numbers or expressions such as `[theta, 1 - theta]`; a data or parameter vector named directly; a row of a matrix of data or parameters; a value computed by rows with `<-`; or sums and differences of these, and products with a number |
+
+There are none through `%*%`, `t`, `solve`, or a matrix computed with `<-` and read whole. A method that needs a missing one stops, and the message says what is missing.
+
+**Checking.** `check_gradient()` and `check_hessian()` compare them with differences of the density (section \@ref(check-gradient)). Second derivatives of factors written as functions are in section \@ref(statement-hessians).
+
+## Discrete parameters {#discrete-parameters}
+
+A parameter may have any of the discrete distributions above. Its prior is simulated like any other. For example, nine values that are each 0 or 1:
+
+```
+for (k in 1:9) z[k] ~ bern(0.3)
+```
+
+| Parameter | Moves |
+|---|---|
+| `bern` | `gibbs(z[k])`, `metropolis(flip(z[k]))`; for many elements, `gibbs_with_gradients`, `discrete_langevin`, `locally_balanced` |
+| `binom` | `gibbs(z[k])` |
+| `categorical` | `gibbs(z[k])`; `gibbs_with_gradients` and `discrete_langevin` when it is used only as an index |
+| `pois`, `negbinom`, `geom` | `gibbs(z[k], values = [0, 1, 2, ...])`, with a list long enough to hold all the values that matter |
+| `dirichlet_process`, `pitman_yor` | `gibbs(z[k])`, and split-merge moves (section \@ref(split-merge)) |
+
+See sections \@ref(element-moves) and \@ref(discrete-gradients). Often it is better to have no discrete parameters at all: independent `categorical` variables, such as the allocations of a mixture, can be summed out exactly (section \@ref(integrate-enumeration)), and so can a hidden Markov chain (section \@ref(integrate-forward)).
+
+## `flat`: an improper flat prior {#flat}
+
+A prior density proportional to 1, on the whole line or on one side of a limit.
+
+**Kind.** A distribution of a number, for parameters only.
+
+**Syntax.** `flat()` or `flat(lower, upper)`, with one of the limits infinite: `flat(0, Inf)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `lower`, `upper` | number | `-Inf`, `Inf` | the limits. The log density is 0 between them and $-\infty$ outside. Give both or neither |
+
+**Refuses.** Data. Two finite limits: that is a proper distribution, `unif(lower, upper)`.
+
+**Example.**
+
+```
+mu ~ flat()
+s ~ flat(0, Inf)
+```
+
+**Advice.** An improper prior has three consequences.
+
+- **It cannot be drawn from.** `MCMC` needs `initial_values`. Importance sampling and SMC need a proposal in place of the prior, for example `fit_proposal(..., prior_weight = 0)` fitted to an MCMC run (section \@ref(inference-fit-proposal)). Anything that tries to draw from it stops, and the message names the parameter.
+- **The evidence means nothing by itself.** It is defined only up to a constant factor, so do not compare it with that of a model with other parameters or priors. The functions that estimate it give a warning.
+- **The posterior may be improper too**, if the data do not determine the parameter. ilike cannot tell. A chain that wanders off without settling is a sign of it.
+
+A wide proper prior, such as `norm(0, 1000)`, avoids all three.
+
+## `ordered`: a vector in increasing order {#ordered}
+
+`K` independent draws from a distribution, put in increasing order. This is the usual way to stop the labels of the components of a mixture, or of the states of a hidden Markov model, from swapping.
+
+$$p(x) = K! \prod_{k=1}^K D(x_k), \qquad x_1 < x_2 < \cdots < x_K$$
+
+**Kind.** A distribution of a whole vector, written without an index or a loop.
+
+**Syntax.** `ordered(D, K)` or `ordered(K)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `D` | a distribution | `flat()` | any continuous distribution of a number in the table above, except `vonmises`, with its arguments, which may be parameters |
+| `K` | whole number | required | the length of the vector |
+
+`ordered(K)` is flat over the increasing vectors, and `ordered(flat(0, Inf), K)` over the increasing positive ones. Both are improper, with the consequences given for `flat` (section \@ref(flat)).
+
+**Example.**
+
+```
+data { y = [-1.9, -2.4, -1.1, -1.6, -2.2, 1.7, 2.8, 2.1, 1.2, 2.5, 3.1, 1.9] }
+
+model {
+  mu ~ ordered(norm(0, 5), 2)
+  s ~ halfnorm(2)
+  w ~ dirichlet([2, 2])
+  for (i in 1:12) z[i] ~ categorical(w)
+  for (i in 1:12) y[i] ~ norm(mu[z[i]], s)
+  integrate z with enumeration
+}
+
+algorithm mcmc {
+  move m = nuts([mu, s, w], step = 0.2, adapt = dual_averaging(until = iterations(1000)))
+  termination = iterations(5000)
+}
+```
+
+**Advice.** `nuts` and `hmc` move the vector on a scale that keeps its order. Moves on one element, such as `metropolis(norm_rw(mu[k], s))` in a loop, reject whatever would break it. If the rest of the model treats the labels alike, the evidence is the same as without the order.
+
+## `matnorm`: matrix normal {#matnorm}
+
+A matrix whose rows and columns are both correlated, such as a Gaussian process on a grid.
+
+$$\mathrm{vec}(Y) \sim \mathcal{N}\!\left(\mathrm{vec}(M),\; V \otimes U + v I\right)$$
+
+**Kind.** A distribution of a whole matrix.
+
+**Syntax.** `matnorm(M, U, V)` or `matnorm(M, U, V, v)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `M` | matrix, or one number | required | the mean; one number stands for every element |
+| `U` | matrix | required | the covariance of the rows, with as many rows as $Y$ |
+| `V` | matrix | required | the covariance of the columns, with as many rows as $Y$ has columns |
+| `v` | number, 0 or more | 0 | the variance of independent noise added to each element |
+
+**Refuses.** Sizes that do not match.
+
+**Example.** For a $4 \times 3$ data matrix `Y` and covariances `U` and `V` computed from parameters with `<-`:
+
+```
+Y ~ matnorm(0, U, V, 0.1)
+```
+
+**Advice.** For $r$ rows and $c$ columns the work grows as $r^3 + c^3$, not $(rc)^3$ as with `mvnorm` on the whole vector. With `v` above 0, `U` and `V` may be singular.
+
+## Priors for latent fields {#structured-priors}
+
+Each of these gives a whole vector its prior in one statement. They are often used with `integrate x with laplace()` and `INLA` (sections \@ref(integrate-laplace) and \@ref(inference-inla)), but they work with other algorithms too, as long as nothing has to be drawn from an improper prior (below).
+
+| Prior | Meaning | Proper |
+|---|---|---|
+| `iid(s, n)` | `x[i] ~ norm(0, s)` | yes |
+| `rw1(s, n)` | first-order random walk: `x[i] ~ norm(x[i - 1], s)` for $i \geq 2$ | no |
+| `rw2(s, n)` | second-order random walk: `x[i] ~ norm(2 * x[i - 1] - x[i - 2], s)` for $i \geq 3$ | no |
+| `ar1(rho, s, n)` | stationary autoregression: `x[1] ~ norm(0, s / sqrt(1 - rho^2))`, then `x[i] ~ norm(rho * x[i - 1], s)` | yes |
+| `besag(E, s, n)` | neighbours on a graph are alike | no |
+| `bym2(E, s, phi, n)` | a mixture of a `besag` field and independent noise | no: its structured part is `besag` |
+| `gmrf(Q, s)` | $\mathcal{N}(0, s^2 Q^{-1})$ for a given precision matrix | if `Q` is not singular |
+
+In all of them **`s` is a standard deviation**: the precision is $1/s^2$.
+
+**Improper priors need initial values.** A prior marked "no" cannot be drawn from. So give `x` initial values in `MCMC`. Importance sampling, SMC, the particle filter and the ensemble Kalman methods draw their first points from the prior, so they stop with a message when it is one of these. Give them a `proposal` for `x`, or integrate `x` out with `laplace()`, which needs no draws. For the same reason, moves that draw `x` from its prior (`prior(x)`, `conditional_is(x)`, `conditional_smc(x)`) and `integrate x with is(...)` are refused.
+
+**The level of the field.** An improper field has no level of its own, since adding a number to every element changes nothing in its density. That confuses it with an intercept in the model. `constraint` deals with this:
+
+| `constraint =` | Meaning | For |
+|---|---|---|
+| `soft` | adds a term that keeps the sum near 0: $\sum_i x_i \sim \mathcal{N}(0, (0.001\sqrt{n})^2)$, up to a constant. It is a factor named `x_sum_to_zero` | `rw1`, `rw2` (the default) |
+| `exact` | the sum is exactly 0. Only with `integrate x with laplace()` | `rw1`, `rw2`, `besag`, `bym2` |
+| `none` | no constraint | `rw1`, `rw2`; the default for `besag`, `bym2` |
+
+With `exact`, the draws of `sample_path(x)` and the marginals of `INLA` keep the constraint, and the value of the integral differs from that with `soft` by a constant. For `rw2` only the sum is constrained: the slope is left to the data. For a graph, the sum is 0 over each connected part, and every part must contain some data.
+
+### `iid`, `rw1`, `rw2`, `ar1`: independent values, random walks, autoregression {#rw1}
+
+**Syntax.** `iid(s, n)`, `rw1(s, n, constraint = soft)`, `rw2(s, n, constraint = soft)`, `ar1(rho, s, n)`. The arguments may also be given by name.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `s` | number above 0 | required | the standard deviation of each value, step or innovation |
+| `n` | whole number | required | the length of `x` |
+| `rho` | number between -1 and 1 | required | `ar1`: the correlation of neighbouring values |
+| `constraint` | `soft`, `exact`, `none` | `soft` | `rw1`, `rw2`: see above |
+
+ilike rewrites each into the statements in the table above, so anything that works with `norm` statements works with them, moves on single elements included.
+
+**Example.** A smooth curve through noisy data, for `INLA`:
+
+```
+model {
+  s ~ gamma(2, 4)
+  mu ~ norm(0, 5)
+  x ~ rw1(s, n)
+  for (i in 1:n) y[i] ~ norm(mu + x[i], 0.5)
+  integrate x with laplace()
+}
+```
+
+**Advice.** `rw1` gives rough curves and `rw2` smooth ones.
+
+### `besag`: neighbours on a graph {#besag}
+
+The intrinsic autoregression of @besag1991bayesian, for areas on a map.
+
+$$p(x) \propto s^{-(n - c)} \exp\Big\{-\frac{1}{2s^2} \sum_{(a, b) \in E} (x_a - x_b)^2\Big\}$$
+
+with $c$ the number of connected parts of the graph.
+
+**Kind.** A distribution of a whole vector.
+
+**Syntax.** `besag(E, s, n, scaled = false, constraint = none)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `E` | data | required | the edges: a matrix with a row for each pair of neighbours, and nodes numbered from 1. With `constraint = exact`, the name of a matrix in the data |
+| `s` | number above 0 | required | the scale |
+| `n` | whole number | required | the number of nodes |
+| `scaled` | `true` or `false` | `false` | scale each connected part so that the marginal variances of its nodes have geometric mean $s^2$ [@sorbye2014scaling]. An isolated node is then $\mathcal{N}(0, s^2)$ |
+| `constraint` | `none`, `exact` | `none` | see above |
+
+**Refuses.** `E` that depends on parameters. An edge to a node outside 1 to `n`.
+
+**Advice.** Without `scaled = true`, what a given `s` means depends on the graph, so a prior for `s` cannot be carried from one map to another. For most work, `bym2` is the better choice. The density leaves out a constant that depends only on the graph.
+
+### `bym2`: a map with structured and unstructured variation {#bym2}
+
+The BYM2 model of areal data [@riebler2016intuitive]. The effect of each area is part spatial and part its own.
+
+$$x = s\left(\sqrt{1 - \phi}\, v + \sqrt{\phi}\, u\right), \qquad v \sim \mathcal{N}(0, I), \quad u \text{ a scaled Besag field}$$
+
+**Kind.** A distribution of a whole vector. It adds a second variable, `x_structured`, which is $u$.
+
+**Syntax.** `bym2(E, s, phi, n, constraint = none)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `E` | name | required | the name of a matrix of edges in the data, as for `besag` |
+| `s` | number above 0 | required | the standard deviation of the total effect |
+| `phi` | number between 0 and 1 | required | the share of the variance that is spatial |
+| `n` | whole number | required | the number of areas |
+| `constraint` | `none`, `exact` | `none` | `exact`: `x_structured` sums to 0 over each connected part of two or more areas |
+
+**Output.** Both `x` and `x_structured`. `integrate x with laplace()` integrates both.
+
+**Example.** Counts with offsets, on a $3 \times 3$ grid of areas:
+
+```
+data {
+  E = [[1, 2], [2, 3], [4, 5], [5, 6], [7, 8], [8, 9], [1, 4], [2, 5], [3, 6], [4, 7], [5, 8], [6, 9]]
+  y = [12, 9, 15, 7, 10, 14, 5, 8, 11]
+  off = [10.2, 8.7, 11.5, 9.1, 9.8, 10.4, 7.9, 9.3, 10.0]
+}
+
+model {
+  s ~ gamma(2, 2)
+  phi ~ beta(1, 1)
+  mu ~ norm(0, 2)
+  x ~ bym2(E, s, phi, 9, constraint = exact)
+  for (i in 1:9) y[i] ~ pois(off[i] * exp(mu + x[i]))
+  integrate [mu, x] with laplace()
+}
+```
+
+**Advice.** Give `phi` a prior on 0 to 1, `beta(1, 1)` or `pc_bym2_phi`. A matching prior for `s`, with $P(s > U) = \alpha$, is `s ~ exp(-log(alpha) / U)`. The graph may be in several parts; each is scaled by itself [@freni2018note], and an isolated area has only its own variation, with `x_structured` standard normal.
+
+**See also.** `lang_bym2.ilike`.
+
+### `pc_bym2_phi`: a prior for `phi` {#pc-bym2-phi}
+
+The penalised-complexity prior of @riebler2016intuitive for the `phi` of `bym2`. It favours 0, a map with no spatial structure, unless the data say otherwise.
+
+**Kind.** A distribution of a number between 0 and 1.
+
+**Syntax.** `pc_bym2_phi(E, n)` or `pc_bym2_phi(E, n, u, alpha)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `E`, `n` | as for `bym2` | required | the edges and the number of areas |
+| `u`, `alpha` | numbers between 0 and 1 | 0.5, 2/3 | the prior has $P(\phi < u) = \alpha$. Give both or neither |
+
+**Refuses.** Gradient-based moves, if an argument depends on a parameter.
+
+**Example.** `phi ~ pc_bym2_phi(E, 9)`
+
+**Advice.** The defaults are those of R-INLA. On a connected graph a small part of the prior, about 1%, is extremely close to 1.
+
+### `gmrf`: a given precision matrix {#gmrf}
+
+A normal field with mean 0 and covariance $s^2 Q^{-1}$. `Q` may be singular: its rank and the product of its non-zero eigenvalues are then used.
+
+**Kind.** A distribution of a whole vector.
+
+**Syntax.** `gmrf(Q, s)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `Q` | data | required | the precision matrix, with a row for each element of `x` |
+| `s` | number above 0 | required | the scale |
+
+**Refuses.** `Q` that depends on parameters, in anything that needs a gradient. For that, use `mvnorm(m, s^2 * solve(Q))`.
+
+**Example.** `x ~ gmrf(Q, s)`
+
+## `dirichlet_process` and `pitman_yor`: priors for a clustering {#partition-priors}
+
+A prior for which points belong together when the number of clusters is not fixed. `pitman_yor` [@pitman1997two] allows more small clusters than the Dirichlet process, which is the case `discount = 0`.
+
+**Kind.** A distribution of a whole vector of labels, for parameters only. `z[i]` is the label of point `i`, from 1 to `n`. The labels themselves mean nothing: the probability depends only on which points share one. The factor is named after the variable.
+
+**Syntax.** `dirichlet_process(alpha, n)` or `pitman_yor(alpha, discount, n)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `alpha` | number above `-discount` | required | the concentration: larger values give more clusters |
+| `discount` | number from 0 to below 1 | required (`pitman_yor`) | larger values give more small clusters |
+| `n` | whole number, known when compiling | required | the number of points |
+
+`alpha` and `discount` may be parameters, moved by any moves, gradient-based ones included.
+
+**Refuses.** Data. A loop or an index. Arguments that depend on `z`. A second statement for `z`.
+
+**Example.** A mixture of normals with an unknown number of components. There are as many possible components as points, and their means are integrated out:
+
+```
+data { y = [0.3, 1.9, -0.4, 2.2, 0.1] }
+
+model {
+  z ~ dirichlet_process(1.3, 5)
+  for (k in 1:5) mu[k] ~ norm(0, 2)
+  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)
+  integrate mu with conjugate
+}
+
+algorithm mcmc {
+  for (i in 1:5) move g = gibbs(z[i])
+  termination = iterations(20000)
+}
+```
+
+**Advice.** Integrate out the parameters of the components whenever there is a closed form (section \@ref(integrate-conjugate)). `gibbs(z[i])` then evaluates only the labels in use and one free label, which stands for all the others [@neal2000markov], so it stays fast for many points. Add split-merge moves (section \@ref(split-merge)) if clusters rarely divide or join [@bouchard2017particle].
+
+## `whittle`: a time series through its spectrum {#whittle}
+
+The Whittle likelihood [@whittle1953estimation] is a fast approximation for a long stationary series. It compares the periodogram of the data with the spectral density of the model. After one Fourier transform, each evaluation takes time proportional to the length $n$. The exact likelihood takes $n^3$, or a run of the Kalman filter.
+
+$$\log p(y) \approx -\frac{n}{2}\log 2\pi - \sum_{k} c_k \left\{\log 2\pi f(\omega_k) + \frac{I_k}{f(\omega_k)}\right\}, \qquad I_k = \frac{1}{2\pi n}\Big\lvert \sum_{t=1}^n y_t e^{-i\omega_k t} \Big\rvert^2$$
+
+Here $f$ is the spectral density on $(-\pi, \pi]$, whose integral is the variance of the series. The sum is over the frequencies $\omega_k = 2\pi k/n$ for $k = 1, \ldots, \lfloor n/2 \rfloor$, with $c_k = 1$, except that $c_k = 1/2$ at $k = n/2$.
+
+**Kind.** A distribution of data. There are two forms: the data are the series itself, or its periodogram.
+
+**Syntax.**
+
+| Write | Data | Model |
+|---|---|---|
+| `y ~ whittle(ar_spectrum(phi, s2))` | a series | AR($p$): $y_t = \sum_j \phi_j y_{t-j} + \epsilon_t$ |
+| `y ~ whittle(arma_spectrum(phi, theta, s2))` | a series | ARMA($p$, $q$): the same, plus $\sum_j \theta_j \epsilon_{t-j}$ |
+| `y ~ whittle(sde_spectrum(...))` | a series, or a matrix with a column for each series | a linear stochastic differential equation, observed with noise |
+| `y ~ whittle(spectrum, mean = mu)` | a series | any of these, with mean `mu` |
+| `S ~ whittle(f)`, `S ~ whittle(f, w)` | periodogram ordinates | each `S[k]` is exponential with mean `f[k]`; the log-likelihood is multiplied by `w` |
+
+**The spectra.** The arguments of `ar_spectrum` and `arma_spectrum` are given in order, those of `sde_spectrum` in order or by name.
+
+| Spectrum | Name | Type | Default | Meaning |
+|---|---|---|---|---|
+| `ar_spectrum`, `arma_spectrum` | `phi` | number or vector | required | the autoregressive coefficients |
+| `arma_spectrum` | `theta` | number or vector | required | the moving average coefficients |
+| both | `s2` | number above 0 | required | the variance of the innovations $\epsilon_t$ |
+| `sde_spectrum` | `linear` | matrix | required | $A$ in $dx = Ax\,dt + \Sigma\,dW$ |
+| | `diffusion` | matrix | required | $\Sigma$ |
+| | `observe` | vector or matrix | required | $H$, with a row for each series and a column for each element of the state: the data are $y_k = H x(k\Delta) + e_k$ |
+| | `noise` | number, vector or matrix | 0 | the variance of $e_k$: one for all series, one for each, or their covariance matrix |
+| | `time_step` | number above 0 | 1 | the time $\Delta$ between observations |
+
+The spectrum of `sde_spectrum` is exact for the series as it is sampled, aliasing included. The likelihood is 0 where the equation is not stable.
+
+**The mean.** Without `mean`, the frequency 0 is left out, so the mean of the series does not matter. With `mean = mu`, it is kept, and the sample mean informs `mu`. For several series, `mean` is one number or one for each. It may also be written as the second argument.
+
+**The periodogram form.** The R functions `periodogram(y)` and `fourier_frequencies(n)` give the ordinates and their frequencies, without frequency 0 and the last one, $\pi$ (section \@ref(periodogram)). `f` is a vector of the same length:
+
+| `f` is | Gradient |
+|---|---|
+| a vector expression: sums of vectors, and products with a number | yes |
+| a value computed by element, `for (k in 1:K) f[k] <- ...`, with `K` a number or constant | yes |
+| a value computed in C++, `f <- cpp::spectrum(...)` | no |
+
+**Refuses.** A parameter on the left. In the series form, an index or a loop. Names for the arguments of the periodogram form. A gradient when `w` depends on a parameter. A learning rate, `rate y = w`: use `whittle(f, w)`.
+
+**Examples.** An autoregression of order 2, for a series `y` in the data:
+
+```
+model {
+  phi ~ mvnorm([0, 0], diag(2))
+  s2 ~ gamma(2, 1)
+  y ~ whittle(ar_spectrum(phi, s2))
+}
+```
+
+A damped oscillator with its position observed every 0.2 time units:
+
+```
+y ~ whittle(sde_spectrum(linear = [[0, 1], [-k, -c]], diffusion = [[0.3, 0], [0, 0.7]],
+                         observe = [1, 0], noise = 0.05, time_step = 0.2))
+```
+
+An autoregression of order 1 in the periodogram form, with `S` and `w` computed in R:
+
+```
+model {
+  phi ~ unif(-1, 1)
+  s2 ~ gamma(2, 1)
+  f <- cpp::ar1_spectrum(phi, s2, w)
+  S ~ whittle(f)
+}
+
+cpp {
+arma::mat ar1_spectrum(const arma::mat &phi, const arma::mat &s2, const arma::mat &w)
+{
+  return s2(0) / (2.0 * M_PI * (1.0 + phi(0) * phi(0) - 2.0 * phi(0) * arma::cos(w)));
+}
+}
+```
+
+**Advice.**
+
+- **Is it accurate enough?** The approximation is good for long series whose correlation dies away quickly, and poor for short ones or those close to a unit root. The R function `whittle_diagnostic()` gives a ratio for a spectrum and a length (section \@ref(whittle-diagnostic)); @maybank2017fast found the approximation good when it is below 0.01. It can be too strict. Evaluate it at a few points of the posterior.
+- **Nonlinear equations.** A nonlinear stochastic differential equation that stays near a stable equilibrium can be replaced by its linear approximation there [@maybank2017fast]: `linear` is the Jacobian of the drift at the equilibrium. It is often better to make the equilibrium a parameter and compute from it the parameter that it determines, with `<-`. Give it as `mean` too, so that the level of the series informs it. `lang_whittle_fitzhugh_nagumo.ilike` does this for the FitzHugh-Nagumo model. `whittle_diagnostic()` does not check the linear approximation. When that is in doubt, use a particle filter on the nonlinear equation (section \@ref(sde)).
+- **What the data can tell.** A series that shows only one element of the state may not identify every parameter: different values can give the same spectrum.
+- **Nonstationary signals** have a local version, `local_whittle` (section \@ref(local-whittle)).
+
+**See also.** `lang_whittle_ar.ilike`, `lang_whittle_sde.ilike`.
+
+## `abc_uniform` and `abc_gaussian`: ABC kernels {#abc-kernels}
+
+These relate observed data to simulated data within the model, so that a simulator can be written as a transformation of random inputs, which are then variables of the model (section \@ref(reparameterised-simulators)). For ordinary ABC with a simulator written as a function, use `sbi(...)` instead (section \@ref(sbi)).
+
+**Kind.** Distributions of data, which may be a whole vector or matrix.
+
+**Syntax.** `abc_uniform(s, epsilon, scale = 1, p = 2)` or `abc_gaussian(s, epsilon, scale = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `s` | as the data | required | the simulated data or summaries |
+| `epsilon` | number above 0, or `Inf` | required | the tolerance |
+| `scale` | number, or one for each element | 1 | divides the differences. By name only |
+| `p` | number, or `Inf` | 2 | `abc_uniform`: the distance is the $L^p$ norm; `Inf` gives the largest absolute difference. By name only |
+
+| Kernel | Density of the data $y$ given $s$ |
+|---|---|
+| `abc_uniform` | constant where $\lVert (y - s)/\mathrm{scale} \rVert_p \leq \epsilon$, one over the volume of that region; 0 elsewhere |
+| `abc_gaussian` | independent normals: $y_j \sim \mathcal{N}(s_j, (\epsilon \cdot \mathrm{scale}_j)^2)$ |
+
+At `epsilon = Inf` both are 1, so SMC can start from the prior.
+
+**Refuses.** Data and simulated data of different sizes. A learning rate, `rate y = w`. Gradient-based moves on what `abc_uniform` reads.
+
+**Example.**
+
+```
+data { ybar = [0.9] }
+
+model {
+  theta ~ norm(0, 3)
+  u ~ mvnorm([0, 0, 0, 0, 0], diag(5))   // the random inputs of the simulator
+  s <- cpp::summary_of(u, theta)         // the simulated summary
+  ybar ~ abc_uniform(s, epsilon)
+}
+```
+
+With SMC, the tolerance can decrease: `sequence = parameter(epsilon, [Inf, 4, 2, 1, 0.5])` (section \@ref(smc-sequence)).
+
+**Advice.** Use `abc_gaussian` for gradient-based moves. It has a gradient in `s`, `epsilon` and `scale`. `s` must then be computed by expressions, not in C++.
+
+## `grid`: the values of a grid {#grid}
+
+A parameter that takes one of a list of values, with given weights. Its main use is simulated tempering, where a power on the likelihood is itself a parameter.
+
+$$P(x = v_k) \propto e^{w_k}$$
+
+**Kind.** A prior for a single number, and a proposal for `independent_mh` (section \@ref(independent-proposals)). A prior can be written in a loop, `x[j] ~ grid(v, w)`, and beside any other statement.
+
+**Syntax.** `grid(values, log_weights)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `values` | vector | required | the values $v_k$ |
+| `log_weights` | vector | required | their log weights $w_k$. They need not be normalised |
+
+**Refuses.** Different numbers of values and weights. Values or weights that read a parameter: use an index `k ~ categorical(w)` and read the value as `values[k]`. Moves for continuous variables, such as random walks and gradient-based moves: use `gibbs(x)`, which knows the values, or, for a single number, `metropolis(grid_rw(x, values))`.
+
+**Example.**
+
+```
+power ~ grid([0, 0.25, 0.5, 0.75, 1], [0, 0, 0, 0, 0])
+```
+
+**Good to know.** The weights $e^{w_k}$ are divided by their sum. A value that is not on the grid has density 0.
+
+**See also.** The proposal `grid_rw` (section \@ref(grid-rw)). For discrete values within a model written as statements, use `categorical` and read the values by index: `values[k]`.
+
+## Distributions with an unknown normalising constant {#unnormalised}
+
+Some distributions can be written down only up to a constant that depends on their parameters: $p(x \mid \beta) = \gamma(x \mid \beta)/Z(\beta)$, with $\gamma$ known and $Z$ not. The Ising and Potts models for fields of spins or colours are the best known. The variable `x` may be observed, or latent, for example a field seen through noise.
+
+**Writing the distribution.**
+
+| Write | For | Section |
+|---|---|---|
+| `x ~ ising(beta, nb, nn)` | values 0 and 1 on a graph | \@ref(ising) |
+| `x ~ potts(beta, q, nb, nn)` | `q` colours on a graph | \@ref(potts) |
+| `x ~ unnormalised(...) { ... }` | any other, written as statements. The easiest | \@ref(unnormalised-statements) |
+| `x ~ unnormalised(log = cpp::f, ...)` | any other, written in C++. The fastest | \@ref(unnormalised-cpp) |
+
+**When the constant does not matter.** $Z(\beta)$ cancels as long as $\beta$ does not change. So if $\beta$ is known, nothing more is needed: move `x` and the other parameters as usual. ilike splits the distribution into a simple **base measure** for each element (for the Ising model, 0 or 1 with equal probabilities), and a factor `x_potential` that holds $\log\gamma$ relative to it. The evidence is then that of the model without $Z(\beta)$.
+
+**When it does.** To infer $\beta$, choose a way of dealing with $Z(\beta)$. Without one, a move that changes $\beta$ is refused when compiling, and so are importance sampling and SMC when $\beta$ varies between particles.
+
+There are two main methods. They differ in what they estimate:
+
+| | `exchange` (section \@ref(exchange)) | `normaliser = sav(...)` (section \@ref(sav)) |
+|---|---|---|
+| Estimates | the ratio $Z(\beta)/Z(\beta^*)$, inside a move | $1/Z(\beta)$, kept with the state |
+| Posterior | exact | exact |
+| Use it in | MCMC | MCMC, importance sampling and SMC, with ordinary moves on $\beta$; also gives the evidence |
+| You choose | nothing | a value $\hat\beta$ near the posterior |
+| Annealing | `bridges` | `bridges` |
+| Several draws | `points`, by an averaged acceptance ratio | `points`, by a plain average |
+| Annealing with resampling | no | `bridges` with `resampling` |
+
+The others are alternatives, for when those two do not suit:
+
+| Method | Posterior | Use it when |
+|---|---|---|
+| `normaliser = estimate(smc(...))` (section \@ref(estimate-normaliser)): estimate $Z(\beta)$, and take one over it | approximate | exact or nearly exact draws of `x` cannot be made at $\beta$ |
+| the same, with `debias = ...` (section \@ref(debias)): correct the bias | exact, but with weights that may be negative | the same, and the bias matters |
+| `likelihood = abc(...)` or `sl(...)` (section \@ref(field-abc)): do without the density | approximate | `x` is observed, and you want ordinary moves and a simple method |
+
+The tutorial in section \@ref(tutorial-ising) explains the ideas and compares the methods on one field.
+
+"Exact" assumes that the draws of `x` that the method makes are exact (section \@ref(field-draws)). `gradient = estimate(...)` (section \@ref(field-gradient)) is not a method of its own: it is added to `exchange` for gradient-based proposals. `replicates` (section \@ref(replicates)) is for several independent fields.
+
+`bridge_sampling` needs exact densities, so it is refused with all of these.
+
+The examples below are lines for this file: a $3 \times 3$ lattice, whose sites are numbered row by row.
+
+```
+data {
+  nb = [[2, 4, 0, 0], [1, 3, 5, 0], [2, 6, 0, 0], [1, 5, 7, 0], [2, 4, 6, 8], [3, 5, 9, 0],
+        [4, 8, 0, 0], [5, 7, 9, 0], [6, 8, 0, 0]]
+  nn = [2, 3, 2, 3, 4, 3, 2, 3, 2]
+  x = [1, 1, 0, 1, 0, 0, 1, 0, 0]
+}
+
+model {
+  beta ~ unif(0, 1)
+  x ~ ising(beta, nb, nn, normaliser = sav(points = 5, at = 0.3))
+}
+
+algorithm mcmc {
+  move b = metropolis(norm_rw(beta, 0.3), transform = auto)
+  termination = iterations(10000)
+}
+```
+
+### `ising`: a field of 0s and 1s {#ising}
+
+Neighbouring sites tend to agree, more strongly as $\beta$ grows. With $\sigma_i = 2x_i - 1$:
+
+$$\gamma(x \mid \beta) = \exp\Big\{\frac{\beta}{2} \sum_i \sum_{k} \sigma_i \sigma_{\mathrm{nb}[i, k]} + \sum_i h_i \sigma_i\Big\}$$
+
+Each edge is counted from both ends, so it contributes $\beta \sigma_i \sigma_j$ in all.
+
+**Kind.** A distribution of a whole variable, observed or latent.
+
+**Syntax.** `ising(beta, nb, nn, field = h, n = ..., replicates = ..., normaliser = ..., gradient = ..., likelihood = ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `beta` | expression | required | the strength of the interaction |
+| `nb` | name of data | required | the neighbours: `nb[i, k]` is the `k`-th neighbour of site `i`. Pad the rows with any value |
+| `nn` | name of data | required | the number of neighbours of each site |
+| `field` | expression, or a vector | none | the external field $h_i$: the same for every site, or a vector with a value for each. It acts on $\sigma_i$, so a term $h x_i$ in the 0 and 1 values is a field of $h/2$ |
+| `n` | whole number | the length of `nn` | the number of sites; needed when `nn` is not given as values in the file |
+| `replicates` | whole number, 1 or more | 1 | section \@ref(replicates) |
+| `normaliser` | `sav(...)` or `estimate(...)` | none | sections \@ref(sav) and \@ref(estimate-normaliser) |
+| `gradient` | `estimate(...)` | none | section \@ref(field-gradient) |
+| `likelihood` | `abc(...)` or `sl(...)` | none | section \@ref(field-abc) |
+
+With a `field` that depends on parameters, $Z$ depends on those too, and the methods treat them all together.
+
+**Refuses.** A loop or an index. `field` with `gradient` or `likelihood`. `likelihood` with `normaliser` or `gradient`.
+
+**Output.** The factor `x_potential`, and `x_normaliser`, `x_log_normaliser` or `x_likelihood` for the methods.
+
+**Example.** A field seen through noise, with `beta` known:
+
+```
+model {
+  x ~ ising(0.6, nb, nn)
+  for (i in 1:9) y[i] ~ norm(2 * x[i] - 1, 1)
+}
+
+algorithm mcmc {
+  for (j in 1:9) move m = gibbs(x[j])
+  termination = iterations(10000)
+}
+```
+
+**Good to know.** Moves on single sites evaluate only the neighbouring terms. A chain starts a latent field from a draw of the Ising model at the chain's starting parameters, unless you give initial values. SMC with annealing starts from the base measure and raises `x_potential` to the power with the likelihood, unless `factors = [...]` says otherwise.
+
+### `potts`: a field of colours {#potts}
+
+As `ising`, for `q` colours. Neighbouring sites tend to have the same one.
+
+$$\gamma(x \mid \beta) = \exp\Big\{\frac{\beta}{2} \sum_i \sum_k 1[x_i = x_{\mathrm{nb}[i, k]}]\Big\}$$
+
+**Kind.** A distribution of a whole variable with values 1 to `q`, observed or latent.
+
+**Syntax.** `potts(beta, q, nb, nn, n = ..., replicates = ..., normaliser = ..., gradient = ..., likelihood = ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `q` | whole number, 2 or more | required | the number of colours, known when compiling |
+| others | | | as for `ising`, without `field` |
+
+**Refuses.** `field`. A loop or an index.
+
+**Example.** `x ~ potts(beta, 3, nb, nn, normaliser = sav(at = 0.8))`
+
+**Good to know.** With `q = 2` this is an Ising model with half the $\beta$.
+
+### `unnormalised`, written as statements {#unnormalised-statements}
+
+A distribution given by a block of statements: the distribution of each element before the interactions, and the terms of the log density.
+
+**Kind.** A distribution of a whole variable, observed or latent.
+
+**Syntax.** `x ~ unnormalised(simulate = sweeps(m), ...) { statements }`
+
+**The block** contains:
+
+| Statement | Meaning |
+|---|---|
+| `x[i] ~ distribution`, in loops | the base measure of an element, or |
+| `x[i] in {0, 1}`, `x[i] in 1:q`, in loops | the values that an element can take. Any other value has density 0, and moves for continuous variables are refused |
+| `log += expression`, in loops | a term of the log density |
+| `move m = ...`, in loops | optional: how ilike moves the elements when it simulates `x` |
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `simulate` | `sweeps(m)` | `sweeps(100)` | how many passes of moves over the elements make a draw |
+| `replicates`, `normaliser`, `gradient`, `likelihood` | | none | as for `ising` |
+
+ilike finds for itself which parameters $Z$ depends on: those that the terms read, and those that the base measure reads.
+
+**Example.** An Ising field on a graph with edges from `from[k]` to `to[k]`:
+
+```
+x ~ unnormalised(simulate = sweeps(30)) {
+  for (i in 1:n) x[i] ~ bern(0.5)
+  for (k in 1:E) log += beta * (2 * x[from[k]] - 1) * (2 * x[to[k]] - 1)
+}
+```
+
+**Base measure or values?** With `x[i] in ...`, ilike sorts the terms. Those that read one element only, such as an external field `log += h * x[i]`, are normalised exactly and become the base measure, as the factor `x_independence`. Only the terms that read several elements are left for the methods. The model is the same, but the estimates of $Z$ start closer to the answer and vary less. So prefer `in` when elements have terms of their own:
+
+```
+x ~ unnormalised(simulate = sweeps(30)) {
+  for (i in 1:n) x[i] in {0, 1}
+  for (i in 1:n) log += h * x[i]
+  for (k in 1:E) log += beta * (2 * x[from[k]] - 1) * (2 * x[to[k]] - 1)
+}
+```
+
+If no term reads several elements, nothing is unknown and no method is needed. Different elements may have different values, and for observed `x` some may have a base measure instead. A term that reads only one element must then read one declared with `in`. To move a latent `x` declared with `in`, give the values: `gibbs(x[j], values = [0, 1])`.
+
+**Moves of your own.** Without `move`, the elements are updated by Gibbs moves, so their base measure must be discrete. For continuous elements, write the moves:
+
+```
+for (i in 1:n) move m = metropolis(norm_rw(x[i], 0.5))
+```
+
+**Refuses.** A block with no terms, or whose terms read no parameters (write those as ordinary statements). Elements without a base measure or values. Terms that read the whole of `x`. A single value in `in`. For a latent `x`, `in` for some elements and `~` for others. Moves in the block with `replicates`. Moves that adapt, unless `sav(..., exact = false)` is used.
+
+**Advice.** Draws are always by sweeps, never exact, so check that a larger `m` gives the same answer. This form uses ilike's own SMC, which is much slower than the special code for `ising`, `potts` and the C++ form.
+
+### `unnormalised`, written in C++ {#unnormalised-cpp}
+
+A distribution given by functions in the `cpp` section. All the methods can be used, each needing some of the functions.
+
+**Kind.** A distribution of a whole variable, observed or latent.
+
+**Syntax.** `x ~ unnormalised(log = cpp::potential, given = [beta], simulate = exact(cpp::draw), ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `log` | function | required | $\log\gamma$ |
+| `given` | list of parameters | none | the parameters that $Z$ depends on. `log` may read these |
+| `simulate` | `exact(cpp::draw)`, `sweeps(cpp::sweep)` or `sweeps(cpp::sweep, m)` | none | a function that draws `x`, exactly or by `m` passes (default 100) |
+| `reverse` | function | none | the sweep in reverse order; needed by `exchange` with `bridges` |
+| `statistic` | function | none | $\partial\log\gamma/\partial\beta$; needed by `gradient = estimate(...)` |
+| `base`, `n` | a distribution, a whole number | none | for a latent `x`: the base measure of each element, such as `bern(0.5)`, and the number of elements |
+| `replicates`, `normaliser`, `gradient`, `likelihood` | | none | as for `ising` |
+
+| Function | Signature |
+|---|---|
+| `potential`, `statistic` | `double f(const arma::mat &field, const Parameters &parameters, const Data &data)` |
+| `draw` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)`, returning `x` |
+| `sweep`, `reverse_sweep` | `void f(RandomNumberGenerator &rng, Parameters &parameters, const Data &data)`, changing `parameters["x"]` in place, and filling it from scratch if its size is wrong |
+
+**A latent `x`** needs a base measure, and `log` is then relative to it. In place of `base` and `n` you may write it as statements in a block, each element with any distribution, which may read data:
+
+```
+x ~ unnormalised(log = cpp::potential, given = [beta], simulate = sweeps(cpp::sweep, 30)) {
+  for (i in 1:n) x[i] ~ bern(0.5)
+}
+```
+
+**Refuses.** A base measure for observed data. A block together with `base`, `n` or `replicates` above 1. A method whose function is missing: the message names it.
+
+| Method | Needs |
+|---|---|
+| `exchange`, `sav` | `simulate`, either kind |
+| `exchange(..., bridges = K)` | `sweeps(...)` and `reverse` |
+| `sav` with `bridges` or `normalise`; `estimate(smc(...))` | `sweeps(...)` |
+| `gradient = estimate(...)` | `simulate`, `statistic`, and one parameter in `given` |
+| `likelihood = abc(...)` or `sl(...)` | `simulate` |
+
+**Example.** Positive values with $\gamma(y \mid \theta) = \exp(-\theta \sum_i y_i)$. (This constant is known, which makes it a good test.)
+
+```
+data { y = [0.5, 1.0, 0.2, 0.7] }
+
+model {
+  theta ~ gamma(2, 1)
+  y ~ unnormalised(log = cpp::potential, given = [theta], simulate = exact(cpp::draw))
+}
+
+cpp {
+double potential(const arma::mat &field, const Parameters &parameters, const Data &data)
+{
+  return -parameters["theta"][0] * arma::accu(field);
+}
+
+Parameters draw(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+{
+  arma::mat u(4, 1);
+  for (int i = 0; i < 4; ++i)
+    u(i) = rexp(rng, parameters["theta"][0]);
+  return Parameters("y", u);
+}
+}
+
+algorithm mcmc {
+  move m = exchange(norm_rw(theta, 0.5), transform = auto)
+  termination = iterations(10000)
+}
+```
+
+### How fields are drawn: `simulate` {#field-draws}
+
+`exchange`, `sav`, `abc`, `sl` and `gradient = estimate(...)` all draw `x` at given parameters, and all take
+
+| `simulate =` | Meaning |
+|---|---|
+| `exact` | exact draws. The default where there are any |
+| `sweeps(m)` | `m` passes of moves over the elements, from a draw of the base measure. The method is then approximate, and `compile` says so |
+
+| Distribution | Exact draws | Default number of sweeps |
+|---|---|---|
+| `ising`, `potts` | yes, by coupling from the past [@propp1996exact], for $\beta \geq 0$ | 100 |
+| `unnormalised` in C++ | with `simulate = exact(cpp::draw)` | as given in the statement, or 100 |
+| `unnormalised` as statements | no. The number of sweeps is given in the statement; methods other than `abc` and `sl` can override it | as given, or 100 |
+
+**Advice.** Exact draws at a negative $\beta$ are not possible, and the density is taken as 0 there. For `ising`, exact draws take very long once $\beta$ is well above the critical value, and the run may stop with a message that says so: use `sweeps(m)`. For `potts` they stay fast. Prefer exact draws where they are practical. Sweeps can be caught for a long time in one phase of the field, all 0 or all 1, above all when an external field favours the other.
+
+### `sav`: auxiliary variables {#sav}
+
+Estimates $1/Z(\beta)$ without bias, from draws at $\beta$ [@moller2006efficient; @murray2006mcmc]. With $u_1, \ldots, u_M$ drawn from the distribution at $\beta$, and a fixed value $\hat\beta$,
+
+$$\frac{1}{M} \sum_{m=1}^M \frac{\gamma(u_m \mid \hat\beta)}{\gamma(u_m \mid \beta)} \quad\text{has mean}\quad \frac{Z(\hat\beta)}{Z(\beta)}.$$
+
+The estimate is kept with the state of the chain, so any move on $\beta$ targets the right posterior.
+
+**Kind.** The value of `normaliser` in the statement of the distribution. It adds the factor `x_normaliser`.
+
+**Syntax.** `normaliser = sav(points = 1, at = value, ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `points` | whole number, 1 or more | 1 | the number of draws $M$ |
+| `at` | number, named values, or `adaptive` | required | $\hat\beta$. For several parameters, a value for each by name: `at = [beta = 0.4, h = 0.15]`. `adaptive` is for SMC (below) |
+| `simulate` | `exact`, `sweeps(m)` | section \@ref(field-draws) | how the draws are made |
+| `bridges` | whole number, 0 or more | 0 | move each draw through this many steps between $\beta$ and $\hat\beta$ (annealed importance sampling). Still exact, and less variable |
+| `bridge_sweeps` | whole number, 1 or more | 1 | passes at each bridge |
+| `resampling` | `ess(p)`, $0 < p \leq 1$ | none | with `bridges` and two or more `points`: resample the draws when their effective sample size falls below $pM$. Still exact |
+| `resampling_scheme` | see section \@ref(resampling-scheme) | | with `resampling` or `waste_free` |
+| `normalise` | `smc(...)` | none | estimate $\log Z(\hat\beta)$ once before the run and remove it, so that the evidence is right (section \@ref(constant-smc)) |
+| `path` | `nodes(...)` | none | with `at = adaptive`: reuse earlier draws (section \@ref(sav-nodes)) |
+
+These are for distributions written as statements only:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `waste_free` | whole number | none | use waste-free SMC (section \@ref(waste-free-smc)) for the bridges and for `normalise`, with this many chains. It must divide `points`, and the particles of `normalise`, and be smaller than both. Needs `bridges`; not with `resampling` |
+| `exact` | `true`, `false` | `true` | `false` allows schedules and moves that adapt. The posterior is then approximate |
+| `target` | `cess(p)` | none | with `exact = false`: choose the bridges adaptively, in place of `bridges`. Needs `points` of 2 or more, and `resampling` or `waste_free` |
+
+**The evidence.** Without `normalise`, the evidence reported by importance sampling and SMC is off by $\log Z(\hat\beta)$. With `normalise = smc()` it is that of the model [@everitt2017bayesian]. The posterior is the same either way.
+
+**`at = adaptive`** sets $\hat\beta$, at each step of SMC, to the weighted mean of the particles [@everitt2017marginal]. It is for `SMC_marginal`, and for `SMC_with_MCMC` together with `path = nodes(...)`. Any other algorithm stops. With it, `normalise` estimates $\log Z(\hat\beta)$ again at each new value.
+
+**Refuses.** `bridge_sweeps` without `bridges`. A constant that depends on no parameter. In one algorithm, an `exchange` move on $\beta$ together with another move on $\beta$.
+
+**Example.**
+
+```
+x ~ ising(beta, nb, nn, normaliser = sav(points = 5, at = 0.3, normalise = smc()))
+```
+
+**Advice.** Choose `at` near the values that the posterior favours, for example from a short run. The further away it is, the more the estimate varies and the fewer proposals are accepted. If too few are accepted, try `bridges = 5` first, then more `points`. A proposal that the prior rules out costs no draws.
+
+**See also.** `exchange` (section \@ref(exchange)), which needs no $\hat\beta$.
+
+### `nodes`: reuse the draws of earlier steps {#sav-nodes}
+
+In SMC, replaces the single ratio of `sav` by a product of ratios along a path through draws made at earlier steps [@everitt2017marginal]. It makes the estimates less variable at no cost in simulations.
+
+**Kind.** The value of `path` in `sav(at = adaptive, ...)`, for `SMC_marginal` and `SMC_with_MCMC`.
+
+**Syntax.** `path = nodes(neighbours = 10, generations = 3, exact = true)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `neighbours` | whole number, 1 or more | 10 | each point of the path is joined to this many of its nearest points |
+| `generations` | whole number, 1 or more | 3 | use the draws of this many past steps |
+| `exact` | `true`, `false` | `true` | at the last step, make the paths again with new draws. `false` keeps the reused draws, as in the paper, and is approximate |
+
+**Refuses.** `at` other than `adaptive`. More than one point, `bridges`, `resampling` or `replicates`. A distribution written as statements. The log density must be linear in the parameters of the constant, as for `ising(beta, ...)` and `potts(beta, ...)` with `beta` itself a parameter.
+
+**Example.**
+
+```
+x ~ ising(beta, nb, nn, normaliser = sav(at = adaptive, path = nodes(), normalise = smc()))
+```
+
+**Advice.** Reused draws were already part of earlier weights, which is why the last step makes new ones by default. The weights are exact, given the run so far, for a fixed sequence.
+
+### `smc`: the settings of an estimate of the constant {#constant-smc}
+
+$\log Z$ is estimated by SMC on `x` alone, from the base measure (where $Z = 1$) to the distribution at the wanted parameters, in equal steps.
+
+**Kind.** Used in `sav(..., normalise = smc(...))` and `normaliser = estimate(smc(...))`.
+
+**Syntax.** `smc(particles = 200, steps = 100, sweeps = 1, resampling = ess(1))`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `particles` | whole number, 1 or more | 200 | the number of particles |
+| `steps` | whole number, 1 or more | 100 | the number of steps |
+| `sweeps` | whole number, 1 or more | 1 | passes of moves over the elements at each step |
+| `resampling` | `ess(p)` | at every step | resample when the effective sample size falls below `p` times the number of particles |
+| `resampling_scheme` | see section \@ref(resampling-scheme) | | |
+| `target` | `cess(p)` | none | only in `normalise`, with `sav(..., exact = false)`: choose the steps adaptively, in place of `steps` |
+
+### `estimate`: the constant estimated at each value {#estimate-normaliser}
+
+Estimates $\log Z(\beta)$ by SMC at each value of $\beta$, and uses the estimate as if it were exact.
+
+**Kind.** The value of `normaliser` in the statement of the distribution. It adds the factor `x_normaliser`.
+
+**Syntax.** `normaliser = estimate(smc(particles = 200, steps = 100, ...), debias = none)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| first argument | `smc(...)` | required | section \@ref(constant-smc) |
+| `debias` | `none`, `roulette(...)`, `block_poisson(...)`, `taylor(...)` | `none` | remove the bias (section \@ref(debias)) |
+
+**Refuses.** A distribution in C++ without a sweep.
+
+**Example.**
+
+```
+x ~ ising(beta, nb, nn, normaliser = estimate(smc(particles = 200, steps = 20)))
+```
+
+**Advice.** The posterior is approximate, because one over an unbiased estimate of $Z$ is not an unbiased estimate of $1/Z$. The bias falls as `particles` and `steps` grow, so check that more of them give the same answer. An SMC is run for every proposal, which is slow for large fields. The strength of the method is that it needs no draws at $\beta$, and no $\hat\beta$.
+
+### `debias`: removing the bias {#debias}
+
+Each of these turns estimates of $Z$ into an unbiased estimate of $1/Z$, by adding a random number of correction terms. The price is that the estimate may be **negative**.
+
+| `debias =` | Idea | Notes |
+|---|---|---|
+| `block_poisson(...)` | estimates $\exp(-\nu Z)$, with $\nu$ an extra variable | the most robust. **Start here** |
+| `taylor(...)` | a series for $1/Z$, cut off at random, with its settings chosen from pilot estimates | takes `replicates` |
+| `roulette(...)` | the simplest series | needs precise estimates of $Z$ and hand-chosen settings |
+
+**What to do with the signs.** Algorithms work with the absolute value of the estimate, and record its sign in the column `Sign` of `load_mcmc_output()` and `load_smc_output()`. Posterior means must take the signs into account:
+
+$$E[f(\beta)] \approx \frac{\sum_i s_i f(\beta_i)}{\sum_i s_i}$$
+
+`signed_mean(output, "beta")` does this in R, with the weights too for importance sampling and SMC (section \@ref(signed-mean)). **A summary that ignores the signs is not of the posterior.** If the mean sign is far below 1, the results are unreliable.
+
+**The evidence** from importance sampling and SMC is that of the model, with the signs taken into account. The value returned is the logarithm of its absolute value, with attributes `sign` and `mean_sign`. A warning says if the estimate is not positive.
+
+**Advice.** Use enough particles and steps that few estimates are negative. A chain that sticks for a long time at one point has met a rare, huge estimate: the results are then wrong, whatever the signs. Importance sampling and SMC from the prior visit the whole range of the prior, where the estimates may be much worse than near the posterior. A few huge weights can then decide the result, so prefer `block_poisson` there, or a prior that leaves out large values of $\beta$.
+
+#### `roulette`: Russian roulette {#roulette}
+
+The method of @lyne2015russian. With $c = 1/(k\hat Z_0)$ and $\hat Z_0$ a first estimate, it uses $1/Z = c \sum_n (1 - cZ)^n$. Each further term is added with probability $q$.
+
+**Syntax.** `debias = roulette(continue = 0.5, scale = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `continue` | number between 0 and 1 | 0.5 | the probability $q$ of adding another term |
+| `scale` | number above 0 | 1 | $k$ |
+
+**Advice.** Set both: `roulette(continue = 0.75, scale = 2)` keeps most estimates positive. The defaults are less safe. The variance is finite only if $\lvert 1 - c\hat Z \rvert$ is small compared with $q$, so use a precise `smc(...)`.
+
+#### `block_poisson`: the block-Poisson estimator {#constant-block-poisson}
+
+The method of @quiroz2021block and @yang2022correlated. An extra variable $\nu$, exponential with rate $Z(\beta)$, turns $1/Z$ into $\exp(-\nu Z)$, which is estimated as a product over blocks. Each block uses a random number of estimates of $Z$. ilike draws $\nu$ and keeps it with the estimate; it is not in the results.
+
+**Syntax.** `debias = block_poisson(blocks = 10, mean = 1, lower = ..., correlated = true)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `blocks` | whole number, 1 or more | 10 | the number of blocks $\lambda$ |
+| `mean` | number above 0 | 1 | the mean number of estimates in each block, $m$ |
+| `lower` | number | $-1 - m\lambda$ | a rough lower limit for $-\nu\hat Z$. The estimate can be negative only when $-\nu\hat Z$ falls below it |
+| `correlated` | `true`, `false` | `true` | a proposal keeps the random numbers of all blocks but one, so that successive estimates are alike and more proposals are accepted [@tran2016block] |
+
+**Refuses.** `replicates`.
+
+**Example.**
+
+```
+x ~ ising(beta, nb, nn, normaliser = estimate(smc(particles = 20, steps = 5), debias = block_poisson()))
+```
+
+#### `taylor`: a randomly truncated Taylor series {#taylor}
+
+The method of @chopin2024towards. $1/Z$ is expanded about a point $x_0$ and the series is cut off at random. At each value of $\beta$, a few pilot estimates choose $x_0$ and the chance of stopping.
+
+**Syntax.** `debias = taylor(cycling = true, pilot = 10, level = 0.01, tuning = bootstrap, joint = false)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `cycling` | `true`, `false` | `true` | average over the orders of the estimates, which varies less. `false` uses one order |
+| `pilot` | whole number, 2 or more | 10 | the number of pilot estimates |
+| `level` | number between 0 and 1 | 0.01 | how cautious the choice of $x_0$ is: smaller is more cautious |
+| `tuning` | `bootstrap`, `scale(alpha = 1)` | `bootstrap` | the authors' rule, or $x_0$ equal to the pilot mean divided by `alpha` [@chen2025independence], with `alpha` between 0 and 2 |
+| `continue` | number between 0 and 1 | chosen from the pilots; with `scale(...)`, $n_0/(n_0 + 1)$ for $n_0$ pilots | the probability of adding another term |
+| `joint` | `true`, `false` | `false` | with `replicates`: estimate $1/Z^R$ by one series, not as a product of $R$ estimates |
+
+**Refuses.** `joint = true` without `replicates`, or when SMC adds the replicates one at a time.
+
+**Advice.** Keep `tuning = bootstrap`. If you use `scale`, `alpha = 0.5` is safer than the default of 1. Each value of $\beta$ needs the pilot runs of SMC and, on average, about as many again.
+
+### `likelihood = abc(...)` or `sl(...)`: simulation in place of the likelihood {#field-abc}
+
+Replaces the distribution of an observed `x` by approximate Bayesian computation or a synthetic likelihood, using ilike's own simulator of `x`. The summary is the sufficient statistic of the distribution. $\beta$ is then moved by ordinary moves.
+
+**Kind.** An argument of `ising`, `potts` and `unnormalised`, for data only. It makes the factor `x_likelihood`, in place of the others.
+
+**Syntax.** `likelihood = abc(points = 100, tolerance = e, ...)` or `likelihood = sl(points = 100, ...)`
+
+| Name | Type | Default | Meaning | For |
+|---|---|---|---|---|
+| `points` | whole number, 1 or more | 100 | simulations for each evaluation | both |
+| `tolerance` | number | required | the tolerance | `abc` |
+| `kernel` | `uniform`, `gaussian` | `uniform` | the kernel | `abc` |
+| `tolerance_variable` | name | `x_epsilon` | the name of the tolerance, for an SMC sequence on it | `abc` |
+| `scale` | number | 1 | the scale of the statistic | `abc` |
+| `simulate` | `exact`, `sweeps(m)` | section \@ref(field-draws) | how `x` is simulated. Not for a distribution written as statements | both |
+| `summary` | `cpp::s` | the sufficient statistic | for a distribution in C++: another summary, `arma::colvec s(const arma::mat &field, const Data &data)` | both |
+
+**Refuses.** A latent `x`. `normaliser` or `gradient` in the same statement. An external `field`. Neighbour lists that are not given as values in the file. For a distribution in C++, the default summary when `log` is not linear in the parameters of `given`.
+
+**Example.** `x ~ ising(beta, nb, nn, likelihood = abc(points = 50, tolerance = 0.5))`
+
+**Advice.** The statistic of an Ising or Potts field takes values on a grid. With a uniform kernel and a tolerance smaller than the spacing of the grid, only exact matches count, and since the statistic is sufficient, ABC then has the exact posterior. `sl` assumes that the statistic is normal. To compare models, note that ABC estimates the evidence of the summary, not of the data. The ratio for two models is right if the summary is sufficient for both [@didelot2011likelihood].
+
+### `gradient = estimate(...)`: the gradient of the constant {#field-gradient}
+
+Estimates the gradient of $\log 1/Z(\beta)$, which is $-E_\beta[S(u)]$ with $S = \partial\log\gamma/\partial\beta$, from draws at $\beta$. Gradient-based proposals on $\beta$ need it.
+
+**Kind.** An argument of `ising`, `potts` and `unnormalised`. It adds the factor `x_log_normaliser`, whose value is 0.
+
+**Syntax.** `gradient = estimate(points = 10, simulate = exact)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `points` | whole number, 1 or more | 10 | the number of draws |
+| `simulate` | `exact`, `sweeps(m)` | section \@ref(field-draws) | how they are made |
+
+| Use it with | Result |
+|---|---|
+| `exchange(langevin(beta, ...))` | exact |
+| `unadjusted(langevin(beta, ...))` | approximate, from the step size and the noise of the estimate |
+
+**Refuses.** A constant that depends on several parameters. A `beta` that is an expression, not a parameter itself. An external `field`. A distribution in C++ without `statistic`.
+
+**Example.**
+
+```
+model {
+  beta ~ unif(0, 1)
+  x ~ ising(beta, nb, nn, gradient = estimate(points = 10))
+}
+
+algorithm mcmc {
+  move b = exchange(langevin(beta, [[1]], 0.8), transform = auto)
+  termination = iterations(10000)
+}
+```
+
+### `replicates`: several independent fields {#replicates}
+
+For repeated observations of the same kind of field, with the same parameters.
+
+**Kind.** An argument of `ising`, `potts` and `unnormalised`. `x` is then a matrix with a row for each field.
+
+**Syntax.** `replicates = R`, a whole number known when compiling. A distribution written as statements is written for one field, `x[i]`, and ilike repeats it for each row.
+
+**With each method.** `exchange` draws one field for each replicate. `sav` and `estimate` make an estimate for each, and use the product. `gradient` and `abc` use the sum over the replicates.
+
+**Adding the fields one at a time.** SMC can take in one field at each step, which gives the evidence as it goes [@everitt2017bayesian]:
+
+```
+sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], order = given, anneal = false)
+```
+
+for four fields, with `normaliser = sav(...)` in the model for the weights and `exchange` moves on $\beta$. Three rules apply:
+
+- The steps must add whole fields.
+- With `exchange` moves on $\beta$, an annealing sequence must leave out the factors of the field, with `factors = [...]`. To anneal them, use `metropolis` moves with the estimate instead.
+- Do not mix `exchange` moves on $\beta$ with other moves on it.
+
+**Refuses.** `block_poisson`, and `path = nodes(...)`. Moves of your own in the block of a distribution written as statements. A base measure written as a block with `log = cpp::f`: use `base` and `n`.

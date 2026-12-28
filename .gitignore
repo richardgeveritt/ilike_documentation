@@ -43,3 +43,6 @@ docs/.DS_Store
 
 # Notes for Claude Code (local only)
 /CLAUDE.md
+
+# Figures left by rendering
+/ilike-docs_files/

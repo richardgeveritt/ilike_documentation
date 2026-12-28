@@ -1,0 +1,629 @@
+# (PART) Reference {-}
+
+# The ilike file {#ilike-files}
+
+An ilike file holds everything needed to run an algorithm: the data, the model (priors and likelihood), and the settings of the algorithms. This chapter describes how a file is laid out, the rules for writing one, how to compile it, and what to do when something goes wrong. If you have not written an ilike file before, start with the example in chapter \@ref(toy-example), and come back here when you need the details.
+
+Files are written in the **ilike language**, a small language that describes models and algorithms. You say what the model is, and ilike does the computation in C++. Parts that are awkward to write as statements, such as a simulator, can be functions in C++, R, Python or Julia, in the same file or in another.
+
+| Section | What it covers |
+|---|---|
+| \@ref(file-structure) | the sections of a file, the version line, using several files |
+| \@ref(lexical) | the rules of the language: names, numbers, vectors, expressions |
+| \@ref(constants) | `constants`: values given when the file is used |
+| \@ref(data) | `data` |
+| \@ref(parameters-section) | `parameters`: optional declarations |
+| \@ref(model-section-overview) | `model`: priors and likelihood |
+| \@ref(code-sections) | `cpp`, `r`, `py` and `jl`: code in other languages |
+| \@ref(import) | `import`: using another file |
+| \@ref(algorithm-sections) | `algorithm`: the settings of an algorithm |
+| \@ref(compiling) | the function `compile` |
+| \@ref(debugging) | error messages, and what to do about them |
+| \@ref(bugs) | known limits |
+
+## The sections of a file {#file-structure}
+
+```
+// ilike-version: 0.0.280.19
+// (optional: the version of ilike that the file was written for. Nothing else may be on that line)
+
+import "ssm.ilike" as inner                 // another ilike file, used by name
+import "helpers.R" as helpers               // a file of functions in another language
+
+constants { ... }
+data { ... }
+parameters { ... }
+model { ... }
+cpp { ... }
+algorithm mcmc { ... }
+```
+
+| Section | Holds | How many |
+|---|---|---|
+| `constants { }` | named values that can be changed from run to run | any number |
+| `data { }` | the data | any number |
+| `parameters { }` | declarations of the parameters, as a check | any number, optional |
+| `model { }` | the priors and the likelihood | any number |
+| `cpp { }`, `r { }`, `py { }`, `jl { }` | code in C++, R, Python, Julia | any number |
+| `algorithm name { }` | the settings of one algorithm | one for each name |
+| `import "file" as name` | another file (no braces) | one for each name |
+
+The sections may be in any order, which never changes their meaning. Write only those you need: a file for MCMC needs a `model` section and an `algorithm` section, and usually `data`.
+
+**Several files.** `compile(c("model.ilike", "mcmc.ilike"))` merges the sections of the files, as if they were one. So a model can be in one file and its algorithms in another. Defining the same name twice (two factors called `lik`, say) is an error.
+
+**The version line.** A file may name the version of ilike that it was written for, on a line of its own:
+
+```
+// ilike-version: 0.0.280.19
+```
+
+It is a comment, so it changes nothing in the file itself. When the version is older than the one installed, `compile()` converts the file first, so old files keep working. A file with no such line is read as written for the installed version. If it then fails to compile, the error suggests a version from the file's dates. The functions for versions, and what to do with files in the old `/***...***/` format, are in appendix \@ref(old-format).
+
+## The rules of the language {#lexical}
+
+| | Rule | Example |
+|---|---|---|
+| Comments | from `//` to the end of the line, or between `/*` and `*/` | `// a note` |
+| Names | letters, digits and `_`, not starting with a digit | `prior_sd` |
+| Numbers | as in R | `1`, `-2.5`, `1e-3`, `Inf`, `NaN` |
+| Logical values | `true` and `false` (or `TRUE` and `FALSE`) | `pretune = true` |
+| Strings | in double quotes | `"stochastic"` |
+| Vectors | in square brackets | `[0, 0.25, 0.5, 1]` |
+| Matrices | row by row, in nested brackets | `[[1, 0.5], [0.5, 2]]` |
+| Elements | counted from 1 | `y[i]`, `X[i, j]`, `X[i, ]` for a row |
+| Ranges | `a:b`, both ends included | `1:10` |
+| End of a statement | the end of the line, or `;` | `a = 1; b = 2` |
+
+**Long statements.** A statement continues on the next line inside round or square brackets, and after `=`, `~`, `<-`, `+=` or an arithmetic operator.
+
+```
+move m = metropolis(mvnorm_rw(beta, Sigma0),
+                    adapt = scaled_am())
+```
+
+**Names.** Unlike in R, a name cannot contain `.`. The exception is a call to an R function, where R's names are used as they are: `r::read.csv("y.csv", na.strings = "-")`. Letters from other alphabets, such as `θ`, can be used where the computer's text encoding is UTF-8, as it usually is on macOS and Linux. For a file that others will use, plain names such as `theta` are safer.
+
+**Prefixes.** A function in another language is written with a prefix that names the language or the imported file. Functions built into ilike need none.
+
+| Prefix | Meaning |
+|---|---|
+| `cpp::f`, `r::f`, `py::f`, `jl::f` | the function `f` in C++, R, Python or Julia |
+| `helpers::f` | the function `f` of a file imported as `helpers` |
+| `norm`, or `ilike::norm` | a function built into ilike |
+
+### Expressions {#expressions}
+
+The values given to settings and to the arguments of built-in functions are *expressions*:
+
+| Expression | Example |
+|---|---|
+| a number, string, vector or matrix | `0.5`, `[0, 1]` |
+| the name of a constant, data variable, parameter or function | `n_iter`, `cpp::f` |
+| a call | `norm_rw(theta, 0.5)` |
+| arithmetic: `+`, `-`, `*`, `/`, `^`, `%*%` (matrix product) | `scale = 2.38^2 / d` |
+| `seq(from, to, length = n)` or `seq(from, to, by = b)` | `seq(0, 1, length = 11)` |
+| `rep(x, n)` | `rep(0, 5)` |
+| `diag(n)`: the $n \times n$ identity matrix; `diag(v)`: the vector `v` on the diagonal | `diag(2)`, `diag([1, 4])` |
+| `t(A)`, `solve(A)`: transpose and inverse of a matrix of numbers | `solve([[2, 0], [0, 4]])` |
+
+**Arguments** are given in order or by name, as in R: `norm_rw(theta, 0.5)` and `norm_rw(theta, sd = 0.5)` are the same. Named arguments are matched first, and the others fill the remaining places in order. For an argument that is true or false, the name alone means `true`: `scaled_am(averaged)` is `scaled_am(averaged = true)`.
+
+**Outside the model section, an expression cannot do arithmetic on parameters.** There, it gives the value of a setting, which must be known before the algorithm runs. Model statements have arithmetic on parameters, many mathematical functions, and loops (chapter \@ref(models)).
+
+## Constants {#constants}
+
+A constant is a named value that can be given when the file is used. Constants replace numbers in the file, so that one file can be run with different prior parameters, proposal scales or numbers of iterations.
+
+```
+constants {
+  matrix Sigma0
+  real   prior_sd = 10
+  int    n_iter = 10000
+}
+```
+
+```{r,eval=FALSE}
+MCMC(recipe, constants = list(Sigma0 = diag(2), n_iter = 50000))
+```
+
+Each line is a type, a name and, after `=`, an optional default. A constant without a default must be given when the file is used.
+
+| Type | The value must be |
+|---|---|
+| `real` | one number |
+| `int` | one whole number |
+| `logical` | `true` or `false` |
+| `string` | text, in quotes |
+| `vector`, `vector[d]` | a vector |
+| `matrix`, `matrix[r, c]` | a matrix |
+| none (`a = 2`) | anything |
+
+The kind of a value (one number, a vector, a matrix) is checked against the type. A size written after the type is for the reader: it is not checked for constants.
+
+**Where a constant can be used.** Wherever a number could be written: in arguments (`norm_rw(theta, step)`), in settings (`termination = iterations(n_iter)`), in model statements, and as data (`data { y = observed }`).
+
+**In C++ code.** The file's C++ functions read a constant as `parameters["prior_sd"][0]`. A constant is a matrix there, as everything is, so a single number is its first element. If the model has a variable of the same name, that comes first. The functions of a proposal can also read it as `proposal_parameters["prior_sd"][0]`. A constant whose value is a string cannot be read in C++.
+
+**When the value is used.** Most constants take their value at the start of each run, so one compiled recipe can be run with many values. Some are written into the code when the file is compiled:
+
+| Used in | The value is fixed |
+|---|---|
+| settings and arguments of built-in functions | at the start of the run |
+| C++ code, as `parameters["name"]` | at the start of the run |
+| model statements | when compiling |
+| data given by the constant | when compiling |
+| moves on elements (section \@ref(element-moves)) | when compiling |
+| the arguments of calls to R, Python or Julia | when compiling |
+
+A constant that is fixed when compiling needs a default, or a value given to `compile(..., constants = list(...))`. A run that gives another value compiles the model again, and says so. That takes longer the first time, but compiled models are kept, so returning to a value used before is quick. Values given to `compile()` are also used by later runs that do not give their own.
+
+**Misspelt names.** A value given for a name that the file does not declare, and that nothing reads, is ignored with a warning.
+
+## Data {#data}
+
+The `data` section gives the data by name, in one of these ways:
+
+| Way | Example |
+|---|---|
+| numbers in the file | `y = [28, 8, -3, 7]` |
+| one variable from a function in R, Python or Julia | `y = r::read.csv("y.csv")$y` |
+| several variables from one function | `data = r::read_all()` or `data = cpp::get_data` |
+| a constant | `y = observed` |
+
+```
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  X = [[1, 0.5], [1, 1.2], [1, -0.3]]
+  z = 2.5
+}
+```
+
+Data variables are vectors or matrices. A single number is a $1 \times 1$ matrix. In model statements `y[i]` is element `i`, and `X[i, j]` is the element in row `i` and column `j`.
+
+**From a function.** Only one function may give the data, and a file cannot have both a function and numbers. If several variables are needed, let one function return them all, as a named list in R, a dictionary in Python, or a `Data` object in C++ (chapter \@ref(functions)). As in R, `$` after a call takes a member of the result. Name each variable that a C++ function returns, with its type (`real`, `int`, `vector` or `matrix`), as below. A run stops if the function returns a variable that the model gives a distribution and the file does not name as data.
+
+```
+data {
+  vector y
+  vector x
+  data = cpp::get_data
+}
+
+cpp {
+Data get_data()
+{
+  Data data;
+  data["y"] = arma::colvec({1.2, 0.4, 2.2});
+  data["x"] = arma::colvec({0.1, -0.5, 1.0});
+  return data;
+}
+}
+```
+
+**Declaring data.** In this example, `vector y` declares that `y` is data whose values come from elsewhere: from the function, or from another file. Without this, ilike would take the name `y` in a model statement to be a parameter. The types are `real`, `int`, `vector` and `matrix`. A type and sizes may also be written in front of numbers, `vector[3] y = [1, 2, 3]`, and are then checked when compiling.
+
+**Data from a constant.** This lets a run change the data:
+
+```
+constants { vector observed = [1.2, 0.4] }
+data { y = observed }
+```
+
+**Holding a parameter at a value.** A variable with a distribution in the model that is also in the data section counts as observed. With `theta ~ norm(mu, 1)` in the model and `theta = 2` in the data, `theta` stays at 2 and the statement becomes a likelihood term, which counts in the evidence.
+
+**Large data.** Do not write large data in the file. Read them with a function: there is an example in section \@ref(converters-data).
+
+## Parameters {#parameters-section}
+
+This section is optional. It declares parameters with their types and ranges, and ilike checks the model against the declarations.
+
+```
+parameters {
+  real theta
+  vector[2] beta
+  real<lower = 0> sigma
+  any tree
+}
+```
+
+| Type | Sizes | Limits | Meaning |
+|---|---|---|---|
+| `real` | none | yes | one number |
+| `int` | none | yes | one whole number |
+| `vector` | `vector[d]` | yes | a vector |
+| `matrix` | `matrix[r, c]` | yes | a matrix |
+| `any` | none | no | a value of a type of your own (a tree, a graph), read only by your C++ functions |
+
+Sizes are optional, and are whole numbers or names of constants. Limits are written after the type and any sizes, as `<lower = a>`, `<upper = b>` or `<lower = a, upper = b>`, with numbers or constants known when compiling.
+
+**You need not declare anything.** Any name in the model statements that is not a loop index, a constant, data or a deterministic node (section \@ref(deterministic-nodes)) is a parameter. Its size is read from the statements. You may declare some parameters and not others.
+
+**A declaration is a check. It never changes the model.** This differs from Stan, where the declared range truncates the prior. In ilike, a truncation is written in the distribution.
+
+| When | What is checked |
+|---|---|
+| compiling | the parameter has a distribution in the model section (unless a prior or factor is written as a function, which may hold any variable) |
+| compiling | the range contains every value that its distribution can give |
+| running | points drawn from the prior, and the initial values given to `MCMC`, have the declared kind, sizes and range |
+
+For example, `real<lower = 0> sigma` with `sigma ~ norm(0, 1)` is refused, because that prior gives values below 0. `sigma ~ halfnorm(1)`, `sigma ~ gamma(2, 1)` and `sigma ~ tnorm(0, 1, 0, Inf)` are accepted.
+
+**Refuses.** Anything but declarations: `theta ~ norm(0, 1)` belongs in the model section. A name that is also data or a constant.
+
+**A declared range does not make a move use another scale.** For that, give the move `transform = auto` (section \@ref(move-transforms)).
+
+## The model section {#model-section-overview}
+
+The model section describes the target distribution. Each statement in it defines a *factor*, and the target is the product of the factors.
+
+| Statement | Example | Section |
+|---|---|---|
+| a built-in distribution, for a prior or for data | `theta ~ norm(0, 1)` | \@ref(model-statements) |
+| a loop | `for (i in 1:n) y[i] ~ norm(theta, 1)` | \@ref(model-statements) |
+| a quantity computed from others | `mu[i] <- a + b * x[i]` | \@ref(deterministic-nodes) |
+| a term added to a named factor | `factor pen += -abs(theta)` | \@ref(factor-terms) |
+| a prior written as a function | `prior p = density(log = cpp::f, simulate = cpp::g)` | \@ref(user-factors) |
+| a likelihood written as a function | `factor lik = cpp::log_likelihood` | \@ref(user-factors) |
+| a likelihood estimated by simulation | `factor sim = sbi(sl(100), simulate = cpp::f, data = y)` | \@ref(sbi) |
+| a likelihood estimated by a filter | `factor filter = pf(inner)` | \@ref(algorithmic-likelihood) |
+| a likelihood known only as coin flips | `factor coin = bernoulli_factory(flip = cpp::f, log_bound = cpp::b)` | \@ref(bernoulli-factory) |
+| a variable to be integrated out | `integrate u with laplace()` | \@ref(integrate) |
+| the pieces of a state-space model | `transition x = linear_gaussian(0.9, 0.5)` | \@ref(ssm) |
+
+Chapter \@ref(models) describes the statements, and chapter \@ref(ssm) those of state-space models. Loops, `<-` and `+=` are allowed in this section only. The exception is a loop around a move on elements in an algorithm section.
+
+## Code in other languages {#code-sections}
+
+C++ code goes in a `cpp { }` section, which is copied into the C++ file that ilike compiles. It may hold functions, global variables, `#include` lines and anything else C++ allows. The function `f` is then used in the rest of the file as `cpp::f`:
+
+```
+model {
+  theta ~ norm(0, 10)
+  factor lik = cpp::log_likelihood
+}
+
+cpp {
+double log_likelihood(const Parameters &parameters, const Data &data)
+{
+  return dnorm(data["y"][0], parameters["theta"][0], 1.0);
+}
+}
+```
+
+The arguments and return type of a function are fixed by where it is used. Section \@ref(signatures) lists them all.
+
+Code in R, Python and Julia goes in `r`, `py` and `jl` sections, and its functions are used as `r::f`, `py::f` and `jl::f`. A file of functions can be imported instead. Its extension (`.R`, `.py` or `.jl`) gives the language:
+
+```
+import "helpers.py" as helpers      // then helpers::f, a Python function
+```
+
+Functions in these languages are slower than C++ functions, and cannot be used in parallel runs. Section \@ref(functions-other-languages) says where they are allowed and how they are called.
+
+## Importing ilike files {#import}
+
+```
+import "inner.ilike" as inner
+```
+
+makes `inner.ilike` available under the name `inner`. The path is relative to the file that imports it. Write a path with forward slashes on every system, Windows included (`"C:/models/inner.ilike"`): in a quoted string a backslash starts an escape, so a path typed with backslashes is not found. The imported model is used by a factor that runs an algorithm on it: `factor filter = pf(inner)` estimates the likelihood with a particle filter (section \@ref(algorithmic-likelihood)).
+
+**Its constants are its own.** The two files do not share constants, so the same name can be used in both. The imported file runs with its own defaults. To give other values, use a list under the import's name:
+
+```{r,eval=FALSE}
+MCMC(recipe, constants = list(n_iter = 5000, inner = list(n = 500)))
+```
+
+If `inner` imports a file in turn, a list within that list gives its constants. A constant of the imported file with no default must be given in this way.
+
+| Where a constant is written | Whose value it takes |
+|---|---|
+| in the imported file, including its algorithm section (`particles = n`) | the imported file's |
+| in the call (`pf(inner, particles = m)`) | the importing file's |
+
+There is one restriction: if the C++ functions of both files read a constant of the same name, it must have the same value in both. Otherwise the run stops, and you should rename one.
+
+**A variable of the outer model comes before a constant of the imported file.** Suppose the inner file has `constants { real a = 0.7 }` and uses `a` in its statements or its C++ code. Run by itself, it uses 0.7. Imported by a model that has a *variable* `a`, it uses the current value of that variable, and `compile()` says so. This is how an outer model passes its parameters to an inner one.
+
+Since the value then changes during the run, it cannot be used for something read once at the start:
+
+- a setting of the inner algorithm, such as `particles = a`;
+- with `kf`, the prior of the initial state (`pf` and `enkf` allow it).
+
+These are refused. To keep the constant's own value, give it another name.
+
+## Algorithm sections {#algorithm-sections}
+
+An algorithm section holds the settings of one algorithm, and has a name:
+
+```
+algorithm mcmc_rw {
+  move m1 = metropolis(mvnorm_rw(beta, Sigma0), adapt = scaled_am(averaged))
+  move m2 = metropolis(norm_rw(theta, 0.1))
+  termination = iterations(n_iter)
+}
+
+algorithm smc {
+  move m = metropolis(norm_rw(theta, 1))
+  sequence = annealing(power, [0, 0.25, 0.5, 1])
+  resampling = ess(0.5)
+  particles = 1000
+}
+```
+
+A file may have several. Choose one by name when you run it: `MCMC(recipe, algorithm = "mcmc_rw")`. The name can be left out if there is only one algorithm section. A section written without a name, `algorithm { }`, is called `main`.
+
+**One section for several algorithms.** A section may also hold the lines that several algorithms need, and be run by each of them. Each algorithm reads its own lines and passes over the others, with no message:
+
+```
+algorithm both {
+  move m = metropolis(norm_rw(theta, 1))
+  termination = iterations(5000)
+  sequence = annealing(power, [0, 0.25, 0.5, 1])
+  resampling = ess(0.5)
+  proposal = norm(theta, 0, 5)
+}
+```
+
+`MCMC(recipe, algorithm = "both")` uses the move and the termination. `SMC(recipe, algorithm = "both")` uses the move, the sequence and the resampling rule. `IS(recipe, algorithm = "both")` uses the proposal. The same holds for the lines of filters and of the ensemble Kalman methods, such as `bridges` and `shifter`. So you can choose between one section per algorithm and one section for all of them; a third way is to keep the model in one file and each algorithm's section in a file of its own, compiled together (section \@ref(compile)).
+
+Run-time settings are treated the same way: `particles = 1000` in the section sets the number of particles for `SMC`, and `MCMC` and `IS`, which have no such setting, pass over it.
+
+Take care with a shared section, because a line or setting that is passed over has no effect: `IS` on the section above does not anneal, and takes no moves. Two things still stop with a message:
+
+- a line that the algorithm would be expected to use and cannot, such as `bridges` in a section run by `KF`, or a `proposal` in an SMC section with a `tree`;
+- a line or setting that no algorithm has, such as a misspelt name (`particls = 1000`).
+
+| To set | See |
+|---|---|
+| moves | chapter \@ref(mcmc) |
+| their adaptation | chapter \@ref(adaptive-mcmc) |
+| the sequence, resampling and other settings of IS, SMC and filters | chapter \@ref(smc) |
+| optimisers | chapter \@ref(optimisers) |
+
+**Settings that are arguments of the R functions**, such as the number of particles or chains, may be written in the section too. The name is that of the R argument without `number_of_`: `particles = 1000` for `number_of_particles`, and `chains = 4` for `number_of_chains`. An argument given in the R call replaces the file's. Section \@ref(settings-in-files) gives the details.
+
+## Compiling a file {#compiling}
+
+### `compile`: read a file and compile it {#compile}
+
+Turns one or more ilike files into a *recipe*, an R object that the algorithm functions run.
+
+**Syntax.** `compile(filenames, constants = list(), ...)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `filenames` | string, or vector of strings | required | the file, or several files to be merged |
+| `constants` | named list | `list()` | values of constants. Needed only for those that are fixed when compiling and have no default (section \@ref(constants)). Those of an imported file are a list under the import's name |
+| `external_packages` | vector of strings | none | the R packages that the file's R functions use |
+| `julia_bin_dir` | string | `""` | the folder holding the Julia program. Needed if the file has Julia functions |
+| `julia_required_libraries` | vector of strings | none | the Julia packages that the Julia functions use. They are installed if necessary, and loaded |
+| `keep_temporary_recipe_code` | logical | `FALSE` | keep the generated C++ file and print its name. It is in R's temporary folder, so copy it before R closes |
+
+These have no effect on a file in the ilike language, and are best left alone:
+
+| Name | Default | Note |
+|---|---|---|
+| `R_functions` | `FALSE` | for files in the old format |
+| `verify_cpp_function_types` | `FALSE` | for files in the old format |
+| `nesting_level` | 1 | used by ilike itself |
+| `print_block_ends` | `FALSE` | for files in the old format |
+| `model_parameter_list` | | replaced by `constants`: giving it stops with a message |
+
+**Refuses.** A file in the old format; `convert_ilike_file()` rewrites it (section \@ref(converting)). A file whose version line names a later version than the one installed.
+
+**Output.** A list. You need not look inside it: give it to `MCMC`, `SMC` and the other functions of chapter \@ref(inference).
+
+**Example.**
+
+```{r,eval=FALSE}
+library(ilike)
+recipe = compile("myfile.ilike")
+MCMC(recipe, results_name = "run1", initial_values = list(list(theta = 0)))
+```
+
+**Advice.** The algorithm functions also accept file names, as in `MCMC("myfile.ilike", ...)`, and compile them first. Calling `compile()` yourself is convenient when you will run the model several times, and shows errors in the file before anything runs. The first compilation takes a few seconds. The result is kept in a cache (`tools::R_user_dir("ilike", "cache")`), so compiling an unchanged file again is quick.
+
+**See also.** `check_ilike_model` and `check_gradient` for testing a model once it compiles.
+
+### What compiling does
+
+You can skip this. The model statements are turned into C++, the code of the `cpp` sections is added, and the result is compiled with Rcpp [@eddelbuettel2011rcpp]. The recipe has an entry for each factor, move and setting, in which each function is a pointer to compiled C++. When an algorithm runs, the engine calls the functions through these pointers.
+
+### Reading an error {#errors}
+
+Most errors in a file are reported with the file, the line and the column, then the problem. A call with no closing bracket gives
+
+```
+model.ilike:4:1: expected "," or ")", found "}".
+```
+
+The mistake is often just before the place named: here, on line 3.
+
+The arguments of built-in functions are checked later, when an algorithm is set up at the start of a run. These errors name the function instead of the line:
+
+```
+ilike::norm_rw (m_proposal): no argument called sdd (it takes ilike::norm_rw(variable, sd)).
+```
+
+If the file has no version line, the error ends with a note on how to add one. You need it only if the file was written for an older version of ilike.
+
+## When something goes wrong {#debugging}
+
+This section lists common messages. In each, `...` stands for a name or value from your file.
+
+### Messages about the file
+
+#### `expected ..., found ...` and `unexpected character ...` {-}
+
+**Cause.** The text does not follow the rules of section \@ref(lexical). Common reasons are a missing bracket or comma, `.` in a name, single quotes, or `<` and `==` outside the condition of `ifelse`.
+
+**What to do.** Look at the place named, and just before it.
+
+#### `...: names cannot contain "."` {-}
+
+**Cause.** A name such as `prior.sd`, which R allows and ilike does not.
+
+**What to do.** Use `_`. For a Python function with a dotted name, such as `np.ones`, write a function in a `py` section that calls it.
+
+#### `... is in the old .ilike format` {-}
+
+**Cause.** The file has `/***...***/` headers.
+
+**What to do.** Convert it with `convert_ilike_file()` (section \@ref(converting)), as the message says.
+
+#### `"..." is defined more than once` {-}
+
+**Cause.** Two constants, data variables or factors have the same name, perhaps in two files that are compiled together.
+
+**What to do.** Rename one.
+
+#### `... is declared on [...], but its distribution ... gives values on [...]` {-}
+
+**Cause.** The `parameters` section gives a range that the prior does not respect.
+
+**What to do.** Use a distribution on that range, such as `halfnorm`, `gamma` or `tnorm(m, s, a, b)`, or change the declaration (section \@ref(parameters-section)).
+
+#### `...: no argument called ...` {-}
+
+**Cause.** The argument is misspelt, or belongs to another function. The message lists those that the function takes.
+
+**What to do.** Compare with the function's entry in this book.
+
+#### `Unknown ... ilike::... (available: ...)` and `... cannot be used as a ...` {-}
+
+**Cause.** The first: ilike has no function of that name for that use. The second: the function exists, but is for something else, such as a distribution where a proposal is needed.
+
+**What to do.** Choose one from the list in the message.
+
+#### `The setting ... in the algorithm section is not a setting of this algorithm, or of any other` {-}
+
+**Cause.** The name is misspelt, or is not a run-time setting of any algorithm function. (A setting of another algorithm, such as `particles` in a section given to `MCMC`, is passed over without a message.)
+
+**What to do.** Correct the name: the message lists the settings of the function you called.
+
+#### `The recipe has several algorithms (...): choose one with algorithm = "..."` {-}
+
+**What to do.** Give the name of the section to run: `MCMC(recipe, algorithm = "mcmc")`.
+
+### Messages about constants
+
+#### `The constant ... is used in the model statements, so its value is needed when compiling` {-}
+
+**Cause.** A constant with no default is used where its value is fixed when compiling. There are similar messages for constants used as data and in calls to other languages.
+
+**What to do.** Give it a default in the file, or a value in `compile(..., constants = list(name = value))`.
+
+#### `The constant ... was fixed when the recipe was compiled` {-}
+
+**Cause.** A run gives a new value to a constant that is fixed when compiling. Usually the model is compiled again by itself. This message appears when that is not possible, because the recipe was changed after it was compiled.
+
+**What to do.** Call `compile()` again with the new value.
+
+#### `The imported file ... has constants with no default that are not given` {-}
+
+**What to do.** Give them under the import's name: `constants = list(inner = list(n = 100))` (section \@ref(import)).
+
+#### Warning: `constants: ... is not used` {-}
+
+**Cause.** A value was given for a name that the file neither declares nor reads.
+
+**What to do.** Check the spelling. The message lists the constants that are declared.
+
+### Messages about functions
+
+#### `cpp::... is not defined in a cpp section` {-}
+
+**Cause.** The file uses `cpp::f`, but no `cpp` section has a function `f`. The name may be misspelt, or a file may be missing from the call to `compile()`.
+
+#### `cpp::... (used as ...): it has arguments (...), but a ... function must have arguments (...)` {-}
+
+For example, `cpp::log_likelihood (used as evaluate_log_likelihood): it has arguments (const Parameters &parameters), but a evaluate_log_likelihood function must have arguments (const Parameters &parameters, const Data &data)`.
+
+**Cause.** The function does not have the arguments that its use requires.
+
+**What to do.** Change the arguments to those in the message. Keep the names `parameters`, `proposed_parameters`, `proposal_parameters` and `data`: for some uses, ilike decides from the names which form you mean (section \@ref(signatures)).
+
+#### An error from the C++ compiler {-}
+
+**Cause.** Either a mistake in the C++ code, or, for uses whose arguments ilike does not check itself, a wrong signature. The second kind is reported in generated code, in a function whose name ends in `getXPtr`.
+
+**What to do.** For the second, compare the function with the table in section \@ref(signatures). To see the whole generated file, use `keep_temporary_recipe_code = TRUE`.
+
+#### `Parameters::operator[]: variable '...' not found in Parameters.` {-}
+
+**Cause.** A model statement or a C++ function reads a variable that is not there. One of these is likely:
+
+- the name is misspelt, or it is a constant that has no value. For a name in a model statement, `compile()` gave a message with its line ("... is not defined in the file");
+- it is data, but is read from `parameters` (or the reverse);
+- the function's arguments are in the wrong order. `Parameters` and `Data` are the same C++ type, so ilike cannot detect this.
+
+**What to do.** Check the name, then the order of the arguments in section \@ref(signatures). There are no built-in constants: for $\pi$, write `constants { pi = 3.141592653589793 }`.
+
+#### `Error in ...: could not find function "..."` {-}
+
+**Cause.** The file calls a function in R, Python or Julia that has not been defined.
+
+**What to do.** Define it in an `r`, `py` or `jl` section, or in a file that is imported (section \@ref(code-sections)). If it belongs to an R package, load the package with `library()` in the `r` section.
+
+#### `Julia binary directory needs to be specified` {-}
+
+**What to do.** Give `compile()` the folder of the Julia program: `julia_bin_dir = "/path/to/julia/bin"`.
+
+#### `parallel = TRUE needs a model written in C++` {-}
+
+**Cause.** The file has functions in R, Python or Julia, and R can only do one thing at a time. A function that only reads the data counts too.
+
+**What to do.** Use `parallel = FALSE`, or write the functions in C++ or as model statements.
+
+### Messages while running
+
+#### Warning: `the target was NaN at some weighted points` {-}
+
+**Cause.** Some factor returned `NaN`, which ilike treats as a density of zero. This is harmless if it happens only where the prior is zero, such as a normal likelihood evaluated at a negative standard deviation. Anywhere else it usually means a mistake in a function.
+
+**What to do.** Evaluate the factors at a point of your choice with `evaluate_log` (section \@ref(inference-eval)). See also section \@ref(cpp-infinity).
+
+#### `ensemble Kalman methods: the predicted measurement of ensemble member ... is not finite` {-}
+
+**Cause.** The measurement function gave `NaN` or infinity for one member of the ensemble, for instance the square root of a negative parameter. These methods use every member, so they cannot give it weight zero.
+
+**What to do.** Move the parameter to a scale on which the function is always defined (section \@ref(inference-enki)).
+
+#### Warning: `the flat prior of ... is improper, so the evidence is defined only up to a constant factor` {-}
+
+**What to do.** Nothing, if you want only the posterior. To compare models by their evidence, use proper priors.
+
+#### Note: `The gradient of the factor ... is computed by finite differences` {-}
+
+**Cause.** The file asks for `gradient = autodiff(finite_difference)`, or for `gradient = autodiff` on a log density that is not a C++ template.
+
+**What to do.** Moves with an accept step remain exact, but unadjusted moves refuse such a gradient. For an exact one, write the function as a template (section \@ref(autodiff)).
+
+#### `Results directory ... already exists - cannot overwrite.` {-}
+
+**Cause.** There are already results of that name, and R is running a script, so it cannot ask you whether to delete them.
+
+**What to do.** Use another `results_name`, or delete the folder in the script first.
+
+#### `maximal number of DLLs reached` {-}
+
+**Cause.** Every model compiled in an R session stays loaded, and R has a limit.
+
+**What to do.** Start a new R session. For a script that compiles very many models, set the environment variable `R_MAX_NUM_DLLS` (at most 1000) before R starts.
+
+## Known limits {#bugs}
+
+| Limit | What to do instead |
+|---|---|
+| Names cannot contain `.` except in calls to R, so Python's dotted names (`np.ones`) cannot be called directly | call them from a function in a `py` section |
+| R's `[[ ]]` is not part of the language | use `$`, or a function in an `r` section |
+| A declared range (`real<lower = 0> sigma`) does not choose a transformation | give the move `transform = auto` (section \@ref(move-transforms)) |
+| Second derivatives are generated for most statements on numbers and elements, but not for every statement on vectors and matrices | see section \@ref(statement-hessians) |
+| Constants in model statements, data, moves on elements and calls to other languages are fixed when compiling | a run with another value compiles the model again |
+| The arguments of built-in functions are checked at the start of a run, not when compiling, and the errors do not give the line | the message names the function |
+| A loop in an algorithm section holds one move, with the proposal `norm_rw`, `unif_rw`, `flip` or `gibbs` | write several loops, or move the whole vector (section \@ref(element-moves)) |
+| `MFDS` needs a likelihood that it can simulate, so not `+=` terms, log densities written as functions, losses or state-space models. Its prior must be Gaussian, log-normal or a transformed Gaussian, with fixed arguments, except in hierarchical models with Gaussian data | see section \@ref(inference-mfds) |
+| `termination = se(...)` exists as a name but stops with "not written yet" | `iterations(n)` |
+| `convert_ilike_file()` cannot convert old files with potential functions, transforms of proposals or of ensemble Kalman methods, or `enk_likelihood_index` | rewrite those parts by hand (section \@ref(blocks-to-statements)) |

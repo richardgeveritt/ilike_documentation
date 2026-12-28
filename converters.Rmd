@@ -1,0 +1,380 @@
+# Models from Stan, PyMC and BUGS {#converters}
+
+If you already have a model in another language, a converter can write it as an ilike file. You can then run any of ilike's algorithms on it, and edit the file: for example, to add `gibbs` moves or change a prior. This chapter is for people with such models. No knowledge of ilike is needed to convert one.
+
+| Function | Converts |
+|---|---|
+| `convert_stan_model` | a Stan program (section \@ref(from-stan)) |
+| `convert_pymc_model` | a PyMC model (section \@ref(from-pymc)) |
+| `convert_bugs_model` | a model in the BUGS language, for WinBUGS, OpenBUGS, JAGS or NIMBLE (section \@ref(from-bugs)) |
+
+All three write a file with the data, the model and an algorithm section. What they cannot translate, they refuse, with a message that names the statement or variable. They do not leave parts of a model out without saying so.
+
+```{r,eval=FALSE}
+convert_stan_model("schools.stan", data = list(J = 8, y = y, sigma = sigma), output = "schools.ilike")
+recipe = compile("schools.ilike")
+```
+
+## What the converters have in common {#converters-common}
+
+**Arguments.** The three functions share these:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | string | none | the file to write. Without it, nothing is written |
+| `overwrite` | logical | `FALSE` | replace the output file, and the data file, if they exist |
+| `data_file` | string | none | write the data to this file and not into the ilike file (section \@ref(converters-data)) |
+
+**Output.** Each returns the converted text, invisibly. To see it, use `cat(convert_stan_model(...))`.
+
+**The algorithm section.** The file ends with
+
+```
+algorithm mcmc {
+  move m = nuts([mu, tau, eta], step = 0.1,
+                adapt = dual_averaging(until = iterations(1000), mass = diagonal))
+  termination = iterations(3000)
+}
+```
+
+with all the parameters of the model. `nuts` learns its step size and a diagonal mass matrix in the first 1000 iterations, which should be discarded. If `nuts` cannot move all the parameters, because one is discrete for example, the section is left out, and a comment says why. Then write your own (chapter \@ref(mcmc)).
+
+**Distributions.** The converters change the parameters of each distribution where the languages differ. ilike's `norm` takes a standard deviation, its `gamma` and `exp` take rates, and its `mvnorm` takes a covariance matrix.
+
+**The evidence.** ilike's distributions are normalised, so the converted model has a proper evidence unless the converter warns of a flat prior, or of a term whose constant is unknown. Posterior samples are right in either case.
+
+**Flat priors.** A parameter with no prior in Stan, or a `pm.Flat` in PyMC, becomes `mu ~ flat()`, with a warning. ilike cannot draw from such a prior, so give `MCMC` initial values.
+
+**Advice.** Read the warnings, then the converted file, before you trust the results. Compare the log density at a point or two with that of the original, using `evaluate_log` (section \@ref(inference-eval)), bearing in mind that constants may differ.
+
+**How well they have been tested.** The converters for Stan and PyMC were tried on the whole of [posteriordb](https://github.com/stan-dev/posteriordb), a public collection of posteriors for testing inference software. As of December 2026, all 147 of its posteriors with a Stan program and all 84 with a PyMC model convert, and each density was checked independently. For the 58 that come with reference draws, the posterior means agree with the reference to within 0.08 posterior standard deviations, except for one (`eight_schools_centered`, 0.2), whose funnel shape `nuts` samples poorly. For most of the other 90, two chains from different starts agree, some of them only with longer runs or stricter settings. Five were not sampled well, or at all: they are very large, mix slowly, or have no proper posterior. So a converted file is a good start, but check its first run as for any other model.
+
+### Large data {#converters-data}
+
+The data are written into the file as text, which is impractical for millions of numbers. With `data_file = "schools.rds"`, the vectors and matrices are saved to that file, and the converted file reads them when it is run. Single numbers become constants. If you move the data file, change its name in the `r` section. Since the data are then read by an R function, the model cannot be run with `parallel = TRUE`.
+
+You can do the same in a file of your own. One function gives all the data, and their names are declared:
+
+```
+r {
+read_images = function() readRDS("images.rds")   # a list with X and y
+}
+
+data {
+  matrix X
+  vector y
+  data = r::read_images()
+}
+```
+
+## Models written in Stan {#from-stan}
+
+### `convert_stan_model`: from a Stan program {#convert-stan-model}
+
+**Syntax.** `convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE, data_file = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | string | required | the file with the program, or the program itself |
+| `data` | named list | `list()` | the data, with the names in the program's data block |
+
+The other arguments are in section \@ref(converters-common).
+
+**Example.**
+
+```{r,eval=FALSE}
+convert_stan_model("schools.stan", data = list(J = 8, y = y, sigma = sigma), output = "schools.ilike")
+```
+
+**See also.** Section \@ref(bridgestan), for calling a program that cannot be translated.
+
+### What is translated
+
+| Part of the program | In the ilike file |
+|---|---|
+| data block | the data section |
+| transformed data block | computed when converting, with its loops, `if` statements and functions. The variables that the model uses are written as data |
+| parameters block | the parameters, whose bounds become the supports of their priors (below) |
+| transformed parameters, and variables of the model block | deterministic nodes, `<-` |
+| `for` loops | loops |
+| `y ~ dist(...)`, also on whole vectors | `y[i] ~ dist(...)` in a loop |
+| truncation, `T[a, b]` | `tnorm`, for `normal` only |
+| `target +=` with a log density of a named distribution, such as `normal_lpdf` | a distribution statement |
+| `target += expression` | a term of a factor |
+| `if`, and `a ? b : c` | `ifelse` |
+| `X * beta` | a sum; or `%*%` if `X` has more than 20 columns. The number of columns must be known from the data |
+| the program's own functions | written in place (below) |
+| `ode_rk45` and the other solvers | `ode(...)` (below) |
+| generated quantities block | left out, with a warning |
+
+If you later change the data in the converted file, remember that the transformed data were computed from the old ones. Change them too, or convert again.
+
+**Distributions.** `normal`, `std_normal`, `lognormal`, `gamma`, `inv_gamma`, `beta`, `exponential`, `uniform`, `cauchy`, `student_t`, `double_exponential`, `logistic`, `weibull`, `chi_square`, `von_mises`, `poisson`, `poisson_log`, `bernoulli`, `bernoulli_logit`, `binomial`, `binomial_logit`, `neg_binomial`, `neg_binomial_2`, `categorical`, `multinomial`, `dirichlet`, `multi_normal`, `multi_normal_cholesky`, `multi_student_t`, `wishart`, `inv_wishart`, `lkj_corr` and `lkj_corr_cholesky`, and the regressions `bernoulli_logit_glm`, `poisson_log_glm` and `normal_id_glm`.
+
+**Functions.** Arithmetic, comparisons and logical operators; `exp`, `log`, `sqrt`, `square`, `inv_logit`, `logit`, `inv`, `fabs`, `abs`, `log1p`, `expm1`, `lgamma`, `sin`, `cos`, `tanh`, `fmin`, `fmax`, `pow`; `log_mix`, `log_sum_exp`, `softmax`, `log_softmax`; and densities inside an expression, such as `normal_lpdf(y[n] | mu, s)`.
+
+### Constraints on parameters
+
+In ilike a constraint is part of the prior's distribution. So the converter chooses a distribution with the right support:
+
+| Stan | ilike |
+|---|---|
+| `real<lower=0> tau;` with `tau ~ cauchy(0, 5)` | `tau ~ halfcauchy(5)`. Likewise `halfnorm` and `halft` |
+| a bounded parameter with a `normal` prior | `tnorm` |
+| both bounds, and no prior | `unif` between them |
+| one bound, and no prior | `flat`, for example `s ~ flat(0, Inf)`, with a warning |
+| no bound and no prior | `flat()`, with a warning |
+| `simplex`, and no prior | `dirichlet` with all concentrations 1 |
+| `corr_matrix`, and no prior | `lkj(1)` |
+| `ordered[K] mu;` | `mu ~ ordered(K)`, flat over the increasing vectors, with any density of `mu` as a term of the target |
+| `positive_ordered[K] mu;` | `mu ~ ordered(flat(0, Inf), K)`, in the same way |
+
+**When a bound depends on other parameters.** Stan does not divide a density by the probability of the parameter's range. ilike does. The difference matters when that probability depends on other parameters, so the converter keeps Stan's version:
+
+- `real<lower=0, upper=1-a> b;` with no prior becomes `b ~ unif(0, 1 - a)`, with the term `log(1 - a)` added to the target.
+- `real<lower=0> x;` with `x ~ normal(m, s)`, where `m` or `s` is a parameter, becomes a flat prior, with the normal density as a term of the target.
+
+The second form is also used, with a warning, when ilike has no such distribution on the range (`cauchy(1, 2)` on a positive parameter), and when a prior is given to only some elements of a vector with bounds.
+
+### Variables assigned in parts
+
+In Stan, a variable can be filled in piece by piece, and changed later. In ilike a deterministic node is defined once. So the converter joins the pieces:
+
+```stan
+sigma[1] = s1;
+for (t in 2:T) sigma[t] = sqrt(a + b * square(sigma[t - 1]));
+```
+
+becomes
+
+```
+for (i in 1:200) sigma[i] <- ifelse(i == 1, s1, sqrt(a + b * pow(sigma[i - 1], 2)))
+```
+
+- A node may read its own earlier elements, as here, and several of them if needed (section \@ref(deterministic-nodes)). That covers the forward algorithm of a hidden Markov model, and a matrix whose rows are computed from the earlier rows.
+- A variable that is used only within one pass of a loop is written into the statements that read it.
+- A variable that depends only on the data is computed when converting.
+- A local array of three dimensions is written as the formula of its elements, where they are read. Data of three dimensions, `x[a, b, c]`, become one matrix, with `x[1, , ]`, `x[2, , ]` and so on one below the other.
+
+A variable that is read before it is changed again is refused, since a node has only one value.
+
+### Functions, matrices and differential equations
+
+**The program's own functions** are translated where they are called.
+
+| Function | What happens |
+|---|---|
+| computes a formula, with local variables and `if` | the formula is written in place, so a statement on a vector stays a loop |
+| has loops, assigns to elements, or uses matrices | it is run when converting, on the names of the parameters, and each element of the result becomes an expression. The result may have up to 200 elements, and its loops and sizes must depend only on the data |
+| a density, `f_lpdf` or `f_lpmf` | may be used with `~` or `target +=`. It is a term of the target, so a parameter that it describes has a flat prior beside it, as in Stan |
+| changes the target (`_lp`) | refused |
+
+**Large products of matrices**, as in a neural network, are written as sums, with a node for each layer.
+
+**Gaussian processes on a grid.** The covariance is often a Kronecker product, written with `eigenvectors_sym()` and `eigenvalues_sym()` of its two parts. That term becomes `y ~ matnorm(0, U, V, v)`. The converter first runs the program at random values, to check that the two densities are the same. Other uses of the eigenvectors of matrices that depend on parameters are refused.
+
+**Cholesky factors.** A parameter `cholesky_factor_corr[K] L` becomes the correlation matrix itself, called `L_corr`: `L ~ lkj_corr_cholesky(eta)` is written `L_corr ~ lkj(eta, K)`. The model is the same. Initial values and results are of `L_corr`, as a warning says. Where the program reads elements of `L`, or of `cholesky_decompose(S)`, the factor is a deterministic node.
+
+**Differential equations.** `ode_rk45`, `ode_ckrk`, `ode_adams` and `ode_bdf`, their `_tol` forms, and the older `integrate_ode_rk45`, `integrate_ode_adams` and `integrate_ode_bdf` become `z <- ode(drift = [...], ...)` (section \@ref(ode)). The times must be data. An equation solved for each subject in a loop becomes `[u[j], v[j]] <- ode(...)` in a loop. Tolerances given in the program go to `solver = rk45(...)` in the algorithm section, with a warning if they are loose. For `bdf`, which is for stiff equations, the solver is `implicit(...)`. If your equation is not stiff, change it to `rk45`, which is faster.
+
+### What is refused
+
+Cholesky factors of *covariance* matrices as parameters; `while` outside the transformed data block and functions; functions that change the target; truncation of distributions other than `normal`; missing values in the data; and data or parameters with too many dimensions (more than three for data).
+
+## Models written in PyMC {#from-pymc}
+
+### `convert_pymc_model`: from a PyMC model {#convert-pymc-model}
+
+Reads the model that PyMC has built, not its Python code. So the code may use loops, functions and other packages, and the data come with the model.
+
+**Syntax.** `convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL, data_file = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | string, or Python object | required | a Python script that builds the model, or the model itself, held in R by `reticulate` |
+| `name` | string | none | for a script that builds several models: the variable that holds the one to convert |
+
+The other arguments are in section \@ref(converters-common).
+
+**It needs** a Python with PyMC, version 6 or later. To choose one, set the environment variable `RETICULATE_PYTHON` before Python starts.
+
+**A script is run in full**, so put any sampling under `if __name__ == "__main__":`. Build the model outside the script's functions.
+
+**Example.**
+
+```{r,eval=FALSE}
+convert_pymc_model("schools.py", output = "schools.ilike")
+convert_pymc_model(reticulate::py$model, output = "schools.ilike")
+```
+
+This script
+
+```python
+import numpy as np
+import pymc as pm
+
+y = np.array([28.0, 8, -3, 7, -1, 1, 18, 12])
+with pm.Model() as schools:
+    sigma = pm.Data("sigma", np.array([15.0, 10, 16, 11, 9, 11, 10, 18]))
+    mu = pm.Normal("mu", 0, 5)
+    tau = pm.HalfCauchy("tau", 5)
+    eta = pm.Normal("eta", 0, 1, shape=8)
+    theta = pm.Deterministic("theta", mu + tau * eta)
+    pm.Normal("y", theta, sigma, observed=y)
+```
+
+becomes
+
+```
+data {
+  sigma = [15, 10, 16, 11, 9, 11, 10, 18]
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+}
+model {
+  mu ~ norm(0, 5)
+  tau ~ halfcauchy(5)
+  for (i in 1:8) eta[i] ~ norm(0, 1)
+  for (i in 1:8) theta[i] <- mu + tau * eta[i]
+  for (i in 1:8) y[i] ~ norm(theta[i], sigma[i])
+}
+```
+
+followed by the algorithm section.
+
+**From Python.** The converter can be used without R. It is the module `ilike_pymc`, in the folder that R gives for `system.file("python", package = "ilike")`:
+
+```python
+from ilike_pymc import convert_pymc_model
+convert_pymc_model(model, output="model.ilike")
+```
+
+It takes `output`, `overwrite` and `name`, but not `data_file`.
+
+### What is translated
+
+| | |
+|---|---|
+| variables | numbers, vectors and matrices |
+| distributions of one variable | `Normal`, `LogNormal`, `HalfNormal`, `Exponential`, `Gamma`, `InverseGamma`, `ChiSquared`, `Beta`, `Weibull`, `StudentT`, `HalfStudentT`, `Cauchy`, `HalfCauchy`, `Laplace`, `Logistic`, `VonMises`, `Uniform`, `Flat`, `HalfFlat`, `TruncatedNormal`, `Poisson`, `Bernoulli`, `Binomial`, `NegativeBinomial`, `Categorical`, `DiscreteUniform` between known numbers, and `Geometric` for data |
+| of vectors, or of each row of a matrix | `MvNormal`, `MvStudentT`, `Dirichlet`, `Multinomial`, `LKJCholeskyCov` |
+| built from others | `NormalMixture`, `Mixture`, zero-inflated distributions, `Truncated` |
+| other parts of a model | `Data`, `Deterministic`, `Potential`, `pm.logp`, partly missing data |
+| functions | `exp`, `log`, `sqrt`, `abs`, `invlogit`, `log1p`, `expm1`, `sin`, `cos`, `tanh`, `gammaln`, `minimum`, `maximum`, `softmax`, `log_softmax`, comparisons and `switch` |
+| vectors and matrices | indexing by numbers, slices, data and discrete variables; products, transposes, diagonals, sums, `stack`, `concatenate`; Cholesky factors; inverses and `solve` in the mean or covariance of `MvNormal` and `MvStudentT` |
+| series | `pytensor.scan` |
+
+### What looks different in the converted file
+
+**Counting from 1.** PyMC counts from 0, and ilike from 1.
+
+| PyMC | In the file |
+|---|---|
+| a vector `group` of data used as an index | `group_index`, with 1 added |
+| data with a `Categorical` distribution | the data plus 1 |
+| a `Categorical` parameter `z` | samples of `z` are one more than PyMC's. Used in arithmetic, it is written `z - 1`; as an index, just `z` |
+| a `DiscreteUniform` parameter between two known numbers | a `categorical` with equal probabilities, counted from 1. A comment at the top says what to add, such as `k counts from 1: PyMC's value is k + 1850` |
+| `Geometric` data, which count the trials | less 1, since ilike's `geom` counts the failures before the success |
+
+**Names.** A name that ilike cannot read is changed (`μ` becomes `mu`), as the top of the file says. Data with no name in the model are called `data1`, `data2` and so on. An expression that is not a `pm.Deterministic` has no name, so it is written where it is used. A `pm.Deterministic` that no distribution reads is left out, with a warning.
+
+**Calculations on data alone**, such as standardising a covariate, are done by Python, and only the results are written.
+
+**Partly missing data.** The missing values become a parameter, `y_unobserved`, and the rest is `y_observed`.
+
+**`LKJCholeskyCov("chol", ...)`** is the Cholesky factor of a covariance matrix. In the file it is two parameters: the correlations, `chol_corr ~ lkj(eta, n)`, and the standard deviations, `chol_stds`. The prior, the posterior and the evidence are the same, but the samples are of these two. A covariance made from it is written with them, as `chol_stds[1] * chol_stds[2] * chol_corr[1, 2]`. If the factor itself multiplies a vector (the non-centred form), its elements become deterministic nodes, for up to six variables.
+
+**Mixtures.** A `NormalMixture`, or a `Mixture` whose components have one distribution, becomes an allocation for each observation that is summed out:
+
+```
+for (i in 1:100) y_component[i] ~ categorical([theta, 1 - theta])
+for (i in 1:100) y[i] ~ norm(mu[y_component[i]], sigma[y_component[i]])
+integrate y_component with enumeration
+```
+
+To have samples of the allocations too, add the move `sample_path(y_component)` (section \@ref(sample-path)). Mixtures of different distributions, zero-inflated distributions and matrices of observations become a factor with the log of the sum over the components instead. Its nodes are `y_term[i, j]`, the log of the weight and density of component `j`, and `y_sum[i, j]`, the log of the sum of the first `j` of them. A mixture may be the distribution of a parameter only if its components are on the whole real line.
+
+**Ordered vectors.** A vector with `transform=pm.distributions.transforms.ordered` becomes, for example, `mu ~ ordered(norm(0, 2), 2)`. PyMC's density does not count the $K!$ orders and `ordered`'s does, so the evidence is $K!$ times PyMC's. The posterior is the same. If the elements have different distributions, or with `Ordered(positive=True)`, the prior is the flat `ordered(K)` and the density is a factor: give `MCMC` initial values in increasing order. Decreasing vectors are refused.
+
+**`pytensor.scan`** becomes a deterministic node that reads its own earlier elements, one for each state of the scan. A GARCH variance is
+
+```
+for (i in 1:20) series1[i] <- ifelse(i == 1, s^2, 0.1 + a * series1[i - 1] + 0.1 * data1[i - 1]^2)
+```
+
+A state may be a number or a vector, and may be read several steps back. Give every parameter that the step reads in `non_sequences`: PyMC needs that too. Scans that stop on a condition (`until`), draw random numbers, contain another scan, or have matrices for states are refused.
+
+**`pm.Truncated`.** A `StudentT`, `Cauchy` or `Laplace` around 0 and cut at 0 becomes a half distribution or an exponential, for example `halft(3, 36)`. Others need parameters and limits that are known numbers. For a parameter, the prior is then flat between the limits, with the density as a factor: give `MCMC` initial values inside the limits. Data have the distribution itself, and a factor for the probability between the limits.
+
+**`pm.Potential("smooth", expression)`** becomes `factor smooth += expression`, summed over the elements. The density is then not normalised, so the evidence includes an unknown constant, as a warning says. Posterior samples are not affected.
+
+**`pm.logp` and `switch`.** `pm.logp(distribution, value)` in a potential is written out. PyMC's density is zero where a parameter is wrong, and so is the file's: `factor lik += ifelse(s > 0, ..., -Inf)`, unless the parameter's own prior makes that certain. `pm.math.switch(k >= year, early, late)` becomes `ifelse(k >= year[i], early, late)`. A constraint such as `pm.Potential("order", pm.math.switch(a < b, 0, -np.inf))` becomes `factor order += ifelse(a < b, 0, -Inf)`.
+
+**Matrices.**
+
+| PyMC | In the file |
+|---|---|
+| a matrix whose rows have a multivariate distribution | one statement for each row: `for (i in 1:5) y[i, ] ~ mvnorm(b[group_index[i], ], S)` |
+| an argument that ilike's operations cannot express, such as `pt.diag(s)` | its elements: `[[s[1], 0], [0, s[2]]]`, up to 1,000 of them |
+| a matrix of more than 100 elements with one formula, such as the covariance of a Gaussian process | a matrix of deterministic nodes, `covariance1[i, j]` |
+| `pt.linalg.cholesky(cov)`, for a matrix that depends on parameters | two matrices of nodes, `covariance1` and its factor `factor1`. So `f = L @ z` is `f[i] <- sum(m in 1:11, factor1[i, m] * z[m])` |
+| `pm.MvNormal("y", mu, chol=L)` | `y ~ mvnorm(mu, covariance1)`: the factor is not needed |
+| `pt.tile`, `flatten`, `reshape` | followed inside loops. If a matrix is read as a vector, the row and column of each element are written as data, `place1` and `place2` |
+| elements that follow no one pattern, as with `stack` | one statement for each element, up to 1,000 |
+
+### What is refused
+
+Variables with more than two dimensions; `Wishart` and `LKJCorr`; mixtures of different distributions of vectors, or with a covariance matrix for each component; `Censored`; time series distributions (`AR`, `GaussianRandomWalk`); PyMC's Gaussian process classes; `CustomDist`; minibatches; and transforms other than PyMC's own defaults and `ordered`.
+
+## Models written in BUGS, JAGS or NIMBLE {#from-bugs}
+
+### `convert_bugs_model`: from the BUGS language {#convert-bugs-model}
+
+**Syntax.** `convert_bugs_model(model, data = list(), dialect = c("jags", "bugs", "nimble"), output = NULL, overwrite = FALSE, data_file = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | string, or R expression | required | a file, the code itself, or an expression such as `nimbleCode()` or `quote()` returns |
+| `data` | named list | `list()` | the data and the constants. Every variable that is not here is taken to be a parameter |
+| `dialect` | `"jags"`, `"bugs"` or `"nimble"` | `"jags"` | whose distributions are meant. JAGS and BUGS are read in the same way |
+
+The other arguments are in section \@ref(converters-common).
+
+**Example.**
+
+```{r,eval=FALSE}
+convert_bugs_model("regression.bug", data = list(N = 4, y = y, x = x), output = "regression.ilike")
+convert_bugs_model(code, data = c(constants, data), dialect = "nimble", output = "model.ilike")
+```
+
+### What is translated
+
+The distributions are those of BUGS, with its parameters:
+
+| BUGS | ilike |
+|---|---|
+| `dnorm(mu, tau)`, with a precision | `norm(mu, 1 / sqrt(tau))` |
+| `dlnorm(mu, tau)` | `lnorm(mu, 1 / sqrt(tau))` |
+| `dt(mu, tau, k)` | `t(k, mu, 1 / sqrt(tau))` |
+| `dgamma(a, b)`, `dbeta(a, b)`, `dunif(a, b)`, `dexp(r)`, `dchisqr(k)` | `gamma(a, b)`, `beta(a, b)`, `unif(a, b)`, `exp(r)`, `chisq(k)` |
+| `dweib(v, lambda)` | `weibull(v, pow(lambda, -1 / v))` |
+| `ddexp(mu, tau)`, `dlogis(mu, tau)`, with a rate | `laplace(mu, 1 / tau)`, `logis(mu, 1 / tau)` |
+| `dpois(m)`, `dbern(p)`, `dbin(p, n)`, `dnegbin(p, r)` | `pois(m)`, `bern(p)`, `binom(n, p)`, `negbinom(r, p)` |
+| `dcat(p)`, `dmulti(p, n)`, `ddirch(a)` | `categorical(p)`, `multinom(n, p)`, `dirichlet(a)` |
+| `dmnorm(mu, Omega)`, `dmt(mu, Omega, k)`, `dwish(R, k)` | `mvnorm`, `mvt` and `wishart`, with the inverse of the matrix |
+
+The last row needs matrices that are data. They are inverted when converting, into new data called `Omega_inverse`, since ilike takes covariances.
+
+With `dialect = "nimble"`, NIMBLE's named forms are understood as well: `dnorm(mu, sd = s)`, `dnorm(mu, var = v)`, `dgamma(a, scale = b)`, `dweib(k, scale = s)`, `dmnorm(mu, cov = S)` and so on. Unnamed second arguments of `dweib`, `ddexp` and `dlogis` are then scales, as in NIMBLE.
+
+| Other parts | In the ilike file |
+|---|---|
+| `mu <- ...` | a deterministic node |
+| `logit(p[i]) <- ...`, `log(lambda[i]) <- ...` | the node, with the link inverted |
+| `sum(x[1:K])`, `inprod(x[], b[])` | written out. The length must be known from the data |
+| JAGS's `ifelse`, comparisons and logical operators | `ifelse` |
+| `T(a, b)` or `I(a, b)`, after `dnorm` | `tnorm` |
+| `exp`, `log`, `sqrt`, `pow`, `abs`, `logit`, `ilogit`, `expit`, `sin`, `cos`, `tanh`, `min`, `max`, `equals`, `step` | the same functions |
+
+### What is refused
+
+Missing values in the data; censoring (`dinterval`); truncation of distributions other than `dnorm`; precision matrices that are parameters; JAGS's `data { }` block (transform the data in R first); data with more than two dimensions; and functions not listed above.

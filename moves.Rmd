@@ -1,0 +1,1817 @@
+# Moves and proposals {#mcmc}
+
+A *move* changes some of the parameters and leaves the rest as they are. This chapter describes every move and every proposal: what it does, how it is written, and what it refuses. Moves are used by MCMC, where each iteration makes every move in turn, and by SMC, where they move the particles at each step. To learn how to put an algorithm together, start with the tutorials; to decide which move to use, see chapter \@ref(choosing).
+
+The examples in this chapter are single lines, to be written in the algorithm section of this file. It fits a straight line to six points.
+
+```
+data {
+  x = [-1, -0.5, 0.1, 0.7, 1, 1.5]
+  y = [0.2, 0.4, 1.2, 1.9, 2.2, 3.1]
+}
+
+model {
+  beta ~ mvnorm([0, 0], diag(2))
+  sigma ~ halfnorm(1)
+  for (i in 1:length(y)) y[i] ~ norm(beta[1] + beta[2] * x[i], sigma)
+}
+
+algorithm mcmc {
+  move m_beta = metropolis(mvnorm_rw(beta, diag(2), scale = 0.1))
+  move m_sigma = metropolis(norm_rw(sigma, 0.2))
+  termination = iterations(10000)
+}
+```
+
+```{r,eval=FALSE}
+MCMC("line.ilike", results_name = "line", initial_values = list(list(beta = c(0, 0), sigma = 1)), seed = 1)
+```
+
+## How a move is written {#mcmc-moves}
+
+```
+move name = kind(proposal, options)
+```
+
+`name` is any name you like. It is used to refer to the move elsewhere, for example in `sweep` (section \@ref(mcmc-sweeps)). Most moves are a proposal inside one of four kinds, which differ in how the proposed point is accepted.
+
+| Kind | The proposal must be | The proposed point is accepted |
+|---|---|---|
+| `metropolis(q)` | symmetric: as likely to go from $\theta$ to $\theta^*$ as back | with probability $\min\{1, \tilde\pi(\theta^*)/\tilde\pi(\theta)\}$ |
+| `metropolis_hastings(q)` | any proposal with a density | with the same probability, corrected by the proposal's density in each direction |
+| `independent_mh(q)` | a distribution that does not depend on the current point | as for `metropolis_hastings` |
+| `unadjusted(q)` | any proposal | always |
+
+The first three leave the target exactly unchanged. An unadjusted move does not, so its results have a bias, which depends on the size of its steps. Use it only with a proposal that nearly preserves the target by itself, such as `langevin` with a small step.
+
+Other moves are written without one of these kinds around them: `move m = slice(x, width = 1)`. Their entries say "a move of its own".
+
+## Options of every move {#move-options}
+
+These are written after the proposal, by name: `metropolis(norm_rw(sigma, 0.2), transform = auto)`. An entry says so when a move does not take one of those in the first table.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `factors = [names]` | see section \@ref(selecting-factors) | the factors of the model that the move evaluates |
+| `cut_factors = [names]` | none | factors that depend on what the move changes but are deliberately ignored (section \@ref(selecting-factors)) |
+| `transform = ...` | `auto` for `hmc`, `nuts` and `hug`; otherwise `none` | move on another scale, such as the logarithm (section \@ref(move-transforms)) |
+| `adapt = ...` | none | tune the proposal while the chain runs (chapter \@ref(adaptive-mcmc)) |
+| `smc_adapt = ...` | none | in SMC, tune the proposal from the particles (section \@ref(smc-adaptor)) |
+
+These are for particular kinds of move:
+
+| Option | Default | Meaning | For |
+|---|---|---|---|
+| `accept = ...` | `metropolis` | the acceptance rule (section \@ref(barker-acceptance)) | moves with an accept step |
+| `screen = [names]` | none | reject poor proposals early, using a cheap approximation (section \@ref(delayed-acceptance)) | `metropolis`, `metropolis_hastings`, `independent_mh`, `exchange` |
+| `coupling = ...` | `automatic` | how the two chains of a pair are coupled (section \@ref(coupling)) | `unbiased_MCMC` |
+| `log = f` | | the log density of a proposal that you wrote (section \@ref(user-proposals)) | proposals written as functions |
+| `changes = [names]` | | the variables that a proposal you wrote changes, which ilike cannot see | `unbiased_MCMC`, with proposals written as functions |
+
+## Which factors a move uses {#selecting-factors}
+
+A move needs only the factors that depend on the parameters it changes, since the others cancel in the acceptance probability. Each factor is in one of three groups for a move:
+
+| Group | Given by | In the acceptance probability | After the move is accepted |
+|---|---|---|---|
+| used | `factors = [...]` | yes | its new value is kept |
+| cut | `cut_factors = [...]` | no | evaluated again at the new parameters |
+| other | neither | no | kept unchanged |
+
+**Usually you need not say.** Without `factors`, a move with a built-in proposal uses the factors made from model statements that read the variables it changes, and every factor written as a function, since ilike cannot see what a function reads. A move with a proposal of your own uses every factor.
+
+**Saving time.** If a factor written as a function does not depend on what the move changes, leaving it out saves its evaluation. With parameters `theta1` (factors `p1` and `lik1`) and `theta2` (factors `p2` and `lik2`):
+
+```
+move m1 = metropolis(norm_rw(theta1, 1), factors = [p1, lik1])
+move m2 = metropolis(norm_rw(theta2, 1), factors = [p2, lik2])
+```
+
+This is right only if the factors left out really do not depend on the changed parameters. `check_factor_index = TRUE`, an argument of `MCMC` and `SMC_with_MCMC`, checks it: after every accepted move, each factor in the "other" group is evaluated again, and the run stops if its value changed. The check is slow, so use it once on a short run. A factor that is a random estimate keeps its estimate when it is left out, as it must.
+
+**Cutting feedback.** Sometimes a factor that does depend on the changed parameters should be ignored, to stop one part of a model from influencing another. Put it in `cut_factors`. Suppose `phi` is informed by data $Z$ (factors `p_phi`, `lik_z`), and `theta` by data $Y$, whose model also involves `phi` (factors `p_theta`, `lik_y`):
+
+```
+move m_phi = metropolis(norm_rw(phi, 0.5), factors = [p_phi, lik_z], cut_factors = [lik_y])
+move m_theta = metropolis(norm_rw(theta, 0.5), factors = [p_theta, lik_y])
+```
+
+Here `phi` is updated from $p(\phi)\,p(Z \mid \phi)$ alone. The factor `lik_y` is ignored in that decision, but evaluated again after each accepted move so that the move on `theta` sees its current value.
+
+This is the "naive cut algorithm" of @plummer2015cuts. The chain settles to the cut distribution $p(\theta \mid Y, \phi)\,p(\phi \mid Z)$ only if `theta` is drawn exactly from $p(\theta \mid Y, \phi)$ at each iteration. With a Metropolis move for `theta`, the result depends on the proposal and may differ noticeably.
+
+**Unadjusted moves** evaluate no factor. Their `factors` are those whose gradient is used. Since the factors' values are not kept up to date, an unadjusted move cannot be combined with moves that use the same factors; ilike stops if it is. The exception is `conditional_smc(x)` on a path held by `ssm(inner, path = x)`, which reads no stored value.
+
+## Moving on another scale {#move-transforms}
+
+A random walk on a positive or bounded parameter proposes values outside its range, which are always rejected, and moves poorly near the limits. Gradient-based moves need a target that is smooth on the whole line. `transform` makes the proposal act on a transformed variable instead:
+
+```
+move m = metropolis(norm_rw(sigma, 0.5), transform = auto)
+move m = metropolis_hastings(langevin([beta, sigma], diag(3), 0.05), transform = [log(sigma)])
+```
+
+The results still hold the variable itself, and the chain still targets its posterior: the acceptance probability includes the change of scale. The size of the proposal is on the new scale.
+
+| `transform =` | Meaning |
+|---|---|
+| `auto` | choose for each variable from its distribution in the model. The default for `hmc`, `nuts` and `hug` |
+| `none` | move every variable on its own scale. The default for other moves |
+| `[log(sigma), ...]` | the transforms written out; variables not listed stay on their own scale |
+
+| Transform | The new scale | For | `auto` chooses it for |
+|---|---|---|---|
+| `log(x)` | $\log x$ | $x > 0$ | `gamma`, `lnorm`, `exp`, `invgamma`, `chisq`, `weibull`, the half distributions |
+| `lower(x, a)` | $\log(x - a)$ | $x > a$ | `tnorm` with a lower limit |
+| `upper(x, b)` | $\log(b - x)$ | $x < b$ | `tnorm` with an upper limit |
+| `logit(x)`, `logit(x, a, b)` | $\log\frac{x - a}{b - x}$, by default with $a = 0$, $b = 1$ | $a < x < b$ | `beta`, `unif`, `tnorm` with both |
+| `simplex(p)` | $K - 1$ values | a probability vector of length $K$, or a matrix whose rows are Dirichlet | `dirichlet` |
+| `cov(S)` | $p(p + 1)/2$ values | a $p \times p$ covariance matrix | `wishart`, `invwishart` |
+| `corr(R)` | $p(p - 1)/2$ values | a $p \times p$ correlation matrix | `lkj` |
+| `ordered(x)`, `ordered(x, a, b)` | the first value, and the logarithms of the steps | an increasing vector, with limits if given | `ordered` |
+
+The first four act on each element, and the others on the whole variable.
+
+**Limits that depend on other parameters or on data.** With `b ~ unif(0, 1 - a)`, `transform = auto` works out the limits of `b` again at each point from the value of `a` there, so a path never crosses them. They can also be written out: `transform = [logit(a), logit(b, 0, 1 - a)]`. See `lang_moving_limits.ilike`. This is for moves in `MCMC` and `SMC_with_MCMC`; elsewhere (`Laplace`, `INLA`, `bridge_sampling`, `IENKI`, `MFDS` and optimisers) `auto` leaves such a variable alone. So does a move that changes both `b` and what its limits read while using second derivatives (`hop`, or a `hessian` or `hierarchical` metric), and `local_bps`. A limit that reads the variable itself, as in `x[t] ~ unif(x[t - 1], 1)`, is not handled: use `ordered`.
+
+**Refuses.** Independent proposals, proposals written as functions, and moves on elements.
+
+## The acceptance rule {#barker-acceptance}
+
+With acceptance ratio $r$, a move accepts with probability $\min(1, r)$. `accept` changes this rule:
+
+| `accept =` | Accepts with probability | Use |
+|---|---|---|
+| `metropolis` | $\min(1, r)$ | the default, and the best choice whenever the target can be evaluated |
+| `barker` | $r / (1 + r)$ | a likelihood that can only be simulated as coin flips (`bernoulli_factory`) |
+| `portkey(beta)` | close to Barker's, for `beta` just below 1 | the same, limiting how long the coin flips can go on |
+
+```
+move m = metropolis(mvnorm_rw(beta, diag(2)), accept = barker)
+```
+
+All three leave the target unchanged. Barker's rule accepts less often than Metropolis's, by at most a factor of two. An adaptor for a random walk then aims for an acceptance rate of 0.158 instead of 0.234. Do not confuse the rule with the *proposal* `barker`.
+
+**A decision that does not end.** With `barker` and a `bernoulli_factory`, one decision takes about $1/p$ flips when the coins show heads with probability $p$. Far from the posterior that can be more than the run will ever make. ilike gives a message after 10 million. Interrupt the run, and start nearer the posterior with `initial_values`, or use `portkey(beta)`.
+
+**Available for** `metropolis`, `metropolis_hastings`, `independent_mh`, `exchange`, `involution`, `averaged` and `multiple_try` (not `portkey` for the last). It is refused by moves without an accept step, by `delayed_rejection`, and by `hmc` and `hug` with `chances` or `hmc` with `sampling = multinomial`, which decide in their own way.
+
+**A detail about speed.** When a factor is estimated by simulation, a move may reject a proposal before the simulation is finished, or even begun, once it is certain that it cannot be accepted. This happens by itself for ABC with a fixed tolerance, for estimated normalising constants, and for particle and ensemble Kalman filters whose measurement density has a known maximum. The chain is the same as without it. For a measurement density of your own, give the maximum: `density(log = cpp::f, maximum = ...)`.
+
+## Screening with a cheap approximation {#delayed-acceptance}
+
+When the likelihood is expensive and a rough, cheap version of it is available, `screen` tests each proposal against the cheap one first. The expensive likelihood is computed only for proposals that pass, and the decision is then corrected, so the chain still has the exact posterior [@christen2005markov; @golightly2015delayed]. This is called delayed acceptance.
+
+The cheap version is a *surrogate*, written in the model section like a factor. It is not part of the model: it changes neither the posterior nor the evidence.
+
+```
+import "inner.ilike" as inner
+
+model {
+  a ~ unif(0, 1)
+  factor filt = pf(inner)                       // the expensive likelihood
+  surrogate cheap = pf(inner, particles = 50)   // a cheap approximation
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(a, 0.3), screen = [cheap])
+  termination = iterations(10000)
+}
+```
+
+**What a surrogate can be.** Anything that a factor can be: a function `cpp::f`, a filter with fewer particles, a Kalman filter on a simpler model, or a cheap simulator. `surrogate s = fitted(lik, variables = [theta])` needs no thought at all: it is a quadratic fitted to the values of the factor `lik` that the run has seen.
+
+**Options of the move.**
+
+| Option | Default | Meaning |
+|---|---|---|
+| `screen = [s]` or `[[s1], [s2]]` | none | the surrogates of one stage, or of several in turn. A stage may also list factors of the model |
+| `screen_prior` | `true` | include the priors in the first stage, so that a proposal the prior rules out costs nothing |
+| `refresh` | `true` in `MCMC` for surrogates that are estimates | draw the surrogates again at the current point before each proposal |
+| `gradient = [names]` | the move's factors | take a gradient-based proposal's gradient from these factors, such as the surrogate. List the priors too |
+| `smc_adapt = pass(eps, A)` | none | SMC with an ABC surrogate: choose the surrogate's tolerance `eps` at each step so that `A` particles are expected to pass |
+
+**Leave `refresh` on** in `MCMC` when the surrogate is an estimate that can be zero, such as an ABC estimate. Without it the chain never visits the points where the estimate happens to be zero, and the results are wrong.
+
+**A simulation that can be continued.** If the expensive simulator begins by drawing what the cheap one draws, with the same calls in the same order, `sbi(..., seeds = s)` gives the factor the random numbers of the surrogate `s`, so the work is not repeated [@everitt2017delayed]. Both must be ABC factors with the same number of simulations.
+
+**In SMC.** `surrogate s = ... for lik` raises the surrogate to the same power as the factor `lik`, so that it screens for the current target. Without `for` the surrogate is the same at every step, which is exact but screens less well early on. With `pass(eps, A, reuse = true)` the trial proposals used to choose the tolerance are kept as moves; that saves simulations but is not exact.
+
+**Output.** `load_mcmc_diagnostics()` gives `stages_passed`: 0 for a proposal rejected at the first stage, and one more for each stage passed.
+
+**Refuses.** Moves other than `metropolis`, `metropolis_hastings`, `independent_mh` and `exchange`. Unadjusted moves or moves on elements in the same algorithm. Algorithms other than `MCMC` and `SMC_with_MCMC`.
+
+**Advice.** The chain mixes less well than without the screen, so the gain is only in time. It is large when the surrogate is much cheaper than the likelihood and close to it.
+
+## Coupled moves {#coupling}
+
+`unbiased_MCMC` runs chains in pairs that are *coupled*, so that the two chains of a pair meet (section \@ref(inference-unbiased-mcmc)). `coupling` says how a move's two proposals are drawn together. Other algorithms ignore it.
+
+```
+move m = metropolis(norm_rw(sigma, 0.2), coupling = maximal)
+```
+
+| `coupling =` | Meaning |
+|---|---|
+| `automatic` | the default: `reflection` for normal random walks and `langevin`, `maximal` for other proposals with a density, one shared draw for independent proposals, `common` for `hmc` and `nuts` |
+| `reflection` | propose the same point as often as possible, and mirror images otherwise |
+| `maximal`, `maximal(eta = e)` | propose the same point as often as possible |
+| `common` | use the same random numbers in both chains. The chains come close but may never meet, so combine it with another move |
+| `gcrn`, `gcrefl` | normal random walks: couple along the gradient, for targets much longer in some directions than others and with many parameters; `gcrefl(switch = d)` uses reflection once the chains are within `d` standard deviations of the proposal |
+| `w2` | `hmc` with `sampling = multinomial`: couple the chosen points by optimal transport |
+
+`reflection(accept = maximal)` and `maximal(accept = maximal)` couple the accept decisions too. Moves on elements take `maximal` (their default), `common` or `maximal_then_common`. `gibbs` on a whole vector, `pimh` and `sample_path` are coupled automatically.
+
+## Proposals {#mcmc-proposals}
+
+| Proposal | One line | `metropolis` | `metropolis_hastings` | `unadjusted` |
+|---|---|---|---|---|
+| `norm_rw` | a normal step for one number, or for each element | ✓ | ✓ | ✓ |
+| `mvnorm_rw` | a normal step for a whole vector, with a covariance | ✓ | ✓ | ✓ |
+| `unif_rw`, `mvunif_rw` | a uniform step | ✓ | ✓ | ✓ |
+| `tnorm_rw` | a normal step that stays between two limits | | ✓ | |
+| `componentwise_rw` | a normal step for one element, chosen at random | ✓ | | |
+| `pc_rw` | a normal step along one principal direction | ✓ | | |
+| `grid_rw` | a step to a neighbouring value of a grid | ✓ | | |
+| `mirror` | a reflection through a centre, plus noise | ✓ | ✓ | ✓ |
+| `langevin` | a step up the gradient, plus noise | | ✓ | ✓ |
+| `barker` | a step whose signs follow the gradient | | ✓ | ✓ |
+| `hmc` | a long path that follows the gradient | | ✓ | ✓ |
+| `hug` | a long path along a contour of the posterior | | ✓ | |
+| `hop` | a jump from one contour to another | | ✓ | |
+| `pcn`, `pcn_mala` | a step that leaves a Gaussian prior unchanged | | ✓ | |
+| `prior` | a fresh draw from the variable's prior | | ✓ | |
+| `adaptive_langevin`, `sghmc` | a step with momentum, for noisy gradients | | | ✓ |
+| `locally_balanced`, `gibbs_with_gradients` | the most promising change of a discrete variable | | ✓ | |
+| `discrete_langevin` | many changes of a discrete variable at once | | ✓ | ✓ |
+
+The proposals for `independent_mh` are distributions such as `norm` and `gamma` (section \@ref(independent-proposals)).
+
+**What a proposal moves.** The first argument of every proposal is the variable that it changes. It may be a list, `mvnorm_rw([beta, sigma], S)`, which is moved as one long vector: the elements of each variable in turn, in the order written (section \@ref(stacked-variables)). The arguments below leave it out.
+
+**Discrete variables.** A parameter whose distribution is on whole numbers (`bern`, `binom`, `categorical`, `pois`, `geom`, `negbinom`, `multinom`) is moved by `gibbs`, `flip` on elements, `grid_rw`, `locally_balanced`, `gibbs_with_gradients`, `discrete_langevin` or a proposal of your own. A random walk or a gradient-based proposal on it is refused when the file is compiled: its values would not stay whole numbers, or no proposal would ever be accepted.
+
+**Sizes.** A covariance, a mean or a vector of half-widths needs one row or entry for each element moved. A proposal given a single number instead (`norm_rw`, `unif_rw`) moves every element independently by the same rule. A wrong size stops the run with a message giving both sizes.
+
+**The covariance and `scale`.** Where a proposal takes both, the step's covariance is `scale` times `cov`. So `scale` multiplies variances: to double the size of the steps, multiply it by 4.
+
+### `norm_rw`: normal random walk {#norm-rw}
+
+Adds a normal step to the current value. This is the simplest proposal, and a good first choice for a single parameter.
+
+$$\theta^* \sim \mathcal{N}(\theta, \sigma^2)$$
+
+**Kind.** A proposal, for `metropolis`. On a vector or matrix, each element gets its own independent step of the same size.
+
+**Syntax.** `norm_rw(x, sd)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `sd` | number | required | the standard deviation $\sigma$ of the step |
+
+**Refuses.** Nothing beyond wrong arguments.
+
+**Example.**
+
+```
+move m_sigma = metropolis(norm_rw(sigma, 0.2))
+```
+
+**Advice.** If nearly every proposal is accepted, the steps are too small; if nearly every one is rejected, they are too large. For one parameter, aim to accept a little under half. `adapt = scale()` finds a suitable size by itself. For a parameter that must be positive, `transform = auto` avoids proposals that are certain to be rejected.
+
+**See also.** `mvnorm_rw` for several parameters at once; the adaptors `scale` and `scaled_am`.
+
+### `mvnorm_rw`: multivariate normal random walk {#mvnorm-rw}
+
+Adds a normal step to a whole vector at once. With a covariance like the posterior's, it moves correlated parameters together, which `norm_rw` cannot do.
+
+$$\theta^* \sim \mathcal{MVN}(\theta, s^2 \Sigma)$$
+
+**Kind.** A proposal, for `metropolis`.
+
+**Syntax.** `mvnorm_rw(x, cov, scale = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `cov` | matrix | required | the covariance $\Sigma$ |
+| `scale` | number | 1 | $s^2$, which multiplies the covariance |
+
+**Refuses.** A `cov` whose size is not the number of elements moved. A $1 \times 1$ covariance is allowed for any size, and moves each element independently.
+
+**Example.**
+
+```
+move m_beta = metropolis(mvnorm_rw(beta, diag(2), scale = 0.1), adapt = scaled_am())
+```
+
+**Advice.** You rarely know a good covariance in advance, so start from a rough one and let `adapt = scaled_am()` learn both the covariance and the scale. For a posterior close to normal, a good fixed choice is `cov` equal to the posterior covariance and `scale = 2.38^2 / d`, with `d` the number of elements. Random walks slow down as the number of parameters grows: beyond about ten, try `nuts`.
+
+**See also.** `nuts` and `langevin`, which use the gradient; the adaptors `scaled_am`, `am` and `rb_am`; in SMC, `smc_adapt = gaussian(2.38)`.
+
+### `unif_rw` and `mvunif_rw`: uniform random walks {#unif-rw}
+
+Move to a point chosen uniformly in an interval, or a box, around the current one.
+
+$$\theta^* \sim \mathcal{U}(\theta - w, \theta + w)$$
+
+**Kind.** Proposals, for `metropolis`.
+
+**Syntax.** `unif_rw(x, halfwidth)` or `mvunif_rw(x, halfwidth)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `halfwidth` | `unif_rw`: number; `mvunif_rw`: vector | required | the largest step $w$ in either direction: the same for every element, or one for each |
+
+**Refuses.** `adapt = ...` with the adaptors for normal proposals (`scale`, `scaled_am`, `am`, `rb_am`): use `norm_rw` or `mvnorm_rw` if the step is to be tuned.
+
+**Example.**
+
+```
+move m_sigma = metropolis(unif_rw(sigma, 0.3))
+move m_beta = metropolis(mvunif_rw(beta, [0.5, 0.5]))
+```
+
+**Advice.** These behave much like the normal random walks. Their use is where a step must never exceed a given size.
+
+### `tnorm_rw`: random walk between limits {#tnorm-rw}
+
+A normal step that never leaves the limits, so no proposal is wasted outside them. For a probability, a bounded rate or a positive parameter.
+
+**Kind.** A proposal, for `metropolis_hastings`. It is not symmetric (near a limit, more of the normal is cut off), so `metropolis` does not take it.
+
+**Syntax.** `tnorm_rw(x, sd, lower = -Inf, upper = Inf)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `sd` | number above 0 | required | the standard deviation of the normal before it is cut |
+| `lower`, `upper` | number | `-Inf`, `Inf` | the limits, the same for every element |
+
+**Refuses.** `lower` at or above `upper`; use in `metropolis`; the adaptors for normal proposals, as `unif_rw` does.
+
+**Example.**
+
+```
+move m_sigma = metropolis_hastings(tnorm_rw(sigma, 0.2, lower = 0))
+```
+
+**Advice.** The alternative is to move on another scale: `metropolis(norm_rw(sigma, 0.5), transform = [log(sigma)])`. Prefer that when the posterior is close to the limit, or when the size of the step is to be adapted.
+
+### `componentwise_rw`: one element at a time {#componentwise-rw}
+
+At each use, chooses one element of a vector at random and adds a normal step to it.
+
+$$\theta^*_k \sim \mathcal{N}(\theta_k, \lambda_k \Sigma_{kk}), \qquad \theta^*_j = \theta_j \text{ for } j \neq k$$
+
+**Kind.** A proposal, for `metropolis` only.
+
+**Syntax.** `componentwise_rw(x, cov, scale = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `cov` | matrix | required | a covariance, of which only the diagonal is used |
+| `scale` | number | 1 | the starting value of each element's own scale $\lambda_k$ |
+
+**Refuses.** `metropolis_hastings` and `unadjusted`. Any `adapt` but `componentwise_am`.
+
+**Example.**
+
+```
+move m_beta = metropolis(componentwise_rw(beta, diag(2)), adapt = componentwise_am())
+```
+
+**Advice.** Use it with its adaptor, which learns a separate scale for every element. That suits parameters with very different scales, or a start you know to be poor. Only one element moves at each iteration, so a vector of $d$ elements needs about $d$ iterations to move once.
+
+**See also.** `for (j in 1:2) move m = metropolis(norm_rw(beta[j], 0.3))`, which moves every element at every iteration (section \@ref(element-moves)).
+
+### `pc_rw`: one principal direction at a time {#pc-rw}
+
+At each use, chooses one principal direction of a covariance at random and takes a normal step along it. Strongly correlated parameters are moved together, and each direction has its own step.
+
+$$\theta^* = \theta + z\, w_l, \qquad z \sim \mathcal{N}(0, \ell_l \rho_l)$$
+
+Here $w_l$ is the $l$th principal direction (eigenvector) of $\Sigma$, $\rho_l$ the variance along it (eigenvalue), and $\ell_l$ that direction's scale.
+
+**Kind.** A proposal, for `metropolis` only.
+
+**Syntax.** `pc_rw(x, cov, scale = 1, directions = 0)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `cov` | matrix | required | the covariance $\Sigma$ |
+| `scale` | number | 1 | the starting value of every $\ell_l$ |
+| `directions` | whole number, 0 or more | 0 | use only this many directions, those with the largest variance; 0 uses all |
+
+**Refuses.** `metropolis_hastings` and `unadjusted`. More `directions` than elements. Any `adapt` but `pc_am` and `online_pc_am`.
+
+**Example.**
+
+```
+move m_beta = metropolis(pc_rw(beta, diag(2)), adapt = pc_am())
+```
+
+**Advice.** Use it with one of its adaptors, which learn the directions. If `directions` is less than the number of elements, the remaining directions are never explored by this move, so combine it with another move that reaches them.
+
+### `grid_rw`: walk on a grid {#grid-rw}
+
+For a parameter that takes only the values of a given grid: moves to the value on either side of the current one, each with probability one half. At an end of the grid, a step outwards stays where it is.
+
+**Kind.** A proposal, for `metropolis` only. The parameter is a single number.
+
+**Syntax.** `grid_rw(x, values)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `values` | vector | required | the values of the grid, in order |
+
+**Refuses.** A current value that is not on the grid, including an initial value.
+
+**Example.** For a parameter `power` whose prior is on the grid:
+
+```
+move m = metropolis(grid_rw(power, [0, 0.25, 0.5, 0.75, 1]))
+```
+
+**See also.** `grid`, a distribution on such values.
+
+### `mirror`: mirror proposal {#mirror}
+
+Reflects the current point through a centre, then adds normal noise. When the centre is close to the posterior mean, successive points fall on opposite sides of it, so their average is much more precise than from a random walk.
+
+$$\theta^* \sim \mathcal{MVN}(2\mu - \theta,\; s^2 \Sigma)$$
+
+**Kind.** A proposal, for `metropolis`.
+
+**Syntax.** `mirror(x, mean, cov, scale)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `mean` | vector | required | the centre $\mu$ |
+| `cov` | matrix | required | the covariance $\Sigma$ of the noise |
+| `scale` | number | required | $s^2$, which multiplies the covariance |
+
+**Refuses.** A `mean` or `cov` of the wrong size.
+
+**Example.**
+
+```
+move m_beta = metropolis(mirror(beta, [0, 0], diag(2), 1), adapt = scaled_am())
+```
+
+**Advice.** The proposal depends on a good centre, so use `adapt = scaled_am()`, which learns the centre along with the covariance and scale. The gain is for the posterior mean. Quantities that are the same on both sides of the centre, such as the variance, gain nothing from the reflection.
+
+**See also.** @thawornwattana2018designing.
+
+### `langevin`: Langevin proposal {#langevin}
+
+Takes a step in the direction in which the posterior density increases, then adds normal noise. Inside `metropolis_hastings` this is the Metropolis-adjusted Langevin algorithm (MALA). Inside `unadjusted` it is the unadjusted Langevin algorithm.
+
+$$\theta^* \sim \mathcal{MVN}\left(\theta + \tfrac{s^2}{2}\, \Sigma\, \nabla \log \pi(\theta),\; s^2 \Sigma\right)$$
+
+**Kind.** A proposal, for `metropolis_hastings` or `unadjusted`. It needs the gradient of every factor that the move uses. ilike generates it for model statements; for a function of your own, see section \@ref(user-factors).
+
+**Syntax.** `langevin(x, cov, scale)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `cov` | matrix | required | the covariance $\Sigma$, also called the preconditioner |
+| `scale` | number | required | $s^2$, which multiplies the covariance |
+| `subsample` | whole number, 1 or more | all terms | `unadjusted` only: estimate the gradient from this many of the likelihood's terms (section \@ref(minibatches)) |
+| `zero_variance` | `true` or `false` | `false` | `unadjusted` only: record the gradients for `zero_variance()` |
+| `prox` | `prior` or `user(cpp::f, factors = [names])` | none | for a target that is not smooth (section \@ref(proximal-mala)) |
+| `metric` | `hierarchical(...)` or `expanded_mean` | none | a covariance that changes with the position (section \@ref(metrics)) |
+| `gradient` | `spsa(...)` or `zeroth_order(...)` | the exact gradient | estimate the gradient from values of the density (section \@ref(estimated-gradients)) |
+
+**Refuses.**
+
+- `metropolis`, since the proposal is not symmetric.
+- `subsample` or `zero_variance = true` inside `metropolis_hastings`, whose accept step needs the exact gradient.
+- A gradient found by finite differences, inside `unadjusted`: an error in the gradient would bias the results. Inside `metropolis_hastings` it is allowed, and the move stays exact.
+- `transform`, or a covariance that is not diagonal, together with `prox`.
+
+**Example.**
+
+```
+move m = metropolis_hastings(langevin([beta, sigma], diag(3), 0.05),
+                             transform = auto, adapt = scale())
+```
+
+**Advice.** Aim to accept about 57% of proposals; `adapt = scale()` does this by default. `adapt = precondition(until = iterations(1000))` also learns the size of each parameter's steps. A Langevin chain can stick when it starts far out in the tails, where the gradient is steep: `barker` is more forgiving there. With many parameters, try `nuts`, which chooses the length of its trajectories itself.
+
+**See also.** `barker`, `nuts`, `hmc`; `adaptive_langevin` for minibatches.
+
+### `barker`: Barker proposal {#barker}
+
+A gradient-based proposal that keeps the size of a random walk's steps and uses the gradient only to choose their signs, so that uphill is more likely than downhill. It is slightly less efficient than `langevin` when both are well tuned, and much harder to tune badly.
+
+A normal step $z \sim \mathcal{MVN}(0, I)$ is drawn, and with $C$ the Cholesky factor of $s^2\Sigma$, each $z_i$ is kept with probability $1 / (1 + \exp\{-z_i c_i\})$, where $c = \nabla\log\pi(\theta)^T C^T$, and otherwise changes sign. The proposed point is $\theta^* = \theta + C^T z$, with the new signs [@livingstone2022barker].
+
+**Kind.** A proposal, for `metropolis_hastings` or `unadjusted`. It needs the gradient, as `langevin` does. Barker's acceptance *rule*, `accept = barker`, is a different thing (section \@ref(barker-acceptance)).
+
+**Syntax.** `barker(x, cov, scale)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `cov` | matrix | required | the covariance $\Sigma$ |
+| `scale` | number | required | $s^2$, which multiplies the covariance |
+| `gradient` | `spsa(...)` or `zeroth_order(...)` | the exact gradient | estimate the gradient from values of the density (section \@ref(estimated-gradients)) |
+
+**Refuses.** `metropolis`, since the proposal is not symmetric. A gradient found by finite differences, inside `unadjusted`. Adaptors that learn a covariance during the chain (`scaled_am`, `am`, `rb_am`); `scale` is available.
+
+**Example.**
+
+```
+move m = metropolis_hastings(barker([beta, sigma], diag(3), 0.1),
+                             transform = auto, adapt = scale())
+```
+
+**Advice.** Aim to accept about 40% of proposals, which is what `adapt = scale()` does by default. Choose it over `langevin` when the starting point is poor, or when the parameters' scales are not known.
+
+**See also.** `langevin`, `nuts`.
+
+### `hmc`: Hamiltonian Monte Carlo {#hmc}
+
+Proposes a distant point by following the gradient for many small steps, as a ball would roll over the surface of minus the log posterior. Long moves are accepted often, so it explores much faster than a random walk when there are many parameters. `nuts` does the same and chooses the length of the path itself, so try that first.
+
+Each use draws a momentum $r \sim \mathcal{N}(0, M)$ and makes $L$ *leapfrog* steps of size $\epsilon$:
+$$r \leftarrow r + \tfrac{\epsilon}{2} \nabla \log \pi(\theta), \quad \theta \leftarrow \theta + \epsilon M^{-1} r, \quad r \leftarrow r + \tfrac{\epsilon}{2} \nabla \log \pi(\theta).$$
+The end point is accepted with probability $\min\{1, \pi(\theta^*) e^{-K(r^*)} / (\pi(\theta) e^{-K(r)})\}$, where $K(r) = \frac{1}{2} r^\top M^{-1} r$ [@neal2011mcmc].
+
+**Kind.** A proposal, for `metropolis_hastings` or `unadjusted`. It needs the gradient of every factor that the move uses. Bounded variables are moved on an unbounded scale by default (`transform = auto`).
+
+**Syntax.** `hmc(x, step, steps)` or `hmc(x, step, length = T)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | number above 0 | required | the size $\epsilon$ of a leapfrog step |
+| `steps` | whole number, 1 or more | give this or `length` | the number of steps $L$ |
+| `length` | number above 0 | give this or `steps` | the length of the path; $L$ is `length / step`, rounded, and at least 1 |
+| `max_steps` | whole number, 1 or more | none | with `length`: the most steps allowed |
+| `mass` | matrix | the identity | the *inverse* mass matrix $M^{-1}$: best set to the posterior covariance |
+| `jitter` | number from 0, below 1 | 0 | draw each path's step uniformly from $[\epsilon(1 - \text{jitter}), \epsilon(1 + \text{jitter})]$ |
+| `chances` | whole number, 0 or more | 0 | after a rejected path, continue it up to this many more times, taking the first end point that passes [@campos2015extra] |
+| `sampling` | `end` or `multinomial` | `end` | `multinomial`: go to a point of the path chosen in proportion to its density, instead of accepting or rejecting its end |
+| `metric` | `hierarchical(...)` | none | masses that change with the position (section \@ref(metrics)) |
+| `gradient` | `spsa(...)` or `zeroth_order(...)` | the exact gradient | estimate the gradient from values of the density (section \@ref(estimated-gradients)) |
+
+**Refuses.**
+
+- A factor whose value is estimated by simulation, even one that gives a gradient (a generator in `sbi(...)`): the trajectory could not be followed back from its end, where the simulations are new. `langevin` and `barker` take such factors.
+- Both `steps` and `length`, or neither. `max_steps` without `length`.
+- `metropolis`.
+- `sampling = multinomial` with `chances`, with `metric = hierarchical`, or with a factor that is an estimate.
+- `chances` with `metric = hierarchical`. `mass` with `metric = hierarchical`, which gives the masses itself.
+- Adapting the step together with `chances` or `sampling = multinomial`, which make the acceptance decision themselves.
+
+**Output.** `load_mcmc_diagnostics()` gives, at each iteration, `leapfrog_steps`, `accept_stat`, `energy_error` and `divergent`. ilike warns after the run if any path *diverged*, which means that the step was too large for the shape of the posterior somewhere (see `nuts`).
+
+**Example.**
+
+```
+move m = metropolis_hastings(hmc([beta, sigma], step = 0.1, length = 1.5),
+                             adapt = dual_averaging(until = iterations(1000), mass = diagonal))
+```
+
+**Advice.** Use `dual_averaging` to find the step and the mass in a first part of the run, then fix them. A path that is too short behaves like a random walk; one that is too long turns back on itself and wastes its work. Some `jitter`, such as 0.2, protects against a length that happens to bring every path back to where it began.
+
+**See also.** `nuts`; `langevin`, which is `hmc` with one step and `scale` equal to `step^2`.
+
+### `hug`: along a contour {#hug-hop}
+
+Moves far along a contour of the posterior, where the density hardly changes, so that nearly every proposal is accepted. It cannot change the level of the density much, so it must be combined with a move that can. It is meant to be used with `hop` [@ludkin2022hug].
+
+It is `hmc` with a different step. From a velocity $v \sim \mathcal{N}(0, \Sigma)$, each step moves half a step forward, bounces the velocity off the contour there, and moves the other half:
+$$v \leftarrow v - 2 \frac{v^\top g}{g^\top \Sigma g} \Sigma g, \qquad g = \nabla \log \pi(\theta).$$
+
+**Kind.** A proposal, for `metropolis_hastings` only. It needs the gradient. Bounded variables are moved on an unbounded scale by default.
+
+**Syntax.** `hug(x, step, steps)` or `hug(x, step, length = T)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step`, `steps`, `length`, `max_steps`, `jitter`, `chances` | | as for `hmc` | as for `hmc`, with bounces for leapfrog steps |
+| `mass` | matrix | the identity | the velocity's covariance $\Sigma$: best set to the posterior covariance |
+| `metric` | `global` or `hessian` | `global` | `hessian`: find $\Sigma$ at each point from the second derivatives of the log posterior |
+| `epsilon` | number above 0 | 0.001 | with `metric = hessian`: the smallest curvature kept |
+
+**Refuses.** `metropolis` and `unadjusted`. With `metric = hessian`: `mass`, `chances`, factors without second derivatives, and transforms of whole vectors or matrices (`simplex`, `cov`, `corr`). `steps` and `length` as for `hmc`.
+
+**Example.** With `hop`, as two moves used in turn:
+
+```
+move m_hug = metropolis_hastings(hug([beta, sigma], step = 0.2, steps = 8, jitter = 0.2))
+move m_hop = metropolis_hastings(hop([beta, sigma], lambda = 2, kappa = 0.5), transform = auto)
+```
+
+**Advice.** Aim to accept 60% to 85% of proposals. `metric = hessian` costs a matrix of second derivatives at every bounce, so it pays only when the shape of the posterior changes a great deal from place to place.
+
+### `hop`: between contours {#hop}
+
+Jumps from one contour of the posterior to another, further along the gradient than across it. It is the partner of `hug`. Its jumps are shorter where the gradient is steep, so unlike `langevin` it copes with posteriors whose tails fall very quickly.
+
+$$\theta^* \sim \mathcal{N}\left(\theta,\; \frac{1}{\max(1, \|\tilde g\|^2)} L \left(\lambda\kappa I + (\lambda^2 - \lambda\kappa)\, \hat u \hat u^\top\right) L^\top\right), \qquad \tilde g = L^\top \nabla \log \pi(\theta), \quad \hat u = \tilde g / \|\tilde g\|$$
+
+Here $\Sigma = L L^\top$.
+
+**Kind.** A proposal, for `metropolis_hastings` only. It needs the gradient.
+
+**Syntax.** `hop(x, lambda, kappa)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `lambda` | number above 0 | required | the size $\lambda$ of the jump along the gradient; the size across it is $\sqrt{\lambda\kappa}$ |
+| `kappa` | number above 0 | required | $\kappa$, which mostly decides the acceptance rate |
+| `cov` | matrix | the identity | the covariance $\Sigma$: best set to the posterior covariance |
+| `metric`, `epsilon` | | as for `hug` | as for `hug` |
+
+**Refuses.** `metropolis` and `unadjusted`. `cov` with `metric = hessian`. In SMC, `smc_adapt = gaussian(c)` with a number: `gaussian()` sets `cov`, and `esjd(scale = [lower, upper])` tunes the size.
+
+**Example.** See `hug`.
+
+**Advice.** Choose `kappa` between 0.25 and 1, then make `lambda` as large as you can before acceptance falls away. `adapt = scale()` tunes `lambda` with `kappa` fixed, and `adapt = scaled_am()` learns `cov` as well.
+
+### `pcn`: for a variable with a Gaussian prior {#pcn}
+
+For a variable whose prior is Gaussian: shrinks the current value towards the prior mean, then adds noise so that the prior is left exactly unchanged. Acceptance then depends only on the likelihood, and does not fall as the number of elements grows. Use it for long vectors, such as the random inputs of a simulator or a latent field, when the data say little about each element [@cotter2013mcmc].
+
+$$u^* = m + \rho\,(u - m) + \sqrt{1 - \rho^2}\; \xi, \qquad \xi \sim \mathcal{N}(0, C)$$
+
+**Kind.** A proposal, for `metropolis_hastings` only.
+
+**Syntax.** `pcn(x, mean, cov, rho)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `mean` | vector | required | the prior mean $m$ |
+| `cov` | matrix | required | the prior covariance $C$ |
+| `rho` | number from 0, below 1 | required | how much of the current value is kept: near 1 for small steps, 0 for a fresh draw from the prior |
+
+**Refuses.** `rho` outside $[0, 1)$. A `mean` or `cov` of the wrong size, or a `cov` that is not positive definite. `metropolis`, since the proposal is not symmetric.
+
+**Example.**
+
+```
+move m_beta = metropolis_hastings(pcn(beta, [0, 0], diag(2), 0.9))
+```
+
+**Advice.** The move is exact even if `mean` and `cov` are not those of the prior, but then acceptance does fall with the number of elements. `elliptical` suits the same variables and has nothing to tune, so try it first when the likelihood can be computed exactly.
+
+**See also.** `pcn_mala`, `elliptical`; in SMC, `smc_adapt = esjd(beta = [lower, upper])` tunes $\sqrt{1 - \rho^2}$.
+
+### `pcn_mala`: `pcn` with the gradient {#pcn-mala}
+
+As `pcn`, with a step up the gradient of the other factors. For the same variables, when the data say more about them.
+
+$$u^* = m + \frac{2 - \delta}{2 + \delta}(u - m) - \frac{2\delta}{2 + \delta}\, C\, \nabla\Phi(u) + \frac{\sqrt{8\delta}}{2 + \delta}\; \xi, \qquad \xi \sim \mathcal{N}(0, C)$$
+
+Here $\Phi$ is minus the log of the factors other than the prior.
+
+**Kind.** A proposal, for `metropolis_hastings` only. It needs the gradient.
+
+**Syntax.** `pcn_mala(x, mean, cov, delta)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `mean`, `cov` | | required | as for `pcn` |
+| `delta` | number above 0 | required | the size $\delta$ of the step: small values stay close to the current one |
+
+**Refuses.** `metropolis`. A `mean` or `cov` as for `pcn`. In SMC, `smc_adapt = gaussian()`: tune `delta` with `esjd(delta = [lower, upper])`.
+
+**Example.**
+
+```
+move m_beta = metropolis_hastings(pcn_mala(beta, [0, 0], diag(2), 0.2))
+```
+
+### Independent proposals {#independent-proposals}
+
+Draw the new value from a fixed distribution, whatever the current one is. When that distribution is close to the posterior, successive points are nearly independent. When it is not, the chain can stick for a long time.
+
+**Kind.** Proposals, for `independent_mh` only.
+
+**Syntax and arguments.** The parameterisations are those of R. All arguments are required, except the limits of `tnorm`.
+
+| Proposal | Distribution |
+|---|---|
+| `norm(x, mean, sd)` | normal |
+| `mvnorm(x, mean, cov)` | multivariate normal |
+| `lnorm(x, meanlog, sdlog)` | log-normal |
+| `mvlnorm(x, meanlog, covlog)` | multivariate log-normal |
+| `gamma(x, shape, rate)` | gamma |
+| `tnorm(x, mean, sd, lower = -Inf, upper = Inf)` | normal, truncated to `[lower, upper]` |
+| `grid(x, values, log_weights)` | the values of a grid, with probabilities in proportion to the exponentials of `log_weights` |
+
+**Refuses.** `transform`. For `grid`, a different number of values and weights.
+
+**Example.**
+
+```
+move m_sigma = independent_mh(gamma(sigma, 4, 10))
+```
+
+**Advice.** The proposal's tails must be at least as heavy as the posterior's. Otherwise the chain sticks when it reaches a tail. In SMC, `smc_adapt = gaussian()` fits `norm` or `mvnorm` to the particles at every step, which makes these proposals much more useful there.
+
+**See also.** `density(simulate = f, log = g)`, for a distribution of your own (section \@ref(user-proposals)).
+
+### `prior`: draw a variable from its prior {#prior-proposal}
+
+Draws a variable afresh from its own statements in the model, given the current values of everything else. The prior cancels in the acceptance probability, which is left with the likelihood. It suits a variable that the data say little about.
+
+**Kind.** A proposal, for `metropolis_hastings` only. The variable needs `~` statements, which may read other variables. The whole variable is drawn.
+
+**Syntax.** `prior(x)`
+
+**Refuses.** `metropolis`; `transform`; `log`, since the density is known; a list of variables, or one element.
+
+**Example.**
+
+```
+move m_sigma = metropolis_hastings(prior(sigma))
+```
+
+**Advice.** If the data are informative, almost every draw is rejected.
+
+### Moving several variables together {#stacked-variables}
+
+Every built-in proposal can move several variables in one step. Write their names in a list where the variable goes:
+
+```
+move m = metropolis(mvnorm_rw([beta, sigma], diag(3)))
+```
+
+The proposal acts on one long vector: the elements of each variable in turn, in the order written, with a matrix taken column by column. So here the covariance is $3 \times 3$. The move is the same as one on a single vector holding these values, and adaptors treat it as one variable. Use it when parameters are correlated, or when a gradient-based move should see them all at once.
+
+### `adaptive_langevin`: a thermostat for noisy gradients {#adaptive-langevin}
+
+Langevin dynamics with momentum, whose friction adjusts itself until the momentum has the right size. When the gradient is noisy, because it is estimated from part of the data, the friction rises to remove the extra noise. So the noise need not be known [@leimkuhler2016adaptive].
+
+**Kind.** A proposal, for `unadjusted` only. It needs the gradient. There is no accept step, so the results have a bias of order $h^2$ in the step $h$.
+
+**Syntax.** `adaptive_langevin(x, step)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | number above 0 | required | the size $h$ of the step |
+| `sigma` | number, 0 or more | 1 | the size of the noise that the method adds; 0 gives the stochastic gradient Nosé-Hoover thermostat |
+| `mu` | number above 0 | 10 | the thermostat's mass: with larger values the friction changes more slowly |
+| `mass` | matrix | the identity | the inverse mass matrix, as for `hmc` |
+| `integrator` | `badodab` or `pad` | `badodab` | `pad` is the scheme of the original thermostat, with a bias of order $h$ |
+| `subsample` | whole number, 1 or more | all terms | estimate the gradient from this many terms (section \@ref(minibatches)) |
+| `gradient` | `spsa(...)` or `zeroth_order(...)` | the exact gradient | section \@ref(estimated-gradients) |
+| `zero_variance` | `true` or `false` | `false` | record the gradients for `zero_variance()` |
+| `gradient_noise` | number, 0 or more | 0 | add noise of this size to the gradient, to see the method at work |
+
+**Refuses.** Every kind but `unadjusted`. In SMC, `smc_adapt = esjd(...)`: use `gaussian()`, which sets the mass.
+
+**Output.** `load_mcmc_diagnostics()` gives the friction `xi` and the kinetic temperature at each iteration. The temperature is near 1 when the step is small enough.
+
+**Example.**
+
+```
+move m = unadjusted(adaptive_langevin([beta, sigma], step = 0.05, subsample = 3), transform = auto)
+```
+
+**Advice.** `adapt = precondition(until = iterations(n))` learns the mass, and `control_variate` reduces the noise of the minibatches; `adapt = [a, b]` uses both. The momentum and the friction are kept from one iteration to the next.
+
+**See also.** `sghmc`, `langevin` with `subsample`.
+
+### `sghmc`: stochastic gradient Hamiltonian Monte Carlo {#sghmc}
+
+The same dynamics with a fixed friction [@chen2014stochastic]. The method adds noise of variance $2(C - B)$ per unit of time, where $C$ is the friction and $B$ an estimate of the gradient's own noise.
+
+**Kind.** A proposal, for `unadjusted` only. It needs the gradient. The bias is of order $h^2$.
+
+**Syntax.** `sghmc(x, step)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | number above 0 | required | the size $h$ of the step |
+| `friction` | number above 0 | 1 | $C$ |
+| `noise` | number, 0 or more, or `estimate` | 0 | $B$, which must be below `friction`; `estimate` finds it during the run by comparing two halves of each minibatch |
+| `integrator` | `baoab` or `euler` | `baoab` | `euler` is the original scheme, with a bias of order $h$ |
+| `mass`, `subsample`, `gradient`, `zero_variance`, `gradient_noise` | | as for `adaptive_langevin` | as for `adaptive_langevin` |
+
+**Refuses.** `noise` at or above `friction`. The adaptors `control_variate` and `precondition`: use `adaptive_langevin` with them. The rest as `adaptive_langevin`.
+
+**Example.**
+
+```
+move m = unadjusted(sghmc([beta, sigma], step = 0.05, noise = estimate, subsample = 4), transform = auto)
+```
+
+**Advice.** With `noise = 0` and minibatches, the samples are too spread out unless the friction is large. `adaptive_langevin` needs no such choice, so prefer it unless you want to compare the two.
+
+### `locally_balanced`: the best single change of a discrete variable {#informed-discrete}
+
+For a discrete variable: works out how much each possible change of one element would raise or lower the target, then chooses one change with those in mind [@zanella2020informed]. A `gibbs` sweep visits every element whether or not it needs to change; this move goes to those that do.
+
+**Kind.** A proposal, for `metropolis_hastings` only. The variable's elements have `bern`, `categorical` or `binom` statements, whose loops' ranges are known when compiling.
+
+**Syntax.** `locally_balanced(z, balance = barker)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `balance` | `barker` or `sqrt` | `barker` | how a change that multiplies the target by $t$ is weighted: $t / (1 + t)$ or $\sqrt{t}$ |
+
+**Example.** In a model with `for (i in 1:20) z[i] ~ bern(0.5)`:
+
+```
+move m = metropolis_hastings(locally_balanced(z))
+```
+
+**Advice.** One use costs about as much as a `gibbs` sweep and changes one element. It pays when most elements are nearly settled and a few are not.
+
+### `gibbs_with_gradients` and `discrete_langevin`: using a gradient on discrete variables {#discrete-gradients}
+
+As `locally_balanced`, but the effect of every change is approximated from one gradient, which is much cheaper with many elements. `gibbs_with_gradients` changes one element, chosen from the approximate effects [@grathwohl2021oops]. `discrete_langevin` may change every element at once [@zhang2022langevin].
+
+**Kind.** Proposals, for `metropolis_hastings`; `discrete_langevin` also for `unadjusted`, where it is biased. The variable has elements that are 0 or 1 (`bern`), or categorical. A categorical variable must be used only as an index, as in `mu[z[i]]`, with a number of categories known when compiling.
+
+**Syntax.** `gibbs_with_gradients(z)` or `discrete_langevin(z, step)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | number above 0 | required | `discrete_langevin`: the size of the step; more elements change with a larger one |
+
+**Example.**
+
+```
+move m = metropolis_hastings(gibbs_with_gradients(z))
+move m = metropolis_hastings(discrete_langevin(z, step = 0.2))
+```
+
+### Proposals of your own {#user-proposals}
+
+A proposal can be a function, in C++ or another language (chapter \@ref(functions)).
+
+| In | Write | The functions, in C++ |
+|---|---|---|
+| `metropolis`, `unadjusted` | `metropolis(cpp::f)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)`, returning the new values of the variables it changes |
+| `metropolis_hastings` | `metropolis_hastings(cpp::f, log = cpp::g)` | `f` as above, and `double g(const Parameters &proposed_parameters, const Parameters &parameters)`, its log density |
+| `independent_mh` | `independent_mh(density(simulate = cpp::f, log = cpp::g))` | `Parameters f(RandomNumberGenerator &rng)` and `double g(const Parameters &proposed_parameters)` |
+
+The functions may also take the constants of the file (`const Parameters &proposal_parameters`) and the data (`const Data &data`). **The order matters:** the parameters first, then `proposal_parameters`, then `data` last. `Parameters` and `Data` are the same type in C++, so a function with the two exchanged compiles, and then reads the wrong values.
+
+**Example.** A random walk whose standard deviation is a constant of the file:
+
+```
+constants { real sd = 0.2 }
+
+cpp {
+Parameters step(RandomNumberGenerator &rng, const Parameters &parameters,
+                const Parameters &proposal_parameters)
+{
+  return Parameters("sigma", rnorm(rng, parameters["sigma"][0], proposal_parameters["sd"][0]));
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(cpp::step)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** In `metropolis`, the proposal must be symmetric; ilike cannot check that it is. A constant used in this way can be adapted, with its value in the file as the starting point (chapter \@ref(adaptive-mcmc)). The move uses every factor of the model unless `factors` says otherwise.
+
+## Gradients from part of the data {#minibatches}
+
+With many observations, the gradient of the likelihood is expensive. `subsample = m` estimates it from `m` of the likelihood's terms, drawn at random at each step and scaled up. The estimate is right on average, and the gradient of the prior stays exact.
+
+```
+move m = unadjusted(langevin([beta, sigma], diag(3), 0.001, subsample = 2),
+                    transform = auto, adapt = control_variate(until = iterations(1000)))
+```
+
+**Where it is available.** `langevin`, `adaptive_langevin` and `sghmc`, inside `unadjusted`; the optimisers `sgd`, `adam` and `newton` (not with `hessian = model`) and `pgd`; and the piecewise-deterministic moves `zig_zag`, `bps` and `boomerang`. A move with an accept step refuses it, because that step needs the exact density. The likelihood must be written as model statements in loops.
+
+**What it costs in accuracy.** The estimate's noise is added to the method's own, so the samples are too spread out unless the step is small. There are three ways to reduce this:
+
+- `adapt = control_variate(until = iterations(n))` finds the centre of the posterior in the first `n` iterations. From then on, only the difference from the gradient there is estimated, which is far less noisy near the centre.
+- `adapt = control_variate(centre = start)` uses the chain's starting point as the centre, with no warm-up. Start the chain where an optimiser ended.
+- `adaptive_langevin` learns how much friction is needed to remove the noise.
+
+In SMC with annealing, the estimate is multiplied by the power of the likelihood; in SMC with data tempering, the terms are drawn from the data taken in so far.
+
+**Refuses.** `subsample` with an estimated gradient (`spsa`, `zeroth_order`): the two are different estimates of the same thing.
+
+## Metrics that depend on the position {#metrics}
+
+In a hierarchical model, the right size of step for some parameters depends on the values of others. The usual example is a *funnel*, $x_j \mid v \sim \mathcal{N}(0, e^v)$, with variance $e^v$: when $v$ is small the $x_j$ need tiny steps, and when it is large they need big ones. No fixed mass matrix suits both. A metric that depends on the position gives each place its own.
+
+**`metric = hierarchical(...)`**, for `hmc`, `nuts` and `langevin`, gives each *lower* variable a mass that depends on the *upper* ones, here in a model with parameters `v` and `x`:
+$$M_i = \exp\left(\phi_1 f_1 + \phi_2 f_2 + \cdots\right)$$
+
+```
+move m = nuts([v, x], step = 0.2,
+              metric = hierarchical(upper = [v], lower = [x], features = [1, v], phi = [0, -1]))
+```
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `upper`, `lower` | lists of variables | required, unless `blocks` is given | the variables that decide the masses, and those that get them |
+| `features` | list | required for the lower variables | the $f_k$: numbers, or expressions of the upper variables, where `i` is the position of the lower element |
+| `phi` | vector | 0 for each feature | the coefficients $\phi_k$, or their first values when `score_fit` learns them |
+| `form` | `exp` or `sum_exp` | `exp` | `sum_exp`: the sum of two such exponentials; `features` and `phi` are then lists of two |
+| `blocks` | list of `block([x], features = ..., phi = ..., form = ...)` | | in place of `upper` and `lower`, for models with more levels: each block's masses depend on the other blocks |
+
+These are masses, where `mass` elsewhere is an *inverse* mass, so for the funnel the coefficient of $v$ is $-1$. A positive upper variable that is moved on a log scale is read on that scale. The move is exact whatever `phi` is; a poor `phi` only makes it slower. `adapt = score_fit()` learns `phi`, the upper variables' masses and the step. With `langevin`, the covariance is not used: give 1.
+
+It refuses `mass`, a feature that reads its own block, and a `phi` whose length is not the number of features.
+
+**`metric = expanded_mean`**, for `langevin` only, moves one positive variable with steps in proportion to the square root of its size, so that small elements get small steps. It is for a probability vector written as `theta[k] ~ gamma(alpha[k], 1)` and used as `theta / sum(theta)`. The variable must be positive by its prior.
+
+**`metric = hessian`**, for `hug` and `hop`, takes the covariance from the second derivatives at each point (see their entries).
+
+**Advice.** First try writing the model differently: `eta[j] ~ norm(0, 1)` with `x[j] <- exp(v / 2) * eta[j]` removes the funnel without a metric, and works well when each group has little data. The metric is for when neither way of writing the model suits every group.
+
+## Targets that are not smooth {#proximal-mala}
+
+Some priors have a corner or an edge: the Laplace prior that shrinks coefficients to zero, or a uniform prior on an interval. The gradient says nothing useful there. `langevin(x, cov, scale, prox = ...)` handles the smooth part of the log posterior with a gradient step and the rest with a *proximity map*, which pulls the point towards where the non-smooth part is high [@pereyra2016proximal]. With $\log\pi = g_1 + g_2$, and $g_2$ the non-smooth part,
+$$\theta^* \sim \mathcal{MVN}\left(\mathrm{prox}\left(\theta + \tfrac{s^2}{2} \Sigma \nabla g_1(\theta)\right),\; s^2 \Sigma\right), \qquad \mathrm{prox}(y) = \arg\max_u \left\{g_2(u) - \sum_i \frac{(u_i - y_i)^2}{2\lambda_i}\right\}, \quad \lambda = \tfrac{s^2}{2}\,\mathrm{diag}(\Sigma).$$
+
+| `prox =` | Meaning |
+|---|---|
+| `prior` | use the variable's own prior, which must be `laplace`, `exp` or `unif`; its arguments may read other parameters |
+| `user(cpp::f, factors = [names])` | your own map for the factors named, which are then left out of the gradient: `arma::mat f(const std::string &variable, const arma::mat &y, const arma::mat &lambda, const Parameters &parameters, const Data &data)` |
+
+With `for (j in 1:10) beta[j] ~ laplace(0, 0.3)` in the model:
+
+```
+move m = metropolis_hastings(langevin(beta, diag(10), 0.004, prox = prior))
+```
+
+Inside `metropolis_hastings` the move is exact whatever the map. Inside `unadjusted` it stays stable at steps where plain Langevin would not. The covariance must be diagonal, `transform` is refused, and only the scale can be adapted.
+
+## Gradients estimated from values of the density {#estimated-gradients}
+
+When a factor has no gradient, such as a likelihood written in C++ or estimated by a particle filter, the gradient can be estimated by evaluating the density at nearby points. Write `gradient = zeroth_order(...)` or `gradient = spsa(...)` as an argument of the proposal.
+
+```
+move m = metropolis_hastings(barker([beta, sigma], diag(3), 0.1, gradient = zeroth_order(mu = 0.01, repeats = 2, factors = all)))
+```
+
+The model in this chapter's file has exact gradients already, so the line needs `factors = all`. A model with a factor that has none does not.
+
+`zeroth_order` takes:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `mu` | number above 0 | required | the size of the perturbation |
+| `directions` | `gaussian`, `sphere`, `rademacher` or `coordinates` | `gaussian` | the directions of the perturbations: normal draws, uniform on a sphere, random signs, or each coordinate in turn |
+| `difference` | `central`, `forward` or `one_point` | `central` | which points are compared: both sides, one side and the current point, or one side alone |
+| `repeats` | whole number, 1 or more | 1 | the number of directions averaged |
+| `common` | `true` or `false` | `true` | use the same random numbers at every point of an estimate, which removes most of the noise of an estimated likelihood |
+| `decay` | number, 0 or more | none | optimisers only: shrink `mu` as the iterations go |
+| `factors` | `estimated` or `all` | `estimated` | `estimated`: use the exact gradient of the factors that have one |
+
+`spsa(c = ...)` is the case `directions = rademacher`, with `c` in place of `mu`. Its `measurements = 1` compares nothing and uses one evaluation; the default is 2.
+
+**Where it is available.** `langevin`, `barker` and `hmc` inside `metropolis_hastings`; `langevin`, `adaptive_langevin` and `sghmc` inside `unadjusted`; and the optimisers `sgd`, `adam` and `newton`.
+
+**With an accept step the move is exact.** The directions are held fixed during each iteration, so a poor estimate costs efficiency but causes no bias. The factors must then be exact: an estimated likelihood is refused there.
+
+**Refuses.** `repeats` with `directions = coordinates`. `factors = estimated` when every factor has an exact gradient, since nothing is left to estimate. `subsample`. `nuts`.
+
+**Advice.** The estimate's variance grows with the number of parameters, so this suits a few of them. If you can write the gradient, or write the model as statements, do that instead.
+
+## Moves of their own {#own-moves}
+
+These are written without `metropolis` or another kind around them. The moves for unknown constants, latent variables and models of varying size, later in the chapter, are of this sort too.
+
+### `nuts`: the No-U-Turn sampler {#nuts}
+
+Hamiltonian Monte Carlo that chooses the length of each path for itself: it extends the path until it begins to turn back, then goes to one of its points. This is the first choice for a smooth posterior with more than a few parameters [@hoffman2014no].
+
+**Kind.** A move of its own. It needs the gradient of every factor it uses. Bounded variables are moved on an unbounded scale by default (`transform = auto`).
+
+**Syntax.** `nuts(x, step, mass = I, max_depth = 10, variant = stan)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | number above 0 | required | the size of a leapfrog step; only a starting value when it is adapted |
+| `mass` | matrix | the identity | the *inverse* mass matrix: best set to the posterior covariance |
+| `max_depth` | whole number, 1 or more | 10 | the path is doubled at most this many times, so it has at most $2^{\text{max\_depth}} - 1$ steps |
+| `variant` | `stan` or `paper` | `stan` | the improved algorithm used by Stan [@betancourt2017conceptual], or the original |
+| `metric` | `hierarchical(...)` | none | masses that change with the position (section \@ref(metrics)) |
+
+**Refuses.** A factor whose value is estimated by simulation, as `hmc`. Use inside `metropolis_hastings`. A factor without a gradient, including one that could be estimated by `zeroth_order`. `mass` with `metric = hierarchical`.
+
+**Output.** `load_mcmc_diagnostics()` gives the depth of each path's tree, its number of leapfrog steps, whether it diverged, and its acceptance statistic. In SMC, use `load_smc_diagnostics()`.
+
+**Example.**
+
+```
+move m = nuts([beta, sigma], step = 0.1,
+              adapt = dual_averaging(until = iterations(1000), mass = diagonal))
+```
+
+**Advice.** Always adapt the step, and nearly always the mass: parameters on different scales otherwise need very long paths. Discard the iterations before `until`.
+
+*Divergences.* ilike warns when paths diverged after the warm-up. The step was then too large for a sharply curved part of the posterior, which the chain may be missing. Try a higher `target` in the adaptor, such as 0.95. If that does not help, write the model differently (for a hierarchical model, non-centred) or use a metric.
+
+*Paths that reach `max_depth`.* The opposite problem: the step is too small, or the mass is far from the posterior's scale.
+
+**See also.** `hmc`; `dual_averaging`; the eight schools tutorial.
+
+### `slice`: slice sampling, one element at a time {#slice}
+
+Updates each element of a variable in turn by slice sampling [@neal2003slice]. Every update is accepted and there is nothing to tune but a width, so it is a good first choice for a few parameters whose scale is not known, or for one with an awkward shape.
+
+**Kind.** A move of its own. It works on real-valued variables of any size.
+
+**Syntax.** `slice(x, width = 0, lower = -Inf, upper = Inf, max_steps = 50)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `width` | number, 0 or more | 0 | the size of the steps by which the interval around the current value is widened. With 0, the interval is the whole of `[lower, upper]`, so both limits must be finite |
+| `lower`, `upper` | number | `-Inf`, `Inf` | the limits of every element |
+| `max_steps` | whole number, 1 or more | 50 | the most steps used to widen the interval |
+
+**Refuses.**
+
+- No `width`, unless both limits are finite.
+- A factor of the move that is an estimate, such as a particle filter. A factor from an imported file is taken to read every variable, so name the move's own factors if it does not read `x`: `factors = [model_prior, y]`.
+- `lower` or `upper` together with `transform`, which already keeps the variable in its range.
+- Use as a proposal inside another kind.
+
+**Example.**
+
+```
+move m_beta = slice(beta, width = 1)
+move m_sigma = slice(sigma, width = 1, transform = [log(sigma)])
+```
+
+**Advice.** Set `width` to a rough guess at the posterior's spread. A poor value costs evaluations but does not make the answer wrong. Each element is updated separately, so strongly correlated elements mix slowly: use `nuts`, or `mvnorm_rw` with `adapt = scaled_am()`.
+
+**See also.** `elliptical`, for a Gaussian prior.
+
+### `elliptical`: elliptical slice sampling {#elliptical}
+
+Moves a whole vector with a Gaussian prior at once, along an ellipse through the current point and a draw from the prior. Every update is accepted and there is nothing to tune. It suits Gaussian processes and other latent Gaussian fields [@murray2010elliptical].
+
+**Kind.** A move of its own, for one variable written by its name.
+
+**Syntax.** `elliptical(x)` or `elliptical(x, mean, cov)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `mean` | vector | the prior's | the mean of the Gaussian that gives the ellipse |
+| `cov` | matrix | the prior's | its covariance |
+
+Without `mean` and `cov`, the prior must be a Gaussian known when compiling: `x ~ mvnorm(m, S)` or `for (j in 1:d) x[j] ~ norm(m, s)`.
+
+**Refuses.** One of `mean` and `cov` without the other. A prior that is not such a Gaussian, when they are not given. A factor of the move that is an estimate, as `slice` does. `transform`, `adapt` and `smc_adapt`.
+
+**Example.**
+
+```
+move m_beta = elliptical(beta)
+```
+
+**Advice.** The move is exact whatever Gaussian you give it, but mixes best with the prior. When the data are very informative, the steps along the ellipse become small; giving a Gaussian closer to the posterior then helps.
+
+**See also.** `pcn`, which also works with estimated likelihoods.
+
+### `bouncy`: keep going in one direction {#bouncy}
+
+A gradient-based move that keeps its momentum from one iteration to the next, so the chain travels in one direction until the target turns it, instead of wandering back and forth [@sherlock2017discrete; @vanetti2017piecewise].
+
+Each iteration proposes $\theta + \epsilon C p$ with momentum $p$. If that is rejected, a second proposal is made from the momentum reflected in the gradient. If both are rejected, the momentum is reversed.
+
+**Kind.** A move of its own. It needs the gradient.
+
+**Syntax.** `bouncy(x, step)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `step` | number above 0 | required | the size $\epsilon$ of the step |
+| `mass` | matrix | the identity | $C$: best set to the posterior covariance |
+| `persistence` | number from 0, below 1 | 0.9 | how much of the momentum is kept: near 1 for long straight runs, 0 to draw it afresh each time |
+| `bounce` | `outer`, `inner` or `normal` | `outer` | the second proposal: reflect at the rejected point and move on from there; reflect at the current point without moving; or move along the gradient only |
+
+**Refuses.** `adapt`, `smc_adapt` and `transform`.
+
+**Example.**
+
+```
+move m_beta = bouncy(beta, step = 0.3)
+```
+
+**Advice.** `outer` mixes best when parameters are correlated. All three are exact.
+
+### `zig_zag`, `bps` and `boomerang`: piecewise-deterministic moves {#pdmp}
+
+These follow a continuous path that runs in a simple way between random *events*, at which it changes direction [@fearnhead2018piecewise]. An event becomes more likely when the density is falling along the path. The path never turns back on itself, so it can mix faster than a reversible chain. Their other strength is that they stay exact with minibatches of data.
+
+- **`zig_zag`** moves in a straight line with each velocity at +1 or −1; one of them flips at each event [@bierkens2019zig].
+- **`bps`**, the bouncy particle sampler, moves in a straight line and bounces off the gradient at each event. The velocity is also redrawn from time to time [@bouchard2018bouncy].
+- **`boomerang`** moves around ellipses about a Gaussian that approximates the posterior, so events come only from where the two differ [@bierkens2020boomerang].
+
+**Kind.** Moves of their own. They need the gradient, and a target that is smooth inside its support.
+
+**Syntax.** `zig_zag(x)`, `bps(x)` or `boomerang(x)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `time` | number above 0, or `exponential(eta)` | 1 | how long the path runs at each iteration; `exponential` draws the time at random |
+| `t_max` | number above 0, or `tune(until = iterations(n), start = t0)` | 1 | how far ahead each bound on the rate of events holds; `tune` tries seven values around `t0` in the first `n` iterations (at least 14) and keeps the cheapest |
+| `bound` | `automatic`, `monotone` or `user(cpp::f)` | `automatic` | how the bound is found (below) |
+| `safety` | number, 1 or more | 1 | multiply the bound by this |
+| `mass` | matrix | the identity | the covariance $C$ of the velocity; `zig_zag` uses the square roots of its diagonal as speeds |
+| `refresh` | number, 0 or more | 1 | `bps` and `boomerang`: how often the velocity is redrawn. With 0 the chain can be trapped in part of the space, and ilike warns |
+| `mean` | vector | none | `boomerang`: the centre of the ellipses. `adapt = am()` learns it, and `mass` |
+| `rotation` | `none`, `cholesky` or `symmetric` | `none` | `zig_zag`: move along rotated axes, which suits correlated parameters [@bertazzi2022adaptive] |
+| `subsample` | whole number, 1 or more | all terms | estimate each rate from this many of the likelihood's terms |
+| `bound_draws` | whole number, 1 or more | 10 | with `subsample` and `bound = automatic`: how many estimates the bound is taken from |
+| `skeleton` | `true` or `false` | `false` | record the corners of the path (not `boomerang`) |
+
+**Bounds.** Events are found by proposing them at a rate that is at least the true one. The move is exact while that holds.
+
+- `automatic` finds the largest rate ahead numerically. It needs nothing from you, but can miss a peak.
+- `monotone` takes the larger of the rates at the two ends. It is exact when the rate rises or falls steadily, for example for `bps` on a log-concave target.
+- `user(cpp::f)` is your own: `f(const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data)`. It returns a `double` for a bound on the total rate, or an `arma::mat`: one row for the total, or for `zig_zag` one per coordinate; one column for a constant, or two columns $a$, $b$ for the bound $a + bs$ at time $s$. With control variates it may take a fifth argument, `const Parameters &centre`, holding the centre and, as `centre["ilike_gradient:x"]`, the gradient there.
+
+**Minibatches.** With `subsample`, the bound must hold for every possible minibatch. Use `adapt = control_variate(...)`, without which the bound is very loose. `lang_pdmp_subsample.ilike` is a complete example, with an exact bound for logistic regression.
+
+**Limits.** When every element of the variable has the same bounded support, such as `gamma` or `unif` with numbers, the path is reflected at its ends. Otherwise use `transform`.
+
+**Warns.** With a factor estimated by simulation (a generator in `sbi(...)`). One run of the move follows one set of simulations and the next run another, so the chain spreads wider than the posterior. In one check with 30 simulations the standard deviation was 0.62, where it should be 0.35. `langevin` and `barker` are right there.
+
+**Refuses.** `smc_adapt`. `bound = monotone` with `subsample`. `skeleton` and `rotation` for `boomerang`. `rotation` with a bounded support. Elements with different supports, unless `transform` is given.
+
+**Output.** `load_mcmc_diagnostics()` gives `events`, `gradient_evaluations`, `bound_violations` and `t_max`. ilike warns if the bound was ever exceeded: use a smaller `t_max` or a larger `safety`. With `skeleton = true`, `load_mcmc_skeleton()` reads the path and `skeleton_average()` averages over it exactly.
+
+**Example.**
+
+```
+move m_beta = bps(beta, time = 2, adapt = am(until = iterations(1000)))
+move m_sigma = metropolis(norm_rw(sigma, 0.2))
+```
+
+**Advice.** Discard the iterations before `until`. ilike evaluates the whole likelihood once at the end of each iteration, so with minibatches choose `time` long enough for that to be a small part of the work. Minibatches pay when there are far more observations than parameters and one mode.
+
+**See also.** `local_bps`; `adaptive_langevin`, which is approximate but simpler.
+
+### `local_bps`: a bouncy sampler for sparse models {#local-bps}
+
+`bps` in which every term of the model has its own events. A bounce changes only the elements which that term reads, so an event costs little however long the vector is. For chains, grids and hierarchical models, where each term reads few elements.
+
+**Kind.** A move of its own. It needs the gradient of each term, so the model must be written as statements.
+
+**Syntax.** `local_bps(x)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `time`, `t_max`, `safety`, `refresh` | | as for `bps` | as for `bps` |
+| `bound` | `automatic` or `monotone` | `automatic` | `monotone` is cheaper, and exact when every term is log-concave |
+| `refreshment` | `global` or `local` | `global` | redraw every velocity at a time, or those of one term |
+| `mass` | diagonal matrix | the identity | a speed for each element; `adapt = am()` learns it |
+
+**Refuses.** `bound = user(...)`; a `mass` that is not diagonal; transforms of whole vectors; `smc_adapt`.
+
+**Example.** `move m = local_bps(x, time = 1, bound = monotone, refreshment = local)`
+
+### `multiple_try`: several proposals at once {#multiple-try}
+
+Makes several proposals, picks one of them in proportion to the target there, and accepts it with a probability that keeps the chain exact [@liu2000multiple]. Large steps are accepted far more often than with one proposal.
+
+**Kind.** A move of its own, around a built-in proposal with a density.
+
+**Syntax.** `multiple_try(q, tries)` or `multiple_try(q, threshold = c, max_tries = N)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `q` | proposal | required | the proposal, such as `mvnorm_rw(beta, S)` or `langevin(beta, S, s)` |
+| `tries` | whole number, 2 or more | give this or `threshold` | the number of proposals |
+| `threshold` | number above 0 | give this or `tries` | keep proposing until the target's values add up to this many times the current one [@andrieu2020general]; `q` must be symmetric |
+| `max_tries` | whole number, 2 or more | required with `threshold` | the most proposals |
+| `parallel` | `true` or `false` | `false` | with `tries`: evaluate them in parallel threads; the chain is the same |
+
+**Refuses.** `tries` together with `threshold`. Proposals without a density (`hmc`, `hug` and moves of their own). `transform`. A proposal with a zeroth-order gradient (`gradient = spsa(...)`).
+
+**Example.**
+
+```
+move m_beta = multiple_try(mvnorm_rw(beta, diag(2)), tries = 5)
+```
+
+**Advice.** With $n$ tries it costs $2n - 1$ evaluations of the target, so without `parallel` it seldom beats a well-tuned random walk. It is most useful when evaluations can be shared between threads.
+
+### `delayed_rejection`: a second chance {#delayed-rejection}
+
+After a rejection, tries again with another proposal before giving up. The decision accounts for the earlier rejection, so the chain stays exact [@tierney1999some; @green2001delayed]. A typical use is a bold proposal followed by a cautious one.
+
+**Kind.** A move of its own, around two to four built-in proposals that have densities and move the same variables.
+
+**Syntax.** `delayed_rejection(q1, q2, ...)`
+
+**Refuses.** `hmc`, `hug`, moves of their own, and proposals written as functions. `transform`. `accept = barker`.
+
+**Example.**
+
+```
+move m_beta = delayed_rejection(mvnorm_rw(beta, diag(2)), mvnorm_rw(beta, diag(2), scale = 0.01),
+                                adapt = am())
+```
+
+**Advice.** With `adapt = am()`, the first proposal's covariance is learnt, and the others follow it in the same ratio as at the start [@haario2006dram]. An estimated likelihood is estimated afresh at each stage.
+
+### `gibbs`: draw from the full conditional {#gibbs}
+
+Draws a parameter from its distribution given everything else. Every draw is accepted and nothing needs tuning. ilike works out from the model statements whether this is possible, and says why when it is not.
+
+**Kind.** A move of its own. The factors it uses must be exact, and written as model statements unless the element is discrete.
+
+**Syntax.**
+
+| Write | Draws |
+|---|---|
+| `gibbs(mu)` | a single number |
+| `for (j in 1:J) move m = gibbs(theta[j])` | each element in turn |
+| `gibbs(beta)` | a whole vector at once, from its joint normal, or a probability vector from its Dirichlet |
+| `gibbs([mu, v])` | a normal mean and a variance together |
+| `gibbs(z[i], values = [1, 2, 3])` | a discrete element, from the values given |
+
+**When it applies.** The parameter's own statement gives the family, and every other statement that reads it must have the right form. In the table, $a$, $b$, $c$, $k$, $m$ and $n$ may be data, constants or other parameters, but must not depend on `x`.
+
+| `x` has the distribution | Other statements reading `x` may be | Drawn from |
+|---|---|---|
+| `norm`, `mvnorm` | `norm(a + b * x, s)`, with `s` not depending on `x`; for a vector, means that combine several elements | normal |
+| `gamma(a, b)`, for a precision or a rate | `norm(m, s)` or `lnorm(m, s)` with `s = c / sqrt(x)`; `pois(c * x)`, `exp(c * x)`, `gamma(k, c * x)` | gamma |
+| `invgamma(a, b)`, for a variance | `norm(m, s)` or `lnorm(m, s)` with `s = c * sqrt(x)`; `pois(c / x)`, `exp(c / x)`, `gamma(k, c / x)` | inverse gamma |
+| `beta(a, b)`, for a probability | `bern(x)`, `binom(n, x)` | beta |
+| `dirichlet(alpha)` | `categorical(x)`, `multinom(n, x)` | Dirichlet |
+| `v ~ invgamma(a, b)` and `mu ~ norm(m0, c * sqrt(v))`, together | `norm(a + b * mu, c * sqrt(v))` | normal-inverse-gamma |
+| `bern`, `binom`, `categorical`, `dirichlet_process`, `pitman_yor` | anything exact | its possible values, in proportion to the target |
+
+These also hold through deterministic nodes, and for the tempered targets of SMC.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `values` | vector | from the element's distribution | the possible values of a discrete element; needed when its distribution does not give a finite list, as with `pois` |
+
+**Refuses.** A parameter whose full conditional is not in the table: the message names the statement in the way. A factor written as a function that may depend on a continuous parameter. An estimated factor. A whole discrete vector: write a loop. A Dirichlet written by rows. `adapt`.
+
+**Example.** With `y[j] ~ norm(theta[j], s[j])`, `theta[j] ~ norm(mu, tau)` and `mu ~ norm(0, 20)`:
+
+```
+for (j in 1:8) move g = gibbs(theta[j])
+move m = gibbs(mu)
+move t = metropolis(norm_rw(tau, 3))
+```
+
+**Advice.** Draw correlated coefficients as a block with `gibbs(beta)`, not one at a time. When group means depend strongly on `mu` and `tau`, Gibbs moves mix slowly however exact each one is: consider `nuts`, or integrating the group means out.
+
+### Moves on elements {#element-moves}
+
+A move inside a loop updates each element of a variable in turn, with the others held fixed:
+
+```
+for (j in 1:2) move m = metropolis(norm_rw(beta[j], 0.3))
+for (i in 1:10) for (j in 1:2) move m_x = metropolis(unif_rw(x[i, j], 1))
+```
+
+The loops run in the order written, the last one fastest. Each pass over all the elements counts as one move.
+
+**What can go in the loop.** One move, which is `gibbs(x[j])`, or `metropolis` with one of:
+
+| Proposal | Meaning |
+|---|---|
+| `norm_rw(x[j], sd)` | a normal step |
+| `unif_rw(x[j], halfwidth)` | a uniform step |
+| `flip(z[j])` | change 0 to 1, or 1 to 0 |
+
+**Options.** `factors`, `cut_factors` and `coupling` as for other moves, and:
+
+| Option | Meaning |
+|---|---|
+| `adapt = scale(...)` | tune each element's own step, towards accepting 44% |
+| `smc_adapt = gaussian(c)` | in SMC, set each element's step to `c` (2.38 by default) times its standard deviation given all the others |
+| `smc_adapt = esjd(scale = [lower, upper])` | in SMC, tune the steps from how far the particles jump |
+
+**Refuses.** More than one move in a loop. Other proposals. `transform`. Loop ranges that are not known when compiling. An `adapt` or `smc_adapt` on `flip` or `gibbs`.
+
+**Advice.** With a model written as statements, updating an element evaluates only the terms that read it, so a pass over all the elements costs about as much as one evaluation of the whole model. This makes such moves practical for thousands of elements. They mix slowly when neighbouring elements are strongly correlated.
+
+### `involution`: any reversible move, from its map {#involution}
+
+For writing a new move: gives the pieces, and ilike checks and runs it. Many Metropolis-Hastings moves have this form [@andrieu2020general]. Draw auxiliary variables $v \sim q(\cdot \mid x)$, apply a map $(x', v') = \phi(x, v)$ that is its own inverse, and accept $x'$ with probability $\min(1, r)$, where
+$$r = \frac{\pi(x')\, q(v' \mid x')}{\pi(x)\, q(v \mid x)} \left|\det \frac{\partial \phi(x, v)}{\partial (x, v)}\right|.$$
+For example, a random walk is $v \sim \mathcal{N}(0, \Sigma)$ with $\phi(x, v) = (x + v, -v)$.
+
+**Kind.** A move of its own, with functions written in C++.
+
+**Syntax.** `involution(x, auxiliary, log_auxiliary, map)`, with the arguments by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `x` | variable, or list | required | the variables the move changes |
+| `auxiliary` | C++ function | required | draws $v$: `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)`, as variables that are not in the model |
+| `log_auxiliary` | C++ function | required | $\log q(v \mid x)$: `double f(const Parameters &parameters, const Data &data)` |
+| `map` | C++ function | required | $\phi$: `Parameters f(const Parameters &parameters, const Data &data)`, returning $x'$ and $v'$ |
+| `log_jacobian` | C++ function | 0 | the log of the determinant: `double f(const Parameters &parameters, const Data &data)` |
+| `check` | whole number, 0 or more | 10 | the number of first proposals at which the map is applied twice, to check that it returns to where it began |
+
+**Refuses.** Functions in R, Python or Julia. A map that fails the check. Parameters of an unknown normalising constant, or variables that have been integrated out.
+
+**Example.** A move that multiplies `sigma` by a random factor:
+
+```
+cpp {
+Parameters draw(RandomNumberGenerator &rng, const Parameters &p, const Data &d)
+{ return Parameters("u", runif(rng, 0.5, 2.0)); }
+double log_q(const Parameters &p, const Data &d) { return dunif(p["u"][0], 0.5, 2.0); }
+Parameters phi(const Parameters &p, const Data &d)
+{
+  Parameters out;
+  out["sigma"] = p["sigma"][0] * p["u"][0];
+  out["u"] = 1.0 / p["u"][0];
+  return out;
+}
+double log_jacobian(const Parameters &p, const Data &d) { return -std::log(p["u"][0]); }
+}
+
+algorithm mcmc {
+  move m = involution(sigma, auxiliary = cpp::draw, log_auxiliary = cpp::log_q,
+                      map = cpp::phi, log_jacobian = cpp::log_jacobian)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** The check cannot detect a wrong `log_jacobian`, which gives wrong answers with no sign. Test a new move on a model whose posterior you know.
+
+## Unknown normalising constants {#unknown-constants}
+
+### `exchange`: the exchange algorithm {#exchange}
+
+For the parameters of a distribution whose normalising constant cannot be computed, such as an Ising field. It draws an auxiliary data set at the proposed parameters, and the unknown constants cancel in the acceptance probability, so the posterior is exact [@murray2006mcmc].
+
+**Kind.** A move of its own, around a proposal for the parameters. The distribution is `x ~ ising(...)`, `potts(...)` or `unnormalised(...)` in the model (section \@ref(unnormalised)), observed or latent.
+
+**Syntax.** `exchange(q)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `q` | proposal | required | a symmetric proposal, or a gradient-based one |
+| `simulate` | `exact` or `sweeps(m)` | `exact` for `ising` and `potts` | how the auxiliary data are drawn; `sweeps(m)` makes $m$ passes of Gibbs updates, and is approximate |
+| `points` | whole number, 1 or more | 1 | average over this many auxiliary draws, which accepts more often and stays exact [@andrieu2021mhaar] |
+| `noisy` | `true` or `false` | `false` | with `points`: use the plain average, which is simpler but not exact [@alquier2016noisy] |
+| `parallel` | `true` or `false` | `false` | with `points`: make the draws in parallel threads; the chain is the same |
+| `bridges` | whole number, 0 or more | 0 | move each auxiliary draw through this many steps between the two parameter values, which also accepts more often |
+| `bridge_sweeps` | whole number, 1 or more | 1 | passes at each bridge |
+
+**With a gradient.** `exchange(langevin(beta, S, s))` needs the gradient of the unknown constant, which is estimated from simulated data when the model asks for it: `x ~ ising(beta, nb, nn, gradient = estimate(points = 10))`. The move stays exact.
+
+**Refuses.** A proposal that changes no parameter of an unknown constant. `noisy` or `parallel` with one draw. `bridge_sweeps` without `bridges`. Other moves that use an estimate of the same constant, in the same algorithm.
+
+**Example.**
+
+```
+model {
+  beta ~ unif(0, 1)
+  x ~ ising(beta, nb, nn)
+}
+
+algorithm mcmc {
+  move b = exchange(norm_rw(beta, 1), transform = auto)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** Start with the plain move. If it accepts too rarely, try `bridges = 5`, then `points`. The two can be used together. The annealed draws are not resampled; `sav` has an option for that. With `sweeps(m)`, check that a larger `m` gives the same answer.
+
+**See also.** `normaliser = sav(...)`, which keeps an estimate of the constant in the model instead.
+
+## Moves for latent variables {#latent-moves}
+
+When a model has latent variables, the obvious moves alternate: the parameters given the latent variables, then the reverse. If the two are strongly dependent, each holds the other in place and the chain crawls. The moves here either move both together, or redraw many latent variables at once.
+
+| You want to | Use |
+|---|---|
+| move parameters and take the latent variables along | `annealed`, `averaged` |
+| redraw a vector of latent variables | `conditional_is`, `conditional_smc` with `bridges` |
+| redraw the path of a state-space model | `conditional_smc`, `ffbs` |
+| get draws of latent variables that were integrated out | `sample_path`, `pimh`, `conditional_smc` |
+| redraw a clustering | `conditional_smc` with `split_merge()` |
+| move a path that is written as model statements | the moves in section \@ref(path-statements) |
+
+The examples use this model unless they say otherwise:
+
+```
+data { y = [1.3, 0.2, 0.9, 1.7, 0.4] }
+
+model {
+  theta ~ norm(0, 10)
+  for (t in 1:5) z[t] ~ norm(theta, 1)
+  for (t in 1:5) y[t] ~ norm(z[t], 1)
+}
+```
+
+### `annealed`: carry the latent variables along {#annealed-moves}
+
+Proposes new parameters, then moves the latent variables gradually from where they were to where the new parameters want them, before deciding [@karagiannis2013annealed; @yildirim2018scalable]. With more steps, it behaves more and more like a move on the parameters with the latent variables integrated out.
+
+The parameters go along a straight path of $K$ steps from $\theta$ to the proposed $\theta'$. At each step the latent variables $x$ are updated by moves that you name. The proposal is accepted with probability
+$$\min\left\{1, \prod_{k=0}^{K} \frac{\pi(\theta_{k+1}, x_k)}{\pi(\theta_k, x_k)}\right\}.$$
+
+**Kind.** A move of its own, around a proposal for the parameters.
+
+**Syntax.** `annealed(q, bridges = K, kernel = g)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `q` | proposal | required | the proposal for the parameters |
+| `kernel` | the name of a move, or `[g, h]` | required | moves of the algorithm that update the latent variables |
+| `bridges` | whole number, 0 or more | 0 | the number $K$ of steps; with 0 this is an ordinary move |
+| `sequence` | `annealing([0, ..., 1])` | equal steps | the positions of the steps, in place of `bridges`; they must be symmetric about one half |
+| `sweeps` | whole number, 1 or more | 1 | how often the kernel runs at each step |
+| `bridge` | `parameter` or `geometric` | `parameter` | go along a line in the parameters, or through weighted products of the two targets, which costs twice as much |
+
+**Refuses.** Kernel moves that change the parameters. Kernels other than `metropolis`, `metropolis_hastings` and `gibbs` moves, and `conditional_smc` with `path = ancestral` or `backward`. A `sequence` that is not symmetric. In SMC, sequences other than `annealing` and `parameter`.
+
+**Example.**
+
+```
+for (t in 1:5) move g = gibbs(z[t])
+move m = annealed(norm_rw(theta, 1), bridges = 5, kernel = g)
+```
+
+**Advice.** The kernel moves also run as moves of their own; `sweep` can leave them out. A gradient-based proposal gains most, since its drift is aimed at where the latent variables were. If a factor is an estimate that the kernel does not refresh, add another move that does, or the chain keeps the same estimate for ever; ilike warns of this.
+
+**See also.** `averaged`; `conditional_smc` as the kernel, for state-space models.
+
+### `averaged`: try many values of the latent variables {#averaged-moves}
+
+Proposes new parameters and, for each latent element, several candidate values; decides using the average over the candidates; then picks each element's new value from them. The latent variables need no other move [@andrieu2021mhaar].
+
+**Kind.** A move of its own, around a proposal for the parameters. The latent elements must be independent given the parameters: each term of the model reads at most one of them. A state-space path is also allowed (below).
+
+**Syntax.** `averaged(q, latent = z)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `q` | proposal | required | the proposal for the parameters |
+| `latent` | variable | required | the latent variable |
+| `points` | whole number, 2 or more | 2 | the number of candidates for each element, the current value included |
+| `refresh` | `true` or `false` | `true` | renew the latent variables even after a rejection, at no extra cost |
+| `at` | `current` or `midpoint` | `current` | compare the candidates at the two parameter values, or halfway between them; `midpoint` turns `refresh` off |
+| `paths` | whole number, 1 or more | all paths | for a state-space path: average over this many sampled paths instead of all of them |
+
+**Your own candidates.** By default the candidates come from the element's own statement. A block after the move gives another distribution, which should have heavier tails than the element's distribution given the data:
+
+```
+move m = averaged(norm_rw(theta, 0.3), latent = z, points = 5) {
+  for (t in 1:5) z[t] ~ norm(y[t], 1.5)
+}
+```
+
+**State-space paths.** With `latent = x`, where `x` is the path of `ssm(inner, path = x)` or of statements in which `x[t]` reads `x[t - 1]`, the candidates are the paths of a particle filter with `points` particles. The transition must have a density.
+
+**Refuses.** A model in which a term reads two latent elements, except such a chain. A proposal that changes the latent variable itself. `refresh = true` with `at = midpoint`. `paths`, or your own candidates, where they do not apply. A path with several state variables. A path that another factor also reads.
+
+**Example.**
+
+```
+move m = averaged(norm_rw(theta, 0.5), latent = z, points = 5)
+```
+
+**Advice.** Each use costs `points` evaluations of the terms that read the latent variable, at both parameter values. Keep `at = current`.
+
+### `conditional_is`: redraw by importance sampling {#conditional-is}
+
+Keeps the current value of a latent variable as one of several candidates, draws the others from its own distribution, and picks one in proportion to how well it fits. There is no rejection step [@andrieu2010particle].
+
+**Kind.** A move of its own, for one variable with statements in the model.
+
+**Syntax.** `conditional_is(u, points = N, by = block)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `points` | whole number, 2 or more | required | the number of candidates, the current value included |
+| `by` | `block` or `element` | `block` | redraw the whole variable, or each element in turn |
+
+**Refuses.** `by = element` when a term reads two elements, or when a term that reads the variable is an estimate. A parameter of an unknown normalising constant.
+
+**Example.**
+
+```
+move z_step = conditional_is(z, points = 10, by = element)
+move theta_step = gibbs(theta)
+```
+
+**Advice.** Use `by = element` whenever it is allowed: ten candidates for each element do far more than ten for the whole vector.
+
+### `conditional_smc`: redraw the path of a state-space model {#conditional-smc}
+
+Runs a particle filter with one particle held to the current path, then draws a new path from the run. There is no rejection step. With moves on the parameters this is *particle Gibbs* [@andrieu2010particle].
+
+**Setting it up.** The path must be a variable of the model. For a state-space model in a file of its own, write `ssm(inner, path = x)`: the factor is then the exact joint density of the path and the data, and `x` has one row for each time and one column for each element of the state. The path may also be written as statements (section \@ref(path-statements)), or be kept by a particle filter (below).
+
+```
+import "inner.ilike" as inner
+
+model {
+  a ~ unif(0, 1)
+  factor latent = ssm(inner, path = x)
+}
+
+algorithm particle_gibbs {
+  move x_step = conditional_smc(x, particles = 10, path = backward)
+  move a_step = metropolis(norm_rw(a, 0.1))
+  termination = iterations(10000)
+}
+```
+
+**Kind.** A move of its own, for a path. For a state of several variables, name them all: `conditional_smc([x, v], ...)`.
+
+**Syntax.** `conditional_smc(x, particles = N)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `particles` | whole number, 2 or more | required | the number of particles, the held one included |
+| `path` | `ancestral`, `backward` or `ancestor_sampling` | `ancestral` | how the new path is drawn (below) |
+| `resampling_scheme` | `systematic`, `stratified`, `multinomial` or `residual` | `systematic` | how particles are resampled |
+| `gradient` | `autodiff(finite_difference)` | exact gradients | for a path written as statements: allow approximate gradients for the moves on the parameters |
+
+- `ancestral` traces a final particle back through its ancestors. Early times change rarely.
+- `backward` chooses the states again going back in time [@godsill2004monte]. It mixes much better at early times.
+- `ancestor_sampling` lets the held path change its ancestors as the filter runs [@lindsten2014particle]. It always uses multinomial resampling.
+
+The last two need the density of the transition: built-in transitions have it, and one of your own needs `log = f`.
+
+**The first path.** If `x` is not in `initial_values`, it is drawn by a run of the filter. In `IS()` and `SMC()`, a path is drawn for each point and accounted for in the weights; the path's factor cannot then be annealed, so name the others in the sequence.
+
+**With a filter's likelihood.** On `factor f = pf(inner, particles = N, path = x)`, the move redraws the path and also refreshes the filter's estimate, which can free a chain that is stuck on a lucky one. Combine it with moves on the parameters in any order. `ancestor_sampling` is not available there.
+
+**The moves on the parameters** see the path as fixed, and the density is exact, so they may use gradients.
+
+**Refuses.** Filters with more than one prediction for each observation, filters with correlated random numbers, and filters inside SMC$^2$. A path held by two factors. Gradient-based moves on the path itself. A model in which another factor reads the path, such as `d ~ norm(x[3], 0.5)` beside the state-space model: the move draws the path from that model alone. Make it one of the model's measurements, or move the path with a move that evaluates every factor, such as `metropolis`.
+
+**Advice.** Use `backward` whenever the transition has a density. If the parameters mix slowly, more particles will not help, because the parameters and the path hold each other in place: use `annealed` with this move as its kernel, `averaged`, or a likelihood that sums the path out (`pf`, `kf`).
+
+**See also.** `ffbs`, which is exact, for a state with finitely many values.
+
+### `conditional_smc` with a sampler of its own {#conditional-smc-sampler}
+
+The same idea for any latent vector: an SMC sampler is run from the variable's prior to its full conditional with one particle held to the current value. Use it when `conditional_is` has too few good candidates.
+
+**Kind.** A move of its own, for one variable with statements in the model.
+
+**Syntax.** `conditional_smc(u, particles = N, bridges = K, kernel = g)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `particles` | whole number, 2 or more | required | the number of particles |
+| `bridges` | whole number, 0 or more | give this or `sequence` | the number of equal steps from prior to full conditional; 0 is `conditional_is` |
+| `sequence` | `annealing([0, ..., 1])` or `parameter(e, [...])` | equal steps | unequal steps, or steps in a parameter that the terms read, such as an ABC tolerance |
+| `kernel` | the name of a move, or a list | needed with steps | moves of the algorithm that update `u` alone |
+| `sweeps` | whole number, 1 or more | 1 | how often the kernel runs at each step |
+| `waste_free` | whole number that divides `particles` | none | use this many chains, and every state of each chain [@dau2022waste] |
+| `resampling_scheme` | as above | `systematic`; with `waste_free`, `multinomial` | how particles are resampled |
+| `subspace` | `s.active` | none | move only the active part of a subspace (section \@ref(active-subspaces)) |
+
+With `sequence = parameter(e, [Inf, 2, 1, 0.5])`, `e` has no statement and no move. Its value is given in `initial_values`, and must be the last of the sequence.
+
+**Refuses.** Kernel moves that change other variables. `sweeps` with `waste_free`. With `parameter`: another statement that reads `u`, or a statement for `u` that reads `e`. Filters with correlated random numbers among the terms that read `u`.
+
+**Example.**
+
+```
+move g = metropolis(norm_rw(z, 0.5))
+move c = conditional_smc(z, particles = 5, bridges = 3, kernel = g)
+move theta_step = metropolis(norm_rw(theta, 1))
+```
+
+**Advice.** With `waste_free`, set `resampling_scheme = systematic`. Terms that read `u` may be estimates: each particle carries its own.
+
+**For a variable that is integrated out.** `conditional_smc(u)`, with no other options, redraws the run of `integrate u with smc(..., keep = true)` and sets `u` from it. The sampler there needs a fixed sequence, moves that are not tuned, and `termination = iterations(n)`.
+
+### `split_merge()`: redraw a clustering {#split-merge}
+
+For the allocations of a mixture, or of a Dirichlet process, whose component parameters are integrated out. It picks two points at random, takes everything in their clusters, and redraws how those points are divided: one cluster becomes two, or two become one, in a single move [@bouchard2017particle]. Moving one point at a time can take for ever to do this.
+
+**Kind.** A sequence of `conditional_smc`. `z` has a `categorical`, `dirichlet_process` or `pitman_yor` statement, and every term that reads it is integrated in closed form (`integrate ... with conjugate`).
+
+**Syntax.** `conditional_smc(z, particles = N, sequence = split_merge())`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `anchors` | whole number, 2 or more | 2 | the number of points picked: up to this many clusters are formed or merged |
+| `anneal` | `true` or `false` | `false` | bring in the picked points' own terms gradually, so that an early merge is not forced on the rest |
+
+**Refuses.** Terms that are not in closed form. Components with different priors, or unequal Dirichlet concentrations. The options `path`, `bridges`, `kernel`, `sweeps` and `waste_free`.
+
+**Example.**
+
+```
+for (i in 1:200) move g = gibbs(z[i])
+move s = conditional_smc(z, particles = 10, sequence = split_merge(anneal = true))
+```
+
+**Advice.** Combine it with `gibbs(z[i])`: one moves whole clusters, and the other settles single points. Use `anneal = true` when the prior favours few clusters strongly. With more anchors, use more particles.
+
+### `sample_path`: draw the latent variables afterwards {#sample-path}
+
+When latent variables are integrated out by an estimate, the run that made the estimate can also supply a draw of them, for almost nothing. This move makes that draw. It changes nothing else in the chain.
+
+**Kind.** A move of its own, placed after the moves on the parameters.
+
+**Syntax.** `sample_path(x, path = ancestral)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `path` | `ancestral` or `backward` | `ancestral` | for a particle filter: trace a particle's ancestors, or choose the states again going back in time |
+
+**What it can draw from.**
+
+| The model has | The draw |
+|---|---|
+| `factor f = pf(inner, ..., path = x)` | a path of the filter |
+| `factor f = enkf(inner, ..., path = x)` | a path of the ensemble smoother, which is approximate |
+| `factor f = forward(inner, path = x)`, or `integrate x with forward` | an exact path of a state with finitely many values |
+| `integrate u with is(..., keep = true)` or `smc(..., keep = true)` | one of the kept points |
+| `integrate u with laplace()` | a draw from the approximation |
+| `integrate z with enumeration` | an exact draw of the allocations |
+
+**Refuses.** `integrate` with `is` or `smc` without `keep = true`. A factor that keeps no run. A variable that another factor also reads, since the draw comes from one factor alone.
+
+**Example.**
+
+```
+model {
+  a ~ unif(0, 1)
+  factor f = pf(inner, particles = 100, path = x)
+}
+
+algorithm pmmh {
+  move a_step = metropolis(unif_rw(a, 0.3))
+  move x_step = sample_path(x, path = backward)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** Keeping every run costs memory and a little time. If you do not need the latent variables, leave `path = x` out.
+
+### `pimh`: propose a whole new run {#pimh}
+
+Runs the particle filter, or the importance or SMC sampler of `integrate`, afresh at the current parameters, and accepts the new run according to the ratio of the two estimates [@andrieu2010particle]. If accepted, the latent variables are drawn from it.
+
+**Kind.** A move of its own. `x` comes from `pf(inner, ..., path = x)`, or `integrate x` with `is` or `smc` and `keep = true`.
+
+**Syntax.** `pimh(x, path = ancestral)`, with `path` as for `sample_path`
+
+**Refuses.** Factors that keep no run of this kind (`forward`, `enkf`, `laplace`). A path that another factor also reads.
+
+**Example.** `move p = pimh(x, path = backward)`
+
+**Advice.** Useful with the parameters fixed, to find the distribution of the latent variables, or beside moves on the parameters, to refresh a lucky estimate. It is simple to couple, so it suits `unbiased_MCMC`.
+
+### `ffbs`: exact paths of a finite state {#ffbs}
+
+Draws the whole path of a hidden Markov model exactly, given the parameters and the data, by running through the data once forwards and once backwards [@chib1996calculating]. It does what `conditional_smc` does with infinitely many particles.
+
+**Kind.** A move of its own, for a path whose state takes the values $1, \ldots, K$ (section \@ref(finite-state)): `ssm(inner, path = x)`, or statements. The transition must be `categorical(matrix = P)`.
+
+**Syntax.** `ffbs(x)`, or `ffbs([x, v])` for a state of several variables
+
+**Example.**
+
+```
+model {
+  p ~ unif(0, 1)
+  factor latent = ssm(inner, path = x)
+}
+
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  move f = ffbs(x)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** There is another way to the same posterior: sum the state out with `factor lik = forward(inner, path = x)` and draw it afterwards with `sample_path(x)`. The parameters then mix as if there were no path, so prefer it unless you want moves that use the path's own density. A draw costs about $TK^2$ operations in either case.
+
+## Models with a varying number of parameters {#reversible-jump}
+
+The number of components of a model can itself be unknown. Write it as a categorical parameter, and let loops run to it:
+
+```
+model {
+  k ~ categorical([0.2, 0.3, 0.5])
+  for (j in 1:k) mu[j] ~ norm(0, 1)
+  for (j in 1:k) for (i in 1:4) y[i, j] ~ norm(mu[j], 1)
+}
+```
+
+Only `mu[1]` to `mu[k]` are in the model. `mu` is stored with room for the largest `k`, and `initial_values` must give all of it. The rest are left alone by every move, and are `NA` in the results.
+
+**Refuses.** A path that another factor also reads.
+
+### `birth_death`: add or remove a component {#birth-death}
+
+Proposes one component more or one fewer [@green1995reversible]. A new component's parameters are drawn from their own statements.
+
+**Kind.** A move of its own, for a model as above.
+
+**Syntax.** `birth_death(k, [mu, ...])`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `k` | variable | required | the number of components |
+| `[mu, ...]` | list of variables | required | the parameters that each component has |
+| `points` | whole number, 1 or more | 1 | average over this many possible births, which are then accepted more often [@andrieu2021mhaar] |
+| `at` | `random` or `end` | `random` | insert at a random position, or always last. `end` allows entries that depend on the earlier ones |
+| `bridges` | whole number, 0 or more | 0 | move gradually from the old model to the new in this many steps [@karagiannis2013annealed] |
+| `kernel` | the name of a move, or a list | needed with bridges | moves of the algorithm that adjust the parameters at each step; they may not change `k` |
+| `sweeps` | whole number, 1 or more | 1 | how often the kernel runs at each step |
+| `streams` | `fresh` or `shared` | `fresh` | for estimated likelihoods, without bridges: draw new random numbers for the new model, or use the chain's |
+
+**Refuses.** With `at = random`: entries whose statement reads their position or each other. `k` without a `categorical` statement with at least two values. `streams = shared` with bridges. With `at = end` and bridges: a kernel move that uses gradients.
+
+**Example.** With the model above:
+
+```
+for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))
+move bd = birth_death(k, [mu], points = 5)
+```
+
+**Advice.** Births are accepted rarely when the prior of a new component is wide, since a draw from it seldom fits the data. `bridges = 5, kernel = w` lets the new component settle before the decision; `points` is the cheaper remedy. Always include moves that update the parameters within a model.
+
+**See also.** `rj`; the tutorial in section \@ref(tutorial-rj); SMC over models, `sequence = models(...)` (section \@ref(tsmc)).
+
+### `rj`: jumps that you design {#rj}
+
+As `birth_death`, with your own way of making the new parameters from the old, such as splitting a component into two.
+
+**Kind.** A move of its own, with functions written in C++.
+
+**Syntax.** `rj(k, [mu, ...], auxiliary, log_auxiliary, map)`, with the arguments by name
+
+The functions have the same forms as those of `involution`. They see the current parameters, with the proposed number of components as `k_proposed`.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `auxiliary` | required | draws the random numbers that the jump from `k` to `k_proposed` needs, if any |
+| `log_auxiliary` | required | their log density |
+| `map` | required | the parameters after the jump (with room for the largest `k`), and the random numbers that the jump back would need |
+| `log_jacobian` | 0 | the log of the determinant of the map |
+| `check` | 10 | the number of first proposals at which the jump back is checked to undo the jump |
+| `gradient` | none | derivatives of the functions, needed only when kernel moves use gradients: `autodiff`, for functions written as templates; `autodiff(finite_difference)`; or `derivatives(map = f, log_auxiliary = g, log_jacobian = h)` |
+| `points`, `bridges`, `kernel`, `sweeps`, `streams` | as for `birth_death` | as for `birth_death` |
+
+**Refuses.** Functions in R, Python or Julia. A map that fails the check.
+
+**Example.** Adding a last entry from $\mathcal{N}(0, 1)$, or removing the last:
+
+```
+cpp {
+Parameters draw(RandomNumberGenerator &rng, const Parameters &p, const Data &d) {
+  Parameters u;
+  if (p["k_proposed"][0] > p["k"][0]) u["u"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, 0.0, 1.0)));
+  return u;
+}
+double log_q(const Parameters &p, const Data &d) {
+  return (p["k_proposed"][0] > p["k"][0]) ? dnorm(p["u"][0], 0.0, 1.0) : 0.0;
+}
+Parameters jump(const Parameters &p, const Data &d) {
+  Parameters out;
+  arma::mat mu = p["mu"];
+  int k = (int)p["k"][0];
+  if (p["k_proposed"][0] > k) mu(k) = p["u"][0];
+  else out["u"] = arma::mat(1, 1, arma::fill::value(mu(k - 1)));
+  out["mu"] = mu;
+  return out;
+}
+}
+
+algorithm mcmc {
+  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))
+  move m = rj(k, [mu], auxiliary = cpp::draw, log_auxiliary = cpp::log_q, map = cpp::jump)
+  termination = iterations(20000)
+}
+```
+
+**Advice.** As for `involution`, a wrong `log_jacobian` cannot be detected.
+
+## The order of the moves {#mcmc-sweeps}
+
+By default each iteration uses every move once, in the order in which they are written. A pass of a move over elements counts as one move.
+
+| Setting | Meaning |
+|---|---|
+| `sweep = deterministic(m1, m2)` | use every move once, in this order |
+| `weights = [0.1, 0.9]` | use one move at each iteration, chosen at random with these probabilities, in the order in which the moves are written. They need not add up to 1 |
+| `weights = cpp::f` | the same, with the probabilities from a function that returns a `NumericVector` |
+
+Every move must be in the sweep, except one that is named as another move's `kernel`. Such a move, if left out, runs only as that kernel, and then may not have `adapt`.
+
+With random choice, an iteration uses one move instead of all of them, so a chain with $L$ moves needs about $L$ times as many iterations.
+
+## When to stop {#mcmc-termination}
+
+Give every MCMC algorithm a `termination`. Without one, `MCMC` prints a message and makes 100,000 iterations. `unbiased_MCMC` refuses one.
+
+| Setting | Where | Meaning |
+|---|---|---|
+| `termination = iterations(n)` | MCMC, SMC | make `n` iterations; in SMC, `n` for the particles at each step |
+| `termination = adaptive_iterations(c = 0.2, max = 100)` | SMC | choose the number at each step so that a particle stays where it was with probability about `c`, making at most `max` [@south2019sequential] |
+| `termination = converged(gradient = 1e-8, max_iterations = 10000)` | optimisers | stop when the gradient is this small |

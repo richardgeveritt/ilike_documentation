@@ -1,15 +1,32 @@
-# Writing functions {#functions}
+# Functions in C++, R, Python and Julia {#functions}
 
-Parts of a model or algorithm that are not built into ilike are written as functions: a likelihood that cannot be written as model statements, a simulator, a proposal. This chapter describes how to write them in C++ (sections \@ref(C) to \@ref(ilike-cpp-functions)), and in R, Python and Julia (section \@ref(functions-other-languages)).
+Parts of a model or algorithm that are not built into ilike are written as functions: a likelihood that cannot be written as model statements, a simulator, a proposal. This chapter says how to write them. You do not need it if your model can be written with the statements of chapter \@ref(models).
+
+| Section | What it covers |
+|---|---|
+| \@ref(C) | an introduction to C++ functions in an ilike file |
+| \@ref(signatures) | the arguments and return type for every use of a function |
+| \@ref(autodiff) | writing a function so that its gradient is found automatically |
+| \@ref(ilike-cpp-classes) | the classes `Parameters` and `Data` |
+| \@ref(ilike-cpp-functions) | densities, random numbers and other functions that ilike provides in C++ |
+| \@ref(functions-other-languages) | functions in R, Python and Julia |
+| \@ref(bridgestan) | calling a model compiled by BridgeStan |
+
+**Which language?** C++ is much the fastest, and can be used everywhere and in parallel. R, Python and Julia are convenient if you have code already, and cost little if each call does a lot of work. Model statements are turned into C++ by ilike, so they are fast too, and need no functions at all.
 
 ## C++ functions {#C}
 
-ilike inference will be most computationally efficient if the functions are written in C++ (or as model statements, which ilike turns into C++). The interface is designed with the aim that it is possible to use C++ functions for users with a range of different backgrounds: from those who know relatively little C++ (for whom R-like functions are provided to facilitate the process); to those who have an existing C++ code base that they would like to use to, for example, define a simulator-based model.
+You need not know much C++. ilike provides functions that look like those of R, and most functions in a model are a few lines long. If you have C++ code already, you can call it from here.
 
-C++ functions are written in a `cpp { }` section, and used elsewhere in the file as `cpp::name`. Here is a log likelihood, used as a factor:
+C++ functions are written in a `cpp { }` section, and used in the rest of the file as `cpp::name`. Here is a log likelihood, used as a factor:
 
 ```
+data {
+  y = 1.5
+}
+
 model {
+  theta ~ mvnorm([0, 0], [[100, 0], [0, 100]])
   factor lik = cpp::log_likelihood
 }
 
@@ -23,43 +40,57 @@ double log_likelihood(const Parameters &parameters, const Data &data)
 }
 ```
 
-If you are not familiar with C++, I imagine the main thing that looks odd to you here is the "types", i.e. `double`, `Parameters` and `arma::colvec`. C++ is a typed language. In R we might write `x = 1` (or, preferably, `x <- 1`), and then R works out that the `1` that it will store in `x` is a numeric type. This is invisible from the user, until for example you want to use a function that needs to take, say, a data frame, and the variable is stored as a matrix (in which case `as.data.frame(...)` is handy). In C++, these types must be explicitly specified in the code. We would write, for example, `double x = 1.0;` to specify that `x` has the numeric type `double`. Note that C++ also requires a semi-colon at the end of each line.
+Reading it from the top:
 
-There are several points that are worth highlighting about this function:
+- **The name** can be anything you like.
+- **The return type** (`double`, a number) comes before the name, and **the arguments** (`const Parameters &parameters, const Data &data`) after it. Both are fixed by where the function is used, here as a log likelihood. Copy them from section \@ref(signatures), including `const` and `&`. Do not worry if these are new to you. [This tutorial](https://cplusplus.com/doc/tutorial/functions/) explains them.
+- **`Parameters`** is much like a named list in R or a dictionary in Python: `parameters["theta"]` is the value of `theta` (section \@ref(ilike-cpp-classes)).
+- **`arma::colvec`** is a column vector, from the [Armadillo](https://arma.sourceforge.net/docs.html) library, which is always available through `RcppArmadillo` [@eddelbuettel2014rcpparmadillo]. Every variable is stored as a matrix, so a single number is its first element: `data["y"][0]`.
+- **Elements are counted from 0 in C++**, and from 1 in the rest of the file.
+- **`dnorm`** is provided by ilike. It returns the **log** of the density, as all of ilike's C++ densities do. It is like R's `dnorm` with `log = TRUE`.
+- **Every statement ends with `;`.**
 
-* The name of the function can be anything you like.
+It is ordinary C++, compiled with the headers of ilike, `Rcpp`, `RcppArmadillo`, `BH` and `dqrng`.
 
-* It is a standard C++ function: the `cpp` section is copied into a C++ file that is compiled with the headers of ilike and of the packages it uses (`Rcpp`, `RcppArmadillo`, `BH`, `dqrng`).
+**Random numbers.** A function that simulates is given `RandomNumberGenerator &rng`. Use it for every random number, so that a run can be repeated from its seed, and so that parallel runs are correct. Do not use R's or C++'s own generators.
 
-* It has a return type (`double`) and arguments (`const Parameters &parameters, const Data &data`)^[If you are not familiar with C++, and you are not clear about what this means, don't worry about this just yet. This documentation should tell you most of what you need to know to get started. If you want to understand more, [this tutorial](https://cplusplus.com/doc/tutorial/functions/) is a reasonable starting point.] that are fixed by where the function is used: here, as the log density of a likelihood factor. If the function does not have this return type and these arguments (including the `const` and the `&`), compiling the file gives an error that says which signature was expected. The signature for each use is given in section \@ref(signatures).
+**Constants of the file** are read as `parameters["name"]` too (section \@ref(constants)).
 
-* The type `Parameters` is a class defined in the ilike package. It operates in a similar way to an R list, or a python dictionary: `parameters["theta"]` is the value of the parameter `theta`. There are more details about this in section \@ref(ilike-cpp-classes).
+### Infinity and `NaN` {#cpp-infinity}
 
-* `arma::colvec` is a vector type found in the [armadillo](https://arma.sourceforge.net/docs.html) library. Any functions written to be compiled in ilike have access to this library courtesy of the R package `RcppArmadillo` [@eddelbuettel2014rcpparmadillo]. Each variable in a `Parameters` or `Data` object is stored as an armadillo matrix (`arma::mat`), so `parameters["theta"][0]` is its first element.
-
-* The function `dnorm` is a C++ function provided in the ilike package for use in ilike files (or for anyone writing `Rcpp` code). **Important note:** it returns the *log* of the normal density, as do all of ilike's density functions; it behaves like the R function of the same name with `log = TRUE`. More details about these functions can be found in section \@ref(ilike-cpp-functions).
-
-* **Infinity in C++.** C++ has no `Inf`: in a `cpp` section, write `arma::datum::inf` for infinity (and `arma::datum::nan` for `NaN`), from the armadillo library. A log density that is zero at a point returns `-arma::datum::inf`, for example outside the support of a prior written in C++:
-
-  ```
-  double log_prior(const Parameters &parameters)
-  {
-    double sigma = parameters["sigma"][0];
-    if (sigma <= 0.0)
-      return -arma::datum::inf;
-    return dexp(sigma, 1.0);
-  }
-  ```
-
-  (`Inf` itself is fine elsewhere in an ilike file, in model statements and settings; only C++ code needs `arma::datum::inf`. `std::numeric_limits<double>::infinity()` also works, but `arma::datum::inf` is shorter and is what ilike's own functions use.)
-
-  Other factors may be `NaN` where the prior is zero (in the example, a normal likelihood with `sigma < 0`), so the whole target there is `-Inf` plus `NaN`, which is `NaN`. ilike treats a target of `NaN` as a density of zero. MCMC rejects a move there, and a chain started there leaves it. IS and SMC give such points weight zero, and the run warns that the target was `NaN` at some points. The warning is expected in a case like this one. Elsewhere it usually means a function in the model returns `NaN` by mistake. Ensemble Kalman methods (`EnKF`, `IENKI`, `MFDS` and the `enkf` likelihood) cannot do this: their update uses every member's predicted measurement, so a member whose measurement is `NaN` (for example a measurement function that takes the square root of a parameter the prior lets be negative) stops the run with an error naming the member. Move such a parameter on a scale where the function is defined (a transformation, section \@ref(inference-enki)).
-
-### Code shared between functions
-
-A `cpp` section may hold anything that C++ allows, not only the functions that ilike calls: global variables, helper functions, `#include` lines for header-only libraries. For example, a prior mean and standard deviation used by both the log density and the simulator of a prior can be written once:
+C++ has no `Inf`. In a `cpp` section, write `arma::datum::inf` for infinity and `arma::datum::nan` for `NaN`. (`Inf` is fine in the rest of the file.) A log density returns minus infinity where the density is zero, for example outside the support of a prior:
 
 ```
+cpp {
+double log_prior(const Parameters &parameters)
+{
+  double sigma = parameters["sigma"][0];
+  if (sigma <= 0.0)
+    return -arma::datum::inf;
+  return dexp(sigma, 1.0);
+}
+}
+```
+
+Where the prior is zero, other factors may be `NaN`: a normal likelihood with a negative standard deviation, for example. The whole target is then `NaN`, which ilike treats as a density of zero.
+
+| Algorithm | What happens at such a point |
+|---|---|
+| MCMC | a move to it is rejected, and a chain started there leaves it |
+| IS and SMC | it gets weight zero, and the run warns that the target was `NaN` at some points |
+| `EnKF`, `IENKI`, `MFDS`, and a factor `enkf(...)` | if a member's predicted measurement is `NaN`, the run stops, with an error naming the member |
+
+The warning is expected in a case like this one. Elsewhere, it usually means that a function returns `NaN` by mistake. Ensemble Kalman methods have no weights with which to discard a member. If the measurement function is undefined for some values, such as the square root of a negative parameter, move the parameter to a scale on which it is always defined (section \@ref(inference-enki)).
+
+### Sharing code between functions
+
+A `cpp` section may hold anything that C++ allows, not only functions that ilike calls: helper functions, global variables, and `#include` lines for libraries that consist of header files. Files next to the ilike file are found by `#include "file.h"`. Here, the density and the simulator of a prior share its mean and standard deviation:
+
+```
+model {
+  prior p = density(log = cpp::log_prior, simulate = cpp::simulate_prior)
+}
+
 cpp {
 double prior_mean = 0.0;
 double prior_sd = 10.0;
@@ -76,11 +107,544 @@ Parameters simulate_prior(RandomNumberGenerator &rng)
 }
 ```
 
-Values that should change from run to run are better made constants (section \@ref(constants)) and passed to built-in functions, or written as model statements.
+Values that will change from run to run are better as constants of the file. Do not let a function change a global variable: the result would depend on the order in which particles are evaluated, and would be wrong in parallel.
 
-### Calling a model compiled by BridgeStan {#bridgestan}
+## Signatures {#signatures}
 
-A model written in Stan can be translated by `convert_stan_model()` (section \@ref(from-stan)); for a program it cannot translate, a `cpp` section can call the model compiled by [BridgeStan](https://roualdes.github.io/bridgestan/) instead. BridgeStan compiles a Stan program and its C interface into a shared library (`schools_model.so`, from `bridgestan::compile_model("schools.stan")` in R, or `make schools_model.so` in BridgeStan's folder) whose functions give the log density and its gradient on Stan's *unconstrained* scale. A C++ function can load the library when it is first called and use them, with nothing else needed from ilike (and no Stan installation when ilike itself is installed):
+The *signature* of a function is its return type and arguments. These tables give the C++ signature for every use.
+
+| Argument | What it holds |
+|---|---|
+| `parameters` | the parameters; for a proposal, the current point; for a transition, the previous state too |
+| `proposed_parameters` | the proposed point; for a transition, the new state |
+| `proposal_parameters` | the constants of the file that a proposal reads |
+| `data` | the data |
+| `rng` | the random number generator |
+| `variable` | the name of the variable to differentiate with respect to |
+
+**Keep these names.** For some uses there are several forms, and ilike tells them apart by the names of the arguments. **Keep the order** too. `Data` and `Parameters` are the same type in C++, so if two of them are swapped the file still compiles, and the function reads the wrong values.
+
+For most uses ilike checks the signature, and an error says which was expected. For the others, a wrong signature gives an error from the C++ compiler.
+
+### Data, priors and likelihoods
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| data | `data = cpp::f` | `Data f()` |
+| log prior | `prior p = cpp::f`, or `density(log = cpp::f)` | `double f(const Parameters &parameters)` |
+| draw from the prior | `density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng)` |
+| gradient of the log prior | `density(gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters)` |
+| second derivatives of the log prior | `density(second_gradient = cpp::f)` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &parameters)` |
+| log likelihood | `factor l = cpp::f`, or `density(log = cpp::f)` | `double f(const Parameters &parameters, const Data &data)` |
+| its gradient | `density(gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters, const Data &data)` |
+| its second derivatives | `density(second_gradient = cpp::f)` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &parameters, const Data &data)` |
+| its largest value | `density(maximum = cpp::f)` | as the log likelihood |
+| a loss, with its derivatives | `loss(cpp::f, gradient = cpp::g, second_gradient = cpp::h)` | as the log likelihood and its derivatives |
+| one term of a factor | `factor l += cpp::f(i, reads = [...])` | `double f(const Parameters &parameters, const Data &data, int i)`, with one `int` for each index. Indices have their values in the file, from 1 |
+| the largest value of the term | `cpp::f(i, reads = [...], maximum = cpp::g)` | as the term |
+| a deterministic node | `x <- cpp::f(a, b)` | `arma::mat f(const arma::mat &a, const arma::mat &b)`, with one argument for each in the call |
+
+A **gradient** function is called with the name of a variable. It returns the gradient of the log density with respect to that variable, with the variable's dimensions. A **second derivative** function returns a matrix with one row for each element of `variable1` and one column for each element of `variable2`, matrices being taken column by column.
+
+A factor made of several functions puts them in one call: `density(log = cpp::f, gradient = cpp::g)`. See sections \@ref(user-factors), \@ref(losses), \@ref(cpp-terms) and \@ref(deterministic-nodes).
+
+### Simulators
+
+These are for `sbi(...)` (section \@ref(sbi)). Some simulators are given the data as well, because the model has covariates (`covariates = x`) or because each row is simulated from the rows before it.
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| simulator | `simulate = cpp::f` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| given the data | the same | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| one row at a time: draws row `t`, from 1 | the same, or `forecast = cpp::f` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)` |
+| summary statistics | `summaries = cpp::f` | `Data f(const Data &data)` |
+| their Jacobian | `summaries_gradient = cpp::f` | `arma::mat f(const Data &data)`: one row for each summary, one column for each element of the simulated data |
+| summaries differentiated automatically | `summaries = cpp::f` | `template <class T> std::vector<T> f(const std::vector<T> &x)` |
+
+A *generator* is a simulator whose randomness is separate: it computes the data from the parameters and a vector of random noise `u` (section \@ref(reparameterised-simulators)).
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| generator, differentiated automatically | `generator = cpp::f` | `template <class T> std::vector<T> f(const ParametersT<T> &parameters, const arma::colvec &u)` |
+| generator, otherwise | `generator = cpp::f` | `std::vector<double> f(const Parameters &parameters, const arma::colvec &u)`. It may return `arma::colvec` |
+| its Jacobian | `gradient = cpp::f` | `arma::mat f(const std::string &variable, const Parameters &parameters, const arma::colvec &u)`: one row for each value generated, one column for each element of the variable |
+| its noise | `noise = cpp::f` (or `noise = normal(d)`, with no function) | `arma::colvec f(RandomNumberGenerator &rng)` |
+
+Generators have the same two further forms. *Given the data*, all three functions take `const Data &data` as their last argument. *One row at a time*, they take `const Data &data, int t`. With several data variables (`data = [y, z]`), a generator returns them by name, as a `std::map<std::string, std::vector<T>>`.
+
+### Proposals and moves
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| proposal of a move | `metropolis(cpp::f)`, `unadjusted(cpp::f)`, `metropolis_hastings(cpp::f, log = cpp::g)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| its log density | `metropolis_hastings(..., log = cpp::g)` | `double g(const Parameters &proposed_parameters, const Parameters &parameters)` |
+| independent proposal, or importance proposal | `independent_mh(density(simulate = cpp::f, log = cpp::g))`, `proposal = density(simulate = cpp::f, log = cpp::g)` | `Parameters f(RandomNumberGenerator &rng)` |
+| its log density | the same | `double g(const Parameters &proposed_parameters)` |
+
+Each function in this table may also take the constants of the file, the data, or both. They come at the end, **the constants before the data**: `..., const Parameters &proposal_parameters, const Data &data`. For example:
+
+```
+cpp {
+Parameters step(RandomNumberGenerator &rng, const Parameters &parameters,
+                const Parameters &proposal_parameters, const Data &data)
+{
+  double sd = proposal_parameters["sd"][0] / std::sqrt(double(data["y"].n_elem));
+  return Parameters("theta", rnorm(rng, parameters["theta"][0], sd));
+}
+}
+```
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| how often each move is made | `weights = cpp::f` | `NumericVector f()` |
+| adaptation of a proposal of your own | `adapt = cpp::f`, `adapt = averaged(cpp::f)`, `adapt = adam(cpp::f)` | `Parameters f(const Parameters &proposal_parameters, const Parameters &parameters, const Parameters &proposed_parameters, const Parameters &new_parameters, double acceptance_probability)` |
+| `involution` and `rj`: draw the auxiliary variables | `auxiliary = cpp::f` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| their log density | `log_auxiliary = cpp::f` | `double f(const Parameters &parameters, const Data &data)` |
+| the map | `map = cpp::f` | `Parameters f(const Parameters &parameters, const Data &data)` |
+| the log of the determinant of the map's Jacobian | `log_jacobian = cpp::f` | `double f(const Parameters &parameters, const Data &data)` |
+| `rj`: the gradients of the two log densities | `gradient = derivatives(log_auxiliary = cpp::f, log_jacobian = cpp::g, ...)` | `arma::mat f(const std::string &variable, const Parameters &parameters, const Data &data)` |
+| `rj`: the Jacobian of the map | `gradient = derivatives(map = cpp::f, ...)` | `arma::mat f(const std::string &output, const std::string &input, const Parameters &parameters, const Data &data)`: one row for each element of `output`, one column for each element of `input` |
+| `rj` as the transform of a sequence of models: the number of routes | `routes = cpp::f` | `double f(const Parameters &parameters, const Data &data)` |
+| `zig_zag`, `bps` and `boomerang`: a bound on the rate | `bound = user(cpp::f)` | `double f(const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data)`, or the same returning `arma::mat`. With control variates, a last argument `const Parameters &centre` may be added |
+| `langevin`: a proximal map | `prox = user(cpp::f, factors = [...])` | `arma::mat f(const std::string &variable, const arma::mat &y, const arma::mat &lambda, const Parameters &parameters, const Data &data)` |
+| `robbins_monro`: the function whose zero is sought | `h = cpp::f` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| `MFDS`: from the Gaussian scale to the parameters | `transform = cpp::f` | `Parameters f(const Parameters &parameters)` |
+
+What each function must return is in the entries that use it: sections \@ref(user-proposals), \@ref(involution), \@ref(rj), \@ref(pdmp), \@ref(proximal-mala), \@ref(inference-mfds), and chapters \@ref(adaptive-mcmc) and \@ref(optimisers).
+
+### State-space models
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| transition: draw the next state | `transition x = density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| its log density | `density(log = cpp::f)` | `double f(const Parameters &proposed_parameters, const Parameters &parameters)` |
+| its gradient in a parameter | `density(gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &proposed_parameters, const Parameters &parameters)` |
+| its second derivatives | `density(second_gradient = cpp::f)` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters)` |
+| proposal for the next state | `transition_proposal = density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| its log density | `density(log = cpp::f)` | `double f(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)` |
+| look-ahead of an auxiliary particle filter | `lookahead = cpp::f` | `double f(const Parameters &parameters, const Data &data)`, with the data of the next time |
+| mean of a nonlinear Gaussian transition | `transition x = nonlinear_gaussian(function = cpp::f, ...)` | `Parameters f(const Parameters &parameters)` |
+| mean of a nonlinear Gaussian measurement | `factor o = nonlinear_gaussian(function = cpp::f, ...)` | `Data f(const Parameters &parameters)` |
+| matrix or covariance of a Gaussian transition or measurement | `matrix = cpp::f`, `covariance = cpp::f` | `arma::mat f(const Parameters &parameters)` or `arma::mat f()` |
+| transition matrix of a finite state | `categorical(matrix = cpp::f)` | `arma::mat f(const Parameters &parameters)` |
+| `sde`: the linear part and the diffusion | `linear = cpp::f`, `diffusion = cpp::f` | `arma::mat f(const Parameters &parameters)` |
+| `sde`: the nonlinear part | `nonlinear = cpp::f` | `arma::colvec f(const arma::colvec &x, const Parameters &parameters)` |
+| `sde`: the flow of the nonlinear part for a time `h`, and its inverse | `flow = cpp::f`, `inverse_flow = cpp::f` | `arma::colvec f(const arma::colvec &x, double h, const Parameters &parameters)` |
+| `sde`: the log of the determinant of the flow's Jacobian | `log_jacobian = cpp::f` | `double f(const arma::colvec &x, double h, const Parameters &parameters)` |
+| `local_whittle`: a spectrum | `spectrum = cpp::f` | `arma::colvec f(const arma::colvec &omega, const Parameters &parameters)`: the density at each frequency |
+
+In a transition, the functions read the previous state and the parameters from `parameters`. For an `sde` whose state has several variables, `[y, u] ~ sde(...)`, the last three may be lists with one function for each variable, in the order of the state. See chapter \@ref(ssm).
+
+### Likelihoods that cannot be evaluated
+
+| Use | Written as | C++ signature |
+|---|---|---|
+| `bernoulli_factory`: one flip of the coin, `true` for heads | `flip = cpp::f` | `bool f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| the log of its bound | `log_bound = cpp::f` | `double f(const Parameters &parameters, const Data &data)` |
+| `unnormalised`: the log density, up to its constant | `log = cpp::f` | `double f(const arma::mat &field, const Parameters &parameters, const Data &data)` |
+| its statistic | `statistic = cpp::f` | the same |
+| one sweep of a sampler for the field, forwards or in reverse | `simulate = sweeps(cpp::f, m)`, `reverse = cpp::f` | `void f(RandomNumberGenerator &rng, Parameters &parameters, const Data &data)`: it changes the field in `parameters` in place, and fills it from the start if its size is wrong |
+| an exact draw of the field | `simulate = exact(cpp::f)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| a summary of the field, for ABC and synthetic likelihoods | `likelihood = abc(..., summary = cpp::f)`, `likelihood = sl(..., summary = cpp::f)` | `arma::colvec f(const arma::mat &field, const Data &data)` |
+
+See sections \@ref(bernoulli-factory) and \@ref(unnormalised).
+
+## Gradients without deriving them {#autodiff}
+
+Moves that use gradients need the gradient of every factor they use. For model statements, ilike finds it (section \@ref(statement-gradients)). For a function in C++, you can write the gradient yourself, or ask for it:
+
+```
+model {
+  factor lik = density(log = cpp::log_likelihood, gradient = autodiff)
+}
+```
+
+For an exact gradient, write the log density as a *template*: a function in which the type of number is left open, as `T`.
+
+```
+cpp {
+template <class T>
+T log_likelihood(const ParametersT<T> &parameters, const Data &data)
+{
+  auto beta = parameters["beta"];
+  T sigma = parameters["sigma"][0];
+  const arma::mat &x = data["x"];
+  const arma::mat &y = data["y"];
+  T total = 0.0;
+  for (arma::uword i = 0; i < y.n_elem; ++i)
+    total += dnorm(y[i], beta[0] + beta[1] * x[i], sigma);
+  return total;
+}
+}
+```
+
+ilike calls it with ordinary numbers for the value, and with numbers that carry their derivatives for the gradient. The rules are:
+
+- Everything that depends on the parameters has type `T` (or `auto`). Storing it in a `double` or an `arma::colvec` loses the derivative, and does not compile.
+- Read elements of a parameter with `[i]`, `(i)` or `(i, j)`. The size is in `n_elem`, `n_rows` and `n_cols`. Data are ordinary matrices.
+- Armadillo's operations, such as matrix products, do not work on `T`. Write loops.
+- Comparisons such as `if (sigma <= 0.0)` work. To turn a parameter into a plain number, for an index say, use `value_of(...)`, which has no derivative.
+
+| Available on `T` | |
+|---|---|
+| arithmetic | `+`, `-`, `*`, `/`, `+=`, `-=`, `*=`, `/=` |
+| functions | `exp`, `log`, `sqrt`, `pow`, `log1p`, `expm1`, `abs`, `fabs`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, `atan`, `lgamma`, `digamma` |
+| log densities | `dnorm`, `dlnorm`, `dexp`, `dgamma`, `dpois`, `dunif`, each at one number |
+
+| `gradient =` | How | Notes |
+|---|---|---|
+| `autodiff` | for a template, exact. For any other function, by finite differences | for a template, chooses `forward` for variables with fewer than 10 elements, and `reverse` otherwise |
+| `autodiff(forward)` | exact, one evaluation for each element | a template is needed |
+| `autodiff(reverse)` | exact, one evaluation and one pass back through it, however many elements | a template is needed |
+| `autodiff(finite_difference)` | approximate, two evaluations for each element | any function, in any language |
+
+`second_gradient` takes the same values, with two differences: plain `autodiff` needs a template, and `autodiff(finite_difference)` takes differences of the factor's gradient, which must be given in C++ or found by `gradient = autodiff` from a C++ function. A transition does not take `second_gradient = autodiff(finite_difference)`.
+
+An approximate gradient only makes a move with an accept step slightly less efficient. The answer remains exact. An unadjusted move has no such protection, and refuses one.
+
+Other functions can be templates too:
+
+| Function | As a template |
+|---|---|
+| log prior | `template <class T> T f(const ParametersT<T> &parameters)` |
+| log density of a transition | `template <class T> T f(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters)` |
+| matrix or covariance of a Gaussian model | `template <class T> MatrixT<T> f(const ParametersT<T> &parameters)`. `MatrixT<T> m(2, 2)` makes a matrix of zeros, whose elements are `m(i, j)` |
+| mean of a nonlinear Gaussian model, or the map of `rj` | `template <class T> ValuesT<T> f(const ParametersT<T> &parameters)`, with `const Data &data` added for `rj`. `ValuesT<T>` holds a `std::vector<T>` for each variable, by name: `out["x"] = {a, b};` |
+
+**Advice.** Whichever way a gradient is found, check it once with `check_gradient`.
+
+## `Parameters` and `Data` {#ilike-cpp-classes}
+
+These two classes carry values between ilike and your functions. They are the same class under two names, so everything here holds for both. Each element has a name (a string) and a value, which is a matrix (`arma::mat`). A vector is a matrix with one column.
+
+| To | Write |
+|---|---|
+| make an empty object | `Parameters p;` |
+| make one with a single number | `Parameters p("theta", 1.5);` |
+| make one with a vector or matrix | `Parameters p("theta", m);` |
+| set or add a variable | `p["x"] = v;` |
+| read a number | `double a = p["theta"][0];` |
+| read a vector, copying it | `arma::colvec x = p["x"];` |
+| read a matrix without copying | `const arma::mat &X = data["X"];` |
+| read a value of a type of your own (declared `any`) | `boost::any_cast<Tree>(p("tree"))` for a type `Tree`, with round brackets |
+| join several variables into one vector | `p.get_colvec(std::vector<std::string>{"mu", "sigma"})` |
+| copy, sharing the values | `Parameters q = p;` |
+| copy the values as well | `Parameters q = p.deep_copy();` |
+| combine two objects | `Parameters r = p.merge(q);` |
+| print | `Rcpp::Rcout << p;` |
+
+For example:
+
+```
+arma::colvec a_vector(2);
+a_vector[0] = 1.0;
+a_vector[1] = 4.0;
+
+Parameters parameters;
+parameters["x"] = a_vector;            // store it
+arma::colvec x = parameters["x"];      // and read it back
+```
+
+**Reading without copying.** `arma::colvec x = data["x"]` makes a copy. For a large data set that is read many times, use a constant reference, `const arma::mat &X = data["X"];`. It can be read but not changed.
+
+**A name that is not there** stops the run with a message, unless it is a constant of the file that has a value. This is for the objects that ilike gives you, which are `const`. In an object that you made yourself, reading a missing name adds an empty matrix under that name.
+
+**`merge`.** `p.merge(q)` has everything in `p`, and those variables of `q` whose names are not in `p`. If both have `x`, the result has the `x` of `p`.
+
+**Copies share their values.** This is the one trap. `Parameters q = p;` is cheap, because both objects then hold the same matrices. So writing into `q` changes `p` as well, even when `p` was received as `const Parameters &`:
+
+```
+Parameters q = parameters;
+q["theta"][0] = 1.0;                   // WRONG: this changes parameters too
+
+Parameters q = parameters.deep_copy();
+q["theta"][0] = 1.0;                   // right: q has matrices of its own
+```
+
+In a log density or a simulator, the first form silently changes the parameters of the particle. The run gives wrong answers with no error. Use `deep_copy()` before changing or replacing a variable. The same is true of the results of `merge()` and `duplicate()`, and of matrices reached through iterators (`vector_begin()`). Adding a variable that the original does not have is safe.
+
+The full list of functions is in the file `parameters.h`, in the folder `system.file("include", package = "ilike")`.
+
+## C++ functions provided by ilike {#ilike-cpp-functions}
+
+These can be used in any `cpp` section. Their arguments are like those of the R functions of the same name, where there is one.
+
+- **Densities return logs.**
+- **Simulators take `rng` first.** Use these and not the functions of the same name in Rcpp, which draw from R's generator.
+- Parameters are doubles, `x` is a double unless the table says otherwise, and `n` is a whole number (`size_t`).
+- In a density, an invalid parameter, such as a negative standard deviation, gives `NaN`. A point outside the support gives minus infinity.
+
+Functions of any other library made of header files can be used too. Those of Boost are always available, through the R package `BH` [@BH].
+
+### Distributions of one variable
+
+Where a cell gives two forms, the second draws `n` values.
+
+| Distribution | Draw | Log density |
+|---|---|---|
+| uniform on $(0, 1)$ | `runif(rng)`, `multiple_runif(rng, n)` | `dunif(x)` |
+| uniform on (`lower`, `upper`) | `runif(rng, lower, upper)`, `multiple_runif(rng, n, lower, upper)` | `dunif(x, lower, upper)` |
+| standard normal | `rnorm(rng)`, `rnorm(rng, n)` | `dnorm(x)` |
+| normal | `rnorm(rng, mean, sd)`, `rnorm(rng, n, mean, sd)` | `dnorm(x, mean, sd)` |
+| standard normal between limits | `rtnorm(rng, min, max)`, `rtnorm(rng, n, min, max)` | `dtnorm(x, min, max)` |
+| normal between limits | `rtnorm(rng, mean, sd, min, max)`, `rtnorm(rng, n, mean, sd, min, max)` | `dtnorm(x, mean, sd, min, max)` |
+| log-normal | `rlnorm(rng, meanlog, sdlog)`, `rlnorm(rng, n, meanlog, sdlog)` | `dlnorm(x, meanlog, sdlog)` |
+| exponential | `rexp(rng, rate)`, `rexp(rng, n, rate)` | `dexp(x, rate)` |
+| exponential, starting at `min` | `rtranslatedexp(rng, rate, min)`, `rtranslatedexp(rng, n, rate, min)` | `dtranslatedexp(x, rate, min)` |
+| gamma | `rgamma(rng, shape, rate)`, `rgamma(rng, n, shape, rate)` | `dgamma(x, shape, rate)` |
+| Poisson | `rpois(rng, rate)`, `rpois(rng, n, rate)` | `dpois(x, rate)` |
+| discrete, with given probabilities | `rdis(rng, probabilities)`, `multiple_rdis(rng, n, probabilities)` | |
+
+**What the drawing functions return.** One value is a `double` (`int` for `rpois`, `size_t` for `rdis`). `n` values are a column vector, except from `multiple_runif`, which gives a row vector (`arma::rowvec`), and `multiple_rdis`, which gives an `arma::uvec`.
+
+**`rdis`** draws a whole number from 0 to one less than the length of `probabilities`, a vector that need not sum to 1.
+
+**Limits far into a tail.** `rtnorm` draws by rejection [@robert1995simulation]. With one limit it is fast, however far the limit is from the mean. With two, it is slow when they are many standard deviations apart, because few of the values that it tries are kept.
+
+**Several values at once:**
+
+| Function | Arguments | Returns |
+|---|---|---|
+| `dnorm(x, mean, sd)` | `x` a vector; `mean` and `sd` each a number or a vector | a vector: the log density of each element |
+| `dtnorm(x, mean, sd, min, max)` | `x` a vector, the rest numbers | a vector: the log density of each element |
+| `dunif(x, lower, upper)` | three matrices of the same size | one number: the sum of the log densities |
+| `runif(rng, lower, upper)` | `lower` and `upper` matrices of the same size | a matrix: each element between its own limits |
+| `rnorm(rng, dimensions)`, `rnorm(rng, dimensions, mean, sd)` | `dimensions` a `std::pair<size_t, size_t>`: rows and columns | a matrix of draws |
+| `rtnorm(rng, dimensions, min, max)`, `rtnorm(rng, dimensions, mean, sd, min, max)` | as above | a matrix of draws from a normal between limits: the standard one, or that with the given mean and standard deviation |
+
+For the log density of a whole vector of independent values, add them: `arma::sum(dnorm(y, mu, sd))`.
+
+**Probabilities:**
+
+| Function | Returns |
+|---|---|
+| `pnorm(x, mean, sd)` | the probability that a normal variable is at most `x` (not its log) |
+| `plnorm(x, meanlog, sdlog)` | the same for a log-normal variable |
+| `log_normal_mass(a, b)` | the log of the probability that a standard normal is between `a` and `b`, accurate far into the tails |
+
+### Multivariate normal distributions
+
+Here `x`, `mu`, `min` and `max` are vectors (`arma::colvec`), and `Sigma` is a covariance matrix.
+
+| Function | Returns |
+|---|---|
+| `rmvnorm(rng, mu, Sigma)` | one draw, a vector |
+| `rmvnorm(rng, n, mu, Sigma)` | `n` draws, the **columns** of a matrix |
+| `dmvnorm(x, mu, Sigma)` | the log density |
+| `rtmvnorm(rng, mu, Sigma, min, max)` | one draw between limits, by rejection: draws until one is inside, so slow if few are |
+| `rtmvnorm(rng, n, mu, Sigma, min, max)` | `n` such draws, the columns of a matrix |
+| `rmvlnorm(rng, mulog, Sigmalog)` | one draw of a vector whose log is normal, with mean `mulog` and covariance `Sigmalog` |
+| `dmvlnorm(x, mulog, Sigmalog)` | its log density |
+| `dmvlnorm_using_precomp(x, mulog, inv_Sigmalog, log_det)` | the same, from the inverse of the covariance and the log of its determinant |
+| `dmvnorm_estimated_params(x, mean, covariance, n)` | the log of an unbiased estimate of a normal density, when the mean and covariance are estimates from `n` points [@ghurye1969unbiased]. `n` must be more than the length of `x` plus 3 |
+
+**The same covariance many times.** Factorising a covariance is the slow part. If you use one covariance for many draws or densities, do it once and use these:
+
+| Function | Uses |
+|---|---|
+| `dmvnorm_using_precomp(x, mu, inv_Sigma, log_det)` | the inverse of `Sigma`, and the log of its determinant |
+| `rmvnorm_using_chol(rng, mu, chol)` | `chol = arma::chol(Sigma)`, the upper triangular factor |
+| `rmvnorm_using_lower_chol(rng, mu, lower_chol, s)` | `lower_chol = arma::chol(Sigma, "lower")`. The covariance is `s * s * Sigma` |
+| `rtmvnorm_using_chol(rng, mu, chol, min, max)` | the upper factor |
+| `rmvlnorm_using_chol(rng, mulog, chollog)`, `rmvlnorm_using_lower_chol(rng, mulog, lower_chollog, s)` | the same for the log-normal |
+| `chol2inv(chol)` | gives the inverse of `Sigma` from its upper factor |
+| `chol2logdet(chol)` | gives the log of the determinant of `Sigma` from its factor |
+
+```
+arma::mat R = arma::chol(Sigma);
+double log_density = dmvnorm_using_precomp(x, mu, chol2inv(R), chol2logdet(R));
+```
+
+### Other functions
+
+| Function | Arguments | Returns |
+|---|---|---|
+| `log_sum_exp(log_weights)` | a vector | $\log \sum_i \exp(w_i)$, computed without overflow |
+| `mean_wt(x, wt)` | `x` a matrix with a point in each row; `wt` a vector of weights that sum to 1 | the weighted mean, a row vector |
+| `cov_wt(x, wt)` | the same | the weighted covariance, divided by $1 - \sum_i w_i^2$ so that it is unbiased |
+| `stratified_resample(log_weights, u)` | the log weights, which need not be normalised, and as many uniform random numbers | the indices chosen by stratified resampling, from 0, a `std::vector<size_t>` |
+| `scaled_euclidean_distance(x, y, s)` | three vectors | the Euclidean distance between `x` and `y`, each element divided by that of `s` |
+| `scaled_Lp_distance(x, y, s, p)` | the same, and `p` (which may be infinite) | the $L^p$ distance |
+| `hz(x)` | a matrix with a point in each row | the p-value of the Henze-Zirkler test that the points are multivariate normal, translated from the R package `MVN` [@MVN] |
+
+## Functions in R, Python and Julia {#functions-other-languages}
+
+Functions in these languages are written in an `r { }`, `py { }` or `jl { }` section, or in a file of their own that is imported (`import "helpers.py" as helpers`). They are used as `r::f`, `py::f`, `jl::f`, or `helpers::f`.
+
+```
+data {
+  x = r::c(1.3, 0.2, 0.9)
+}
+
+model {
+  prior p = density(log = r::dnorm(theta, 0, 10, log = TRUE),
+                    simulate = r::list(theta = rnorm(1, 0, 10)))
+  factor lik = r::log_likelihood(theta, x)
+}
+
+r {
+log_likelihood = function(theta, x) sum(dnorm(x, theta, 1, log = TRUE))
+}
+```
+
+**Speed.** They are all called through R: Python by the package `reticulate`, and Julia by `JuliaCall`. A likelihood that is cheap in C++ will be much slower. A simulator that takes a long time for each call may hardly be affected. Python and Julia cost more for each call than R, because the values are converted each time.
+
+**No parallel runs.** A file with any such function, even one that only reads the data, cannot be run with `parallel = TRUE`: the run stops with a message.
+
+**Where they can be used:**
+
+| Can be in any language | Must be in C++ |
+|---|---|
+| data | terms of a factor, and deterministic nodes |
+| priors, likelihoods and losses, with their gradients and second derivatives | `unnormalised` and `bernoulli_factory` |
+| simulators, summaries, generators, noise and Jacobians, for `sbi` | `involution` and `rj` |
+| proposals, and their log densities | adaptation, `robbins_monro`, bounds and proximal maps |
+| transitions, transition proposals and look-aheads | the gradients of a transition |
+| the functions, matrices and covariances of Gaussian models | the transition matrix of a finite state, the functions of an `sde`, and the spectrum of `local_whittle` |
+| `weights` | `transform` for `MFDS` |
+
+### How a function is called {#calling-other-languages}
+
+**With arguments**, `r::f(theta, x)`: the function is called with what you write.
+
+| Written | Passed |
+|---|---|
+| `theta` | the parameter; or the data variable or constant, if that is what the name is |
+| `data$y`, `parameters$theta`, `proposed_parameters$theta` | that variable |
+| `parameters`, `data`, `proposed_parameters`, `proposal_parameters` | the whole object, as a named list in R (a dictionary in Python, a `Dict` in Julia) |
+| `variable`, `variable1`, `variable2` | the names of the variables, for a gradient or second derivatives |
+| `3L` | a whole number |
+| a call, such as `rnorm(1, 0, 10)` in the example above | the value of that call, made in R |
+
+Write whole numbers for Python and Julia with an `L`, as in `py::f(100L)`. They may otherwise receive 100 as a decimal number. Constants used in a call must have values when the file is compiled (section \@ref(constants)).
+
+**Without arguments**, `r::f`: the function is called with everything its use provides.
+
+| Use | Called as |
+|---|---|
+| data; draw from a prior, or from an independent or importance proposal; `weights` | `f()` |
+| log prior | `f(parameters)` |
+| its gradient, its second derivatives | `f(variable, parameters)`, `f(variable1, variable2, parameters)` |
+| log likelihood, loss, look-ahead | `f(parameters, data)` |
+| its gradient, its second derivatives | `f(variable, parameters, data)`, `f(variable1, variable2, parameters, data)` |
+| simulator | `f(parameters)` |
+| simulator given the data, or one row at a time | `f(parameters, data)`, `f(parameters, data, t)` |
+| summaries, and their Jacobian | `f(data)` |
+| generator | `f(parameters, u)`, then `data`, then `t`, if it takes them |
+| Jacobian of a generator | `f(variable, parameters, u)`, then `data`, then `t` |
+| noise of a generator | `f(seed)`, then `data`, then `t` |
+| proposal of a move; draw from a transition | `f(parameters)` |
+| its log density | `f(proposed_parameters, parameters)` |
+| log density of an independent or importance proposal | `f(proposed_parameters)` |
+| transition proposal, and its log density | `f(parameters, data)`, `f(proposed_parameters, parameters, data)` |
+| function, matrix or covariance of a Gaussian model | `f(parameters)` |
+
+For simulators and generators that take the data or `t`, write the arguments out, for example `simulate = r::f(parameters, data, t)`. That is how ilike knows which form it is.
+
+**What to return.** A log density is one number. A function that simulates (a prior, a proposal, a simulator) returns its variables by name: a named list in R, a dictionary in Python, a `Dict` in Julia. A function for one data variable, `y = r::f()`, returns a vector or matrix. One for all of them, `data = r::f()`, returns a named list.
+
+**Random numbers.** R functions draw from R's own generator, which `MCMC`, `IS` and the SMC functions set from the run's seed. Python and Julia functions draw from their own, which ilike does not set. The function for a generator's noise is different: it receives `seed`, a whole number taken from the run's random numbers, and must use it: `set.seed(seed)` in R, or `numpy.random.default_rng(seed)` in Python.
+
+**R's names.** In a call to R, names may contain `.` as usual, and `$` takes a member of the result: `r::read.csv("y.csv", na.strings = "-")$y`.
+
+**Where the functions go.** They are loaded into R's global environment. A function of yours replaces any object there with the same name.
+
+### R packages
+
+Load the packages that your functions use in the `r` section, for example `library(mvtnorm)`, and list them in `compile()` too:
+
+```{r,eval=FALSE}
+recipe = compile("myfile.ilike", external_packages = c("mvtnorm", "gk"))
+```
+
+### Python
+
+`reticulate` must be able to find a Python with the modules that your functions import. Its [documentation](https://rstudio.github.io/reticulate/articles/versions.html) says how to choose one. For example, with this file `helpers.py`:
+
+```python
+from scipy.stats import norm
+
+def my_log_llhd(parameters, data):
+  return sum(norm.logpdf(data["y"], parameters["mu"], 1.0))
+
+def my_rnorm(n):
+  return norm.rvs(size = n)
+```
+
+the ilike file is
+
+```
+import "helpers.py" as helpers
+
+data {
+  y = helpers::my_rnorm(100L)
+}
+
+model {
+  mu ~ norm(0, 10)
+  factor lik = helpers::my_log_llhd(parameters, data)
+}
+```
+
+**Gradients from jax.** The Python library `jax` can find the gradient of a Python function. In the Python file:
+
+```python
+import numpy
+import jax.numpy as jnp
+from jax.scipy.stats import norm
+from jax import grad, jit
+
+def log_llhd_core(mu, y):
+  return jnp.sum(norm.logpdf(y, mu, 1.0))
+
+def my_log_llhd(parameters, data):
+  return float(log_llhd_core(parameters["mu"], data["y"]))
+
+def my_grad_log_llhd(variable, parameters, data):
+  return numpy.array(jit(grad(log_llhd_core, argnums = 0))(parameters["mu"], data["y"]))
+```
+
+and in the ilike file:
+
+```
+model {
+  mu ~ norm(0, 10)
+  factor lik = density(log = helpers::my_log_llhd(parameters, data),
+                       gradient = helpers::my_grad_log_llhd(variable, parameters, data))
+}
+```
+
+### Julia
+
+Give `compile()` the folder that holds the Julia program, and the Julia packages that your functions use:
+
+```{r,eval=FALSE}
+recipe = compile("myfile.ilike",
+                 julia_bin_dir = "/path/to/julia/bin",
+                 julia_required_libraries = c("Distributions"))
+```
+
+For example, with a log-normal prior:
+
+```
+model {
+  prior p = jl::my_dlnorm(tau, 1, 1)
+}
+
+jl {
+function my_dlnorm(tau, m, s)
+  logpdf(LogNormal(log(m) - s^2/2, s), tau)
+end
+}
+```
+
+**Advice.** Write each function in the long form, with `function` at the start of its line: ilike finds the functions by that word, so the short form `f(x) = ...` is not seen. Packages are loaded from `julia_required_libraries`, not from `using` lines. Each call to Julia is slower still than one to Python, so use it when a call does a lot of work.
+
+## Calling a model compiled by BridgeStan {#bridgestan}
+
+This section is for one special case, and shows how a `cpp` section can use a library that is already compiled.
+
+`convert_stan_model()` translates most Stan programs into ilike's language (section \@ref(from-stan)). For one that it cannot translate, a C++ function can call the model as compiled by [BridgeStan](https://roualdes.github.io/bridgestan/). BridgeStan turns a Stan program into a shared library, `schools_model.so`, whose functions give the log density and its gradient on Stan's *unconstrained* scale. Make it with `bridgestan::compile_model("schools.stan")` in R, or `make schools_model.so` in BridgeStan's folder. ilike itself needs no Stan installation.
 
 ```
 model {
@@ -171,910 +735,13 @@ arma::mat stan_gradient(const std::string &variable, const Parameters &parameter
 }
 ```
 
-Some points about this:
-
-* The parameter `theta` is the vector of Stan's unconstrained parameters, in the order BridgeStan gives them (its length is `bs_param_unc_num`, eight schools' 10). The chain is stored on that scale; BridgeStan's `param_constrain` (in its R package, `model$param_constrain(theta)`) turns each stored point into the model's parameters.
-* Stan's log density holds the whole model (priors and likelihood), so it is written here as one factor, a prior written by the user with a log density and a gradient (the signatures of section \@ref(signatures)), and run by MCMC from initial values: `MCMC(compile("schools.ilike"), initial_values = list(list(theta = rep(0, 10))))`. Algorithms that simulate from the prior (importance sampling, SMC) need a prior that ilike can simulate from, so they need the model split into a prior and a likelihood, which a Stan program does not give.
-* `propto = false` keeps the normalising constants of Stan's distributions, but a Stan program may still have an improper prior or leave other constants out, so an evidence computed from it is only as meaningful as the program's density.
-* BridgeStan allocates the error messages it returns (`error`); a long-running program should free them with its `bs_free_error_msg`.
-* `dlopen` and `dlsym` are those of macOS and Linux; on Windows the same is done with `LoadLibrary` and `GetProcAddress` (from `<windows.h>`).
-* Use the function with `parallel = FALSE` unless BridgeStan's documentation for your version says that one model may be evaluated from several threads at once.
-
-### Signatures {#signatures}
-
-The signature of a C++ function depends on its use. In the table, `parameters` holds the parameters (or the current point, for a proposal), `proposed_parameters` a proposed point, `data` the data, and `rng` the random number generator, which must be used for all random numbers so that runs are reproducible from their seed.
-
-| Use | Written as | C++ signature |
-|---|---|---|
-| data | `data = cpp::f` | `Data f()` |
-| log prior | `prior p = cpp::f`, `density(log = cpp::f)` | `double f(const Parameters &parameters)` |
-| prior simulation | `density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng)` |
-| gradient of the log prior | `density(gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters)` |
-| second derivatives of the log prior | `density(second_gradient = cpp::f)` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &parameters)` |
-| log likelihood | `factor l = cpp::f`, `density(log = cpp::f)` | `double f(const Parameters &parameters, const Data &data)` |
-| gradient of the log likelihood | `density(gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters, const Data &data)` |
-| second derivatives of the log likelihood | `density(second_gradient = cpp::f)` | `arma::mat f(const std::string &variable1, const std::string &variable2, const Parameters &parameters, const Data &data)` |
-| a scoring rule's generator, one observation at noise $u$ | `sbi(…, generator = cpp::f)` | `template <class T> std::vector<T> f(const ParametersT<T> &parameters, const arma::colvec &u)`, or (with `gradient = cpp::g`) `std::vector<double> f(const Parameters &parameters, const arma::colvec &u)` |
-| the generator's Jacobian at $u$ | `sbi(…, gradient = cpp::f)` | `arma::mat f(const std::string &variable, const Parameters &parameters, const arma::colvec &u)` |
-| with covariates (`sbi(…, covariates = x)`): the generator, its Jacobian and its noise, given the data | `sbi(…, generator = cpp::f, gradient = cpp::g, noise = cpp::d)` | `template <class T> std::vector<T> f(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data)`; `arma::mat g(const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data)`; `arma::colvec d(RandomNumberGenerator &rng, const Data &data)` |
-| summaries differentiated automatically | `sbi(…, summaries = cpp::f)` | `template <class T> std::vector<T> f(const std::vector<T> &x)` |
-| the summaries' Jacobian at a simulation | `sbi(…, summaries_gradient = cpp::f)` | `arma::mat f(const Data &data)` |
-| simulator | `sbi(…, simulate = cpp::f)` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters)` |
-| simulator given the data (with covariates) | `sbi(…, simulate = cpp::f, covariates = x)` | `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
-| summary statistics | `sbi(…, summaries = cpp::f)` | `Data f(const Data &data)` |
-| Metropolis, MH or unadjusted proposal | `metropolis(cpp::f)`, `metropolis_hastings(cpp::f, …)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
-| log density of an MH proposal | `metropolis_hastings(…, log = cpp::f)` | `double f(const Parameters &proposed_parameters, const Parameters &parameters)` |
-| independent MH or importance proposal | `density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng)` |
-| its log density | `density(log = cpp::f)` | `double f(const Parameters &proposed_parameters)` |
-| transition simulation | `transition x = density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
-| transition log density | `density(log = cpp::f)` | `double f(const Parameters &proposed_parameters, const Parameters &parameters)` |
-| transition proposal simulation | `transition_proposal = density(simulate = cpp::f)` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
-| transition proposal log density | `density(log = cpp::f)` | `double f(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)` |
-| function of a nonlinear Gaussian data model | `nonlinear_gaussian(function = cpp::f, …)` | `Data f(const Parameters &parameters)` |
-| function of a nonlinear Gaussian transition | `transition x = nonlinear_gaussian(function = cpp::f, …)` | `Parameters f(const Parameters &parameters)` |
-| matrix or covariance of a Gaussian model | `matrix = cpp::f`, `covariance = cpp::f` | `arma::mat f(const Parameters &parameters)` or `arma::mat f()` |
-| MCMC weights | `weights = cpp::f` | `NumericVector f()` |
-| adaptation of a proposal | `adapt = cpp::f` | `Parameters f(const Parameters &proposal_parameters, const Parameters &parameters, const Parameters &proposed_parameters, const Parameters &new_parameters, double acceptance_probability)` |
-
-A gradient function is called with the name of a variable, and returns the gradient of the log density with respect to that variable, with the variable's dimensions.
-
-## C++ classes {#ilike-cpp-classes}
-
-The ilike package contains one class `RandomNumberGenerator` used for generating random numbers, and two classes, `Parameters` and `Data`, which are used to pass parameters and data to and from the ilike inference engine. `RandomNumberGenerator` is a random number generator found in the `dqrng` R package [@dqrng], renamed in an attempt make it look less intimidating to the casual C++ user. For the remainder of the section, we focus on describing the `Parameters` class (`Data` has the same functionality). 
-
-The `Parameters` class can be thought of as being similar to an R list or python dictionary, where each element is indexed by a `std::string` key, and each element has the type `arma::mat` (a matrix, from the armadillo library). Full documentation for this class can be found in the [`Parameters` file](html/parameters_8h.html) in the [ilike cpp documentation](html/index.html). The file itself can be found in the package `inst/include` directory. Here we describe the most commonly used functions.
-
-### Constructors
-
-```{Rcpp,eval=FALSE}
-Parameters();
-```
-
-This constructs an empty Parameters object.
-
-
-```{Rcpp,eval=FALSE}
-Parameters(const std::string &variable_in,
-           double value_in);
-```
-
-This constructs a Parameters object with the given `double` stored in a $1\times 1$ dimensional `arma::mat` matrix, indexed by the key given by the `std::string`.
-
-```{Rcpp,eval=FALSE}
-Parameters(const std::string &variable_in,
-           const arma::mat &value_in);
-```
-
-This constructs a Parameters object with the given `arma::mat` stored in the Parameters object with index by the key given by the `std::string`. An `arma::colvec` can also be supplied as an argument to this function, with the armadillo library dealing with the conversion between the types.
-
-### Element access
-
-```{Rcpp,eval=FALSE}
-arma::mat& operator[](const std::string &variable);
-arma::mat operator[](const std::string &variable) const;
-```
-
-These functions allow: (a) the assignment to an existing `Parameters` object of a new `arma::mat`, indexed by the key given by the `std::string`; and (b) accessing in a `Parameters`object the `arma::mat`, indexed by the key given by the `std::string`.
-
-For example, to store a column vector with the key `"x"`:
-
-```{Rcpp,eval=FALSE}
-arma::colvec a_vector(2);
-a_vector[0] = 1.0;
-a_vector[1] = 4.0;
-Parameters parameters;
-parameters["x"] = a_vector;
-```
-
-Then, to subsequently access the vector in the `parameters` object:
-
-```{Rcpp,eval=FALSE}
-arma::colvec x = parameters["x"];
-```
-
-This copies the vector. To use a variable without copying it, which matters when a function is called many times with a large variable (typically a large data set in a `Data` object), bind it to a constant reference instead (the reference can only be read; to change values, copy as above):
-
-```{Rcpp,eval=FALSE}
-const arma::mat &X = data["X"];
-```
-
-### Copying
-
-```{Rcpp,eval=FALSE}
-Parameters(const Parameters &another);
-Parameters& operator=(const Parameters &another);
-```
-
-These functions allow a parameters object to be copied, using a copy constructor and an `operator=` respectively. Examples of each follow:
-
-```{Rcpp,eval=FALSE}
-// using a copy constructor to copy the object "parameters", which was defined in the previous code chunk
-Parameters copied_parameters(parameters);
-
-// using operator= to copy "parameters"
-Parameters another_copied_parameters = parameters;
-```
-
-**Copies share their variables.** A copy made this way is cheap because it does not copy the matrices: the copy and the original hold the same ones. So writing into a variable of the copy (`copied_parameters["theta"](0) = 1.0;`) also changes the original, even when the original was received as `const Parameters &`. The same holds for the result of `merge` (below), for `duplicate()`, and for the matrices reached through the iterators (`vector_begin()`, …). In a log density or simulator this silently changes the particle's parameters and makes the run wrong, with no error. To change values, make a copy with matrices of its own first:
-
-```{Rcpp,eval=FALSE}
-// a copy with its own matrices: changing it leaves "parameters" alone
-Parameters changed = parameters.deep_copy();
-changed["theta"](0) = 1.0;
-```
-
-Replacing a variable with a new matrix through `[]` is a write too, so it needs a deep copy in the same way; adding a variable that the original does not have is safe. The results of `pow(parameters, k)` and `scale * parameters` have matrices of their own.
-
-### Combining
-
-```{Rcpp,eval=FALSE}
-Parameters merge(const Parameters &another) const;
-```
-
-This function combines two `Parameters` objects into one. Each element in the object taken as an argument is inserted only if its key is not equivalent to the key of any other element already in the container. For example:
-
-```{Rcpp,eval=FALSE}
-// make more vectors to store in a Parameters object
-arma::colvec b_vector(1);
-b_vector[0] = 5.0;
-
-arma::colvec c_vector(1);
-c_vector[0] = 12.0;
-
-// make another Parameters object that we will merge with the one we made above.
-Parameters more_parameters;
-more_parameters["x"] = b_vector;
-more_parameters["y"] = c_vector;
-
-// perform the merge
-// both parameters and more_parameters have the key "x",
-// so the "x" element from parameters,
-// and the "y" element from more_parameters are found in the result
-Parameters yet_more_parameters = parameters.merge(more_parameters);
-```
-
-### Printing
-
-```{Rcpp,eval=FALSE}
-std::ostream& operator<<(std::ostream& os, const Parameters &p);
-```
-
-This function prints a `Parameters` object to an output stream. For example, to print to console:
-
-```{Rcpp,eval=FALSE}
-std::cout << parameters;
-```
-
-## C++ functions provided by ilike {#ilike-cpp-functions}
-
-Functions from any C++ library may be used in the `cpp` sections of an ilike file, provided the functions being used are found in header files only. The `boost` library is particularly easy to use in this setting, since most of the `boost` header files are available directly through ilike's depdendece on the `BH` R package [@BH].
-
-ilike itself contains a number of C++ functions that might be useful. Most of these provide methods for simulating points from, or evaluating the density of. various commonly used distributions. The arguments taken bv these functions are chosen to be, where possible, roughly consistent with the corresponding functions in R. All functions involving the simulation of random points require a `RandomNumberGenerator` as their first argument (most provide an interface to the corresponding functions in `boost`). The use of a `RandomNumberGenerator` distinguishes these functions from [those found in Rcpp](https://teuder.github.io/rcpp4everyone_en/220_dpqr_functions.html). Use of the ilike functions is recommended in ilike files, to ensure correct handling of the random number streams in the ilike inference engine.
-
-Casual C++ users may not be familiar with the type `size_t`: this can be thought of as a non-negative integer.
-
-### hz test
-
----
-
-```{Rcpp,eval=FALSE}
-double hz(const arma::mat &data_in)
-```
-
-Implements Henze-Zirkler’s test for multivariate normality: a translation into C++ of the code found in the [MVN R package](https://CRAN.R-project.org/package=MVN) [@MVN].
-
-### log-sum-exp
-
----
-
-```{Rcpp,eval=FALSE}
-double log_sum_exp(const arma::colvec &log_weights)
-```
-
-This function implements the [LogSumExp trick](https://en.wikipedia.org/wiki/LogSumExp) on the inputted vector.
-
-### Weighted mean and covariance
-
----
-
-```{Rcpp,eval=FALSE}
-arma::rowvec mean_wt(const arma::mat &x,
-                     const arma::colvec &wt);
-arma::mat cov_wt(const arma::mat &x,
-                 const arma::colvec &wt);
-```
-
-The functions compute the weighted (using weight `wt`) mean and covariance of the data found in the rows of `x`. The vector `wt` needs to be normalised.
-
-### Discrete distribution
-
----
-
-```{Rcpp,eval=FALSE}
-size_t rdis(RandomNumberGenerator &rng,
-            const arma::colvec &probabilities);
-```
-
-Generates a random number from the discrete distribution taking values $[0,n)$, with probabilities given by the vector `probabilities`, and `n` being taken to be the length of this vector. The vector `probabilities` need not be normalised.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::uvec multiple_rdis(RandomNumberGenerator &rng,
-                         size_t n,
-                         const arma::colvec &probabilities);
-```
-
-Generates `n` random numbers from the discrete distribution taking values $[0,n)$, with probabilities given by the vector `probabilities`, and `n` being taken to be the length of this vector. The vector `probabilities` need not be normalised.
-
-### Exponential distribution
-
----
-
-```{Rcpp,eval=FALSE}
-double rexp(RandomNumberGenerator &rng,
-            double rate);
-```
-
-Generates a random number from the exponential distribution with rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rexp(RandomNumberGenerator &rng,
-                  size_t n,
-                  double rate);
-```
-
-Generates `n` random numbers from the exponential distribution with rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dexp(double x,
-            double rate);
-```
-
-Evaluates the log of the exponential density with rate `rate` at the point `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-double rtranslatedexp(RandomNumberGenerator &rng,
-                      double rate,
-                      double min);
-```
-
-Generates a random number from the translated (by `min`) exponential distribution with rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rtranslatedexp(RandomNumberGenerator &rng,
-                            size_t n,
-                            double rate,
-                            double min);
-```
-
-Generates `n` random numbers from the translated (by `min`) exponential distribution with rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dtranslatedexp(double x,
-                      double rate,
-                      double min);
-```
-
-Evaluates the log of the translated exponential (by `min`) density with rate `rate` at the point `x`.
-
-### Gamma distribution
-
----
-
-```{Rcpp,eval=FALSE}
-double rgamma(RandomNumberGenerator &rng,
-              double shape,
-              double rate);
-```
-
-Generates a random number from the gamma distribution with shape `shape` and rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rgamma(RandomNumberGenerator &rng,
-                    size_t n,
-                    double shape,
-                    double rate);
----
-```  
-
-Generates `n` random numbers from the gamma distribution with shape `shape` and rate `rate`.
-
-```{Rcpp,eval=FALSE}
-double dgamma(double x,
-              double shape,
-              double rate);
-```
-
-Evaluates the log of the gamma density with shape `shape` and rate `rate` at the point `x`.
-
-### Log-normal and multivariate log-normal distribution
-
----
-
-```{Rcpp,eval=FALSE}
-double rlnorm(RandomNumberGenerator &rng,
-              double meanlog,
-              double sdlog)
-{
-  boost::random::lognormal_distribution<double> my_gamma(meanlog, sdlog);
-  return my_gamma(rng);
-}
-```
-
-Generates a random number from the log-normal distribution with mean of the log of the variable `meanlog` and standard deviation of the log of the variable `sdlog`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rlnorm(RandomNumberGenerator &rng,
-                    size_t n,
-                    double meanlog,
-                    double sdlog);
-```
-
-Generates `n` random numbers from the log-normal distribution with mean of the log of the variable `meanlog` and standard deviation of the log of the variable `sdlog`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dlnorm(double x,
-              double meanlog,
-              double sdlog)
-{
-  if (sdlog<0)
-  {
-    return NAN;
-  }
-  if (sdlog==0)
-  {
-    if (x==meanlog)
-      return arma::datum::inf;
-    else
-      return -arma::datum::inf;
-  }
-  return - log(x) - log(sdlog) - 0.5*log(2.0*M_PI) - 0.5*pow((log(x)-meanlog)/sdlog,2.0);
-}
-```
-
-Evaluates the log of the log-normal density with mean of the log of the variable `meanlog` and standard deviation of the log of the variable `sdlog` at the point `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rmvlnorm(RandomNumberGenerator &rng,
-                             const arma::colvec &mulog,
-                             const arma::mat &Sigmalog);
-```
-
-Generates a random number from the multivariate log-normal distribution with mean of the log of the variable `meanlog` and covariance of the log of the variable `Sigmalog`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dmvlnorm(const arma::colvec &x,
-                       const arma::colvec &mulog,
-                       const arma::mat &Sigmalog)
-double dmvlnorm_using_precomp(const arma::colvec &x,
-                                     const arma::colvec &mulog,
-                                     const arma::mat &inv_Sigmalog,
-                                     double log_det)
-```
-
-Evaluates the log of the multivariate log-normal density with mean of the log of the variable `meanlog` and covariance of the log of the variable `Sigmalog` at the point `x`. The latter function does not require the covariance as an argument: instead it takes the inverse of the covariance `inv_Sigma` and the log of the determinant of the covariance (`log_det`). This is designed for cases where the density needs to be evaluated at a number of points using the same covariance; using this function avoids performing the most expensive parts of the computation more than once.
-
-### Normal/Gaussian and multivariate normal/Gaussian distribution
-
----
-
-```{Rcpp,eval=FALSE}
-double rnorm(RandomNumberGenerator &rng);
-```
-
-Generates a random number from the standard normal distribution.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rnorm(RandomNumberGenerator &rng,
-                size_t n);
-```
-
-Generates `n` random numbers from the standard normal distribution.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rnorm(RandomNumberGenerator &rng,
-                std::pair<size_t,size_t> dimensions);
-```
-
-Generates a matrix (of dimension given by `dimensions`) of random numbers from the standard normal distribution.
-
----
-
-```{Rcpp,eval=FALSE}
-double dnorm(double x);
-```
-
-Evaluates the log of the standard normal density at the point `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-double rnorm(RandomNumberGenerator &rng,
-             double mean,
-             double sd);
-```
-
-Generates a random number from the normal distribution with mean `mean` and standard deviation `sd`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rnorm(RandomNumberGenerator &rng,
-                size_t n,
-                double mean,
-                double sd);
-```
-
-Generates `n` random numbers from the normal distribution with mean `mean` and standard deviation `sd`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rnorm(RandomNumberGenerator &rng,
-                       std::pair<size_t,size_t> dimensions,
-                       double mean,
-                       double sd);
-```
-
-Generates a matrix (of dimension given by `dimensions`) of random numbers from the normal distribution with mean `mean` and standard deviation `sd`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dnorm(double x,
-             double mean,
-             double sd);
-```
-
-Evaluates the log of the normal density with mean `mean` and standard deviation `sd` at the point `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec dnorm(const arma::colvec &x,
-                   double mean,
-                   double sd);
-arma::colvec dnorm(const arma::colvec &x,
-                   const arma::colvec &mean,
-                   double sd);
-arma::colvec dnorm(const arma::colvec &x,
-                   double mean,
-                   const arma::colvec &sd);
-arma::colvec dnorm(const arma::colvec &x,
-                   const arma::colvec &mean,
-                   const arma::colvec &sd);
-```
-
-Evaluates the log of the normal density with mean `mean` and standard deviation `sd` at the vector of points `x`, returning a vector. If `mean` and/or `sd` are a `double`, the same mean/sd is used for all dimensions; if a vector the corresponding entry in that vector is used for each dimension.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rmvnorm(RandomNumberGenerator &rng,
-                     const arma::colvec &mu,
-                     const arma::mat &Sigma);
-```
-
-Generates a random vector from the multivariate normal distribution with mean `mu` and covariance `Sigma`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rmvnorm(RandomNumberGenerator &rng,
-                  size_t n,
-                  const arma::colvec &mu,
-                  const arma::mat &Sigma);
-```
-
-Generates `n` random vectors from the multivariate normal distribution with mean `mu` and covariance `Sigma`, stored in a $d\times n$ matrix, where $d$ is the dimension of the multivariate Gaussian (determined by the size of the inputted mean and covariance).
-
----
-
-```{Rcpp,eval=FALSE}
-double dmvnorm(const arma::colvec &x,
-               const arma::colvec &mu,
-               const arma::mat &Sigma);
-double dmvnorm_using_precomp(const arma::colvec &x,
-                             const arma::colvec &mu,
-                             const arma::mat &inv_Sigma,
-                             double log_det);
-```
-
-Evaluates the log of the multivariate normal density with mean `mu` and covariance `Sigma` at the vector `x`. The latter function does not require the covariance as an argument: instead it takes the inverse of the covariance `inv_Sigma` and the log of the determinant of the covariance (`log_det`). This is designed for cases where the density needs to be evaluated at a number of points using the same covariance; using this function avoids performing the most expensive parts of the computation more than once.
-
-### Truncated normal/Gaussian and trucated multivariate normal/Gaussian distributions
-
----
-
-```{Rcpp,eval=FALSE}
-double rtnorm(RandomNumberGenerator &rng,
-              double min,
-              double max);
-```
-
-Generates a random number from the standard truncated normal distribution, with bounds given by `min` and `max` (using the technique from @robert1995simulation).
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rtnorm(RandomNumberGenerator &rng,
-                 size_t n,
-                 double min,
-                 double max);
-```
-
-Generates `n` random numbers from the standard truncated normal distribution, with bounds given by `min` and `max` (using the technique from @robert1995simulation).
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rtnorm(RandomNumberGenerator &rng,
-                 std::pair<size_t,size_t> dimensions,
-                 double min,
-                 double max);
-```
-
-Generates a matrix (of dimension given by `dimensions`) of random numbers from the standard truncated normal distribution, with bounds given by `min` and `max` (using the technique from @robert1995simulation).
-
----
-
-```{Rcpp,eval=FALSE}
-double dtnorm(double x,
-              double min,
-              double max);
-```
-
-Evaluates the log of the standard truncated normal density, with bounds given by `min` and `max`, at the point `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-double rtnorm(RandomNumberGenerator &rng,
-              double mean,
-              double sd,
-              double min,
-              double max);
-```
-
-Generates a random number from the truncated normal distribution with mean `mean` and standard deviation `sd`, with bounds given by `min` and `max`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rtnorm(RandomNumberGenerator &rng,
-                 size_t n,
-                 double mean,
-                 double sd,
-                 double min,
-                 double max);
-```
-
-Generates `n` random numbers from the truncated normal distribution with mean `mean` and standard deviation `sd`, with bounds given by `min` and `max`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rtnorm(RandomNumberGenerator &rng,
-                 std::pair<size_t,size_t> dimensions,
-                 double mean,
-                 double sd,
-                 double min,
-                 double max);
-```
-
-Generates a matrix (of dimension given by `dimensions`) of random numbers from the truncated normal distribution with mean `mean` and standard deviation `sd`, with bounds given by `min` and `max`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dtnorm(double x,
-              double mean,
-              double sd,
-              double min,
-              double max);
-```
-
-Evaluates the log of the truncated normal density with mean `mean` and standard deviation `sd`, with bounds given by `min` and `max`, at the point `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec dtnorm(const arma::colvec &x,
-                    double mean,
-                    double sd,
-                    double min,
-                    double max);
-```
-
-Evaluates the log of the truncated normal density with mean `mean` and standard deviation `sd`, with bounds given by `min` and `max`, at the vector of points `x`, returning a vector.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rtmvnorm(RandomNumberGenerator &rng,
-                      const arma::colvec &mu,
-                      const arma::mat &Sigma,
-                      const arma::colvec &min,
-                      const arma::colvec &max);
-```
-
-Generates a random vector from the truncated multivariate normal distribution with mean `mu` and covariance `Sigma`, with bounds given by `min` and `max`. A simple rejection sampler is used for the implementation.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat rtmvnorm(RandomNumberGenerator &rng,
-                   size_t n,
-                   const arma::colvec &mu,
-                   const arma::mat &Sigma,
-                   const arma::colvec &min,
-                   const arma::colvec &max);
-```
-
-Generates `n` random vectors from the truncated multivariate normal distribution with mean `mu` and covariance `Sigma`, with bounds given by `min` and `max`, stored in a $d\times n$ matrix, where $d$ is the dimension of the multivariate Gaussian (determined by the size of the inputted mean and covariance).
-
-### Poisson distribution
-
----
-
-```{Rcpp,eval=FALSE}
-int rpois(RandomNumberGenerator &rng,
-          double rate);
-```
-
-Generates a random number from the Poisson distribution with rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::colvec rpois(RandomNumberGenerator &rng,
-                   size_t n,
-                   double rate);
-```
-
-Generates `n` random numbers from the Poisson distribution with rate `rate`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dpois(double x,
-             double rate);
-```
-
-Evaluates the log of the Poisson mass function with rate `rate` at the point `x`.
-
-### Uniform distribution (continuous)
-
----
-
-```{Rcpp,eval=FALSE}
-double runif(RandomNumberGenerator &rng);
-```
-
-Generates a random number from the uniform distribution between 0 and 1.
-
----
-
-```{Rcpp,eval=FALSE}
-double runif(RandomNumberGenerator &rng,
-             double lower,
-             double upper);
-```
-
-Generates a random number from the uniform distribution between `lower` and `upper`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::mat runif(RandomNumberGenerator &rng,
-                const arma::mat &lower,
-                const arma::mat &upper);
-```
-
-Generates a matrix of random numbers, where the $(i,j)$th element is drawn from the uniform distribution between the $(i,j)$th element of `lower` and the $(i,j)$th element of `upper`.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::rowvec multiple_runif(RandomNumberGenerator &rng,
-                            size_t n);
-```
-
-Generates `n` random numbers from the uniform distribution between 0 and 1, and stores them in a row vector.
-
----
-
-```{Rcpp,eval=FALSE}
-arma::rowvec multiple_runif(RandomNumberGenerator &rng,
-                            size_t n,
-                            double lower,
-                            double upper);
-```
-
-Generates `n` random numbers from the uniform distribution between `lower` and `upper`, and stores them in a row vector.
-
----
-
-```{Rcpp,eval=FALSE}
-double dunif(double x);
-```
-
-Evaluates the log of the uniform density between 0 and 1 at `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dunif(double x,
-             double lower,
-             double upper);
-```
-
-Evaluates the log of the uniform density between `lower` and `upper` at `x`.
-
----
-
-```{Rcpp,eval=FALSE}
-double dunif(const arma::mat &x,
-             const arma::mat &lower,
-             const arma::mat &upper);
-```
-
-For the $(i,j)$th element of `x`, evaluate the log of the uniform density between the $(i,j)$th element of `lower` and the $(i,j)$th element of `upper`, then take the sum of the result (i.e. the product of independent uniform densities).
-
-## Functions in R, Python and Julia {#functions-other-languages}
-
-Functions written in R, Python or Julia can be used wherever a C++ function can. They are written in an <code>r { }</code>, `py { }` or `jl { }` section, or in a separate file imported with its language taken from its extension (`import "helpers.py" as helpers`), and used as `r::f`, `py::f`, `jl::f` (or `helpers::f`).
-
-They are called through R: R functions directly, Python functions through the `reticulate` package, and Julia functions through the `JuliaCall` package. So they are slower than C++ functions, by an amount that depends on how much work each call does: an exact likelihood that is cheap to evaluate in C++ will be much slower, while an ABC simulator that takes a long time per call may hardly be affected. Python and Julia have a larger overhead than R, since each call converts the data between R and the other language. Recipes that use functions in these languages cannot be run in parallel.
-
-### Calling a function
-
-There are two ways of using a function in another language.
-
-**Without arguments**: `r::f`. The function is called with the objects of its use, in their simplest form. A log prior is called as `f(parameters)`, a log likelihood as `f(parameters, data)`, the log density of an MH proposal as `f(proposed_parameters, parameters)`, and a function simulating the prior, or giving the data, as `f()`. The objects are R lists (dictionaries in Python, `Dict`s in Julia) of the variables: `parameters$theta` in R, `parameters["theta"]` in Python.
-
-**With arguments**: `r::f(arguments)`. The function is called with the arguments written in the call, which are written with ilike's names:
-
-- a bare name is a parameter (`theta`), unless it is a data variable or a constant, in which case its value is passed;
-- `data$y`, `parameters$theta` and `proposed_parameters$theta` are written as in R;
-- `parameters`, `data`, `proposed_parameters`, `proposal_parameters`, `variable`, `variable1` and `variable2` are the objects of the use, as in the table of section \@ref(signatures);
-- calls inside the arguments are calls in R: `r::dnorm(theta, 0, 10, log = TRUE)` evaluates `dnorm` in R; `r::list(theta = rnorm(1, 0, 10))` builds a list;
-- `3L` is an integer, as in R. Integers passed to Python and Julia functions must be written in this way (`py::my_rnorm(100L)`), since a Python or Julia function may treat `100` as a floating-point number.
-
-For example:
-
-```
-data {
-  x = r::c(1.3, 0.2, 0.9)
-}
-
-model {
-  prior p = density(log = r::dnorm(theta, 0, 10, log = TRUE),
-                    simulate = r::list(theta = rnorm(1, 0, 10)))
-  factor lik = r::log_likelihood(theta, x)
-}
-
-r {
-log_likelihood = function(theta, x) sum(dnorm(x, theta, 1, log = TRUE))
-}
-```
-
-A function that simulates (a prior, a proposal, a simulator) returns a named list of variables (a dictionary in Python, a `Dict` in Julia). Data given by a function in another language is either one variable (`y = r::f()`, where `f` returns a vector or matrix) or several (`data = r::f()`, where `f` returns a named list). In calls to R, names may contain `.` as in R (`r::read.csv("y.csv")$y`, `r::mean(y, na.rm = TRUE)`), and `$` after a call takes a member of its result.
-
-Constants used in the arguments of such calls must have values when the file is compiled: a default in the constants section, or a value given to `compile(constants = list(…))`.
-
-### R packages
-
-If the R functions use other R packages, load the packages in the `r` section (e.g. `library(mvtnorm)`), and also list them in the `external_packages` argument of `compile`:
-
 ```{r,eval=FALSE}
-recipe = compile("myfile.ilike", external_packages = c("mvtnorm", "gk"))
+MCMC(compile("schools.ilike"), initial_values = list(list(theta = rep(0, 10))))
 ```
 
-### Python
-
-Python functions are run through `reticulate`, which must be able to find a Python installation with the modules that the functions use (see the [reticulate documentation](https://rstudio.github.io/reticulate/articles/versions.html)). For example, with the file `helpers.py`:
-
-```{python,eval=FALSE}
-from scipy.stats import norm
-
-def my_log_llhd(parameters, data):
-  return sum(norm.logpdf(data["y"], parameters["mu"], 1.0))
-
-def my_rnorm(n):
-  return norm.rvs(size = n)
-```
-
-the ilike file
-
-```
-import "helpers.py" as helpers
-
-data {
-  y = helpers::my_rnorm(100L)
-}
-
-model {
-  mu ~ norm(0, 10)
-  factor lik = helpers::my_log_llhd(parameters, data)
-}
-```
-
-uses `my_rnorm` for the data and `my_log_llhd` for the likelihood.
-
-The `jax` library can be used to calculate gradients of Python functions. In the Python file:
-
-```{python,eval=FALSE}
-import numpy
-import jax.numpy as jnp
-from jax.scipy.stats import norm
-from jax import grad, jit
-
-def log_llhd_core(mu, y):
-  return jnp.sum(norm.logpdf(y, mu, 1.0))
-
-def my_log_llhd(parameters, data):
-  return float(log_llhd_core(parameters["mu"], data["y"]))
-
-def my_grad_log_llhd(variable, parameters, data):
-  return numpy.array(jit(grad(log_llhd_core, argnums = 0))(parameters["mu"], data["y"]))
-```
-
-and in the ilike file:
-
-```
-factor lik = density(log = helpers::my_log_llhd(parameters, data),
-                     gradient = helpers::my_grad_log_llhd(variable, parameters, data))
-```
-
-### Julia
-
-Julia functions are run through `JuliaCall`. The folder containing the Julia binary must be given when compiling, and the Julia packages that the functions use listed:
-
-```{r,eval=FALSE}
-recipe = compile("myfile.ilike",
-                 julia_bin_dir = "/path/to/julia/bin",
-                 julia_required_libraries = c("Distributions"))
-```
-
-For example, with a log-normal prior written in Julia:
-
-```
-model {
-  prior p = jl::my_dlnorm(tau, 1, 1)
-}
-
-jl {
-using Distributions
-function my_dlnorm(tau, m, s)
-  logpdf(LogNormal(log(m) - s^2/2, s), tau)
-end
-}
-```
-
-Calling Julia functions has an even larger overhead than calling Python functions, so they are best used only when necessary.
+- **The parameter `theta`** is the vector of Stan's unconstrained parameters, in BridgeStan's order. Its length is given by `bs_param_unc_num`, and is 10 for the eight schools model. The chain is stored on that scale. BridgeStan's `param_constrain` (in its R package, `model$param_constrain(theta)`) turns each point into the model's own parameters.
+- **Only for algorithms that need no draws from the prior.** Stan's log density holds the priors and the likelihood together, so it is written here as one prior with a gradient, and run by MCMC from initial values. Importance sampling and SMC need a prior that can be simulated.
+- **The evidence** means only as much as the program's density does. `propto = false` keeps the constants of Stan's distributions, but a program may have an improper prior or leave other constants out.
+- **Memory.** BridgeStan allocates the messages it returns in `error`. A long-running program should free them with `bs_free_error_msg`.
+- **Windows.** `dlopen` and `dlsym` are for macOS and Linux. On Windows, use `LoadLibrary` and `GetProcAddress`, from `<windows.h>`.
+- **Parallel runs.** Use `parallel = FALSE`, unless BridgeStan's documentation says that one model may be evaluated from several threads at once.

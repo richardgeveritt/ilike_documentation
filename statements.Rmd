@@ -1,0 +1,617 @@
+# Model statements {#models}
+
+A model is written in the `model` section of an ilike file, as a list of statements. This chapter describes the statements: what each form means, the operators and functions that may be used in them, values computed from other values, differential equations, and how ilike turns statements into the factors that algorithms use. Anyone who writes a model needs its first four sections. The distributions are in chapter \@ref(distributions).
+
+| Section | What it covers |
+|---|---|
+| \@ref(factors-and-models) | what a model is: priors, likelihoods and factors |
+| \@ref(model-statements) | the forms of statement, names and loops |
+| \@ref(statement-expressions) | operators, functions, sums, conditions, vectors and matrices |
+| \@ref(deterministic-nodes) | `<-`: values computed from other values |
+| \@ref(ode) | `ode`: the solution of a differential equation |
+| \@ref(factor-terms) | `factor name += ...`: terms that are not the density of a variable |
+| \@ref(cpp-terms) | terms written in C++ |
+| \@ref(statements-factors) | which factors the statements make, and their names |
+| \@ref(plates) | how to write a model that is quick to evaluate |
+
+## What a model is {#factors-and-models}
+
+A model is a set of **factors**. Their product defines the joint distribution of the parameters and the data, up to a constant. ilike does not check that the product makes sense as a distribution: that is up to you.
+
+- A **prior** factor does not involve observed data. The distribution of one parameter given another is a prior factor too.
+- A **likelihood** factor involves observed data, which are given in the `data` section (section \@ref(data)).
+
+In the hierarchical model
+
+$$p(\phi)\, f(\theta \mid \phi)\, g(y \mid \theta)$$
+
+with $y$ observed, $p(\phi)$ and $f(\theta \mid \phi)$ are priors and $g(y \mid \theta)$ is a likelihood. Algorithms treat the two differently. ilike can simulate from a prior, to start a chain or to propose points in importance sampling. In SMC with annealing, the likelihood is raised to a power and the prior is not.
+
+There are several ways to write a factor, and one model can mix them.
+
+| Way | Example | See |
+|---|---|---|
+| model statements, close to the way a model is written on paper | `y[i] ~ norm(mu, sigma)` | this chapter |
+| a function that you write in C++, R, Python or Julia | `factor lik = cpp::log_lik` | section \@ref(user-factors) |
+| a Gaussian model given by matrices | `factor y = linear_gaussian(...)` | section \@ref(gaussian-data-models) |
+| a simulator, for approximate Bayesian computation or synthetic likelihood | `factor sim = sbi(...)` | section \@ref(sbi) |
+| an algorithm run on another model, such as a particle filter | `factor lik = pf(inner)` | section \@ref(algorithmic-likelihood) |
+
+## The forms of statement {#model-statements}
+
+This is a complete file for the eight schools model [@gelman2013bayesian]. It shows the main forms.
+
+```
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  s = [15, 10, 16, 11, 9, 11, 10, 18]
+}
+
+constants {
+  int J = 8
+}
+
+model {
+  mu ~ norm(0, 10)
+  tau ~ lnorm(1, 1)
+  for (j in 1:J) {
+    theta[j] ~ norm(mu, tau)
+    y[j] ~ norm(theta[j], s[j])
+  }
+}
+
+algorithm mcmc {
+  move m_mu = metropolis(norm_rw(mu, 3))
+  move m_tau = metropolis(norm_rw(tau, 1))
+  for (j in 1:J) move m_theta = metropolis(norm_rw(theta[j], 5))
+  termination = iterations(10000)
+}
+```
+
+These are the forms described in this chapter. The last column says whether a statement may be inside a loop.
+
+| Form | Meaning | In a loop |
+|---|---|---|
+| `x ~ distribution(arguments)` | `x` has this distribution. `x` may be a parameter or data | yes |
+| `for (i in a:b) statement` | the statement, for each value of `i`. For several statements, `for (i in a:b) { ... }` | yes |
+| `m <- expression` | `m` is computed from other values (section \@ref(deterministic-nodes)) | yes |
+| `[u, v] <- ode(...)` | `u` and `v` are the solution of a differential equation (section \@ref(ode)) | one loop at most |
+| `factor name += expression` | add a term to the log of the factor `name` (section \@ref(factor-terms)) | yes |
+
+A range `a:b` goes up. If `b` is less than `a` the loop, or the `sum`, `max` or `min` over it, is empty, as in Stan and BUGS but not as in R. `compile()` gives a message for a range such as `3:1`, and for an element of a vector that has no distribution when later elements have one: a draw from the prior sets such an element to 0, and a move takes its prior as flat.
+
+These forms are also written in the `model` section, never inside a loop, and are described elsewhere.
+
+| Form | Meaning | See |
+|---|---|---|
+| `prior name = ...` | a prior written as a function | \@ref(user-factors) |
+| `factor name = ...` | a likelihood written as a function, a simulator or an algorithm | \@ref(user-factors), \@ref(sbi), \@ref(algorithmic-likelihood) |
+| `surrogate name = ...` | a cheap approximation to a likelihood, not part of the model (below) | \@ref(delayed-acceptance) |
+| `rate name = w` | raise the factor `name` to the power `w`, a learning rate | \@ref(generalised-bayes) |
+| `integrate x with method` | remove `x` from the parameters by integrating over it | \@ref(integrate) |
+| `reparameterise theta = ...` | replace `theta` by its directions in an active subspace | \@ref(active-subspaces) |
+| `[x, v] ~ sde(...)` | a state that follows a stochastic differential equation | \@ref(sde) |
+| `transition x = ...`, `time = ssm(...)` | the parts of a state-space model | \@ref(ssm) |
+
+**Surrogates.** `surrogate s = ...` takes anything that `factor s = ...` could take. It changes neither the posterior nor the evidence. Moves use it to reject poor proposals before the expensive likelihood is evaluated. `surrogate s = ... for lik` says which factor it approximates, so that SMC with annealing raises both to the same power.
+
+### Distribution statements: `~` {#tilde-statements}
+
+What goes on the left depends on the distribution.
+
+| Left side | Meaning | For |
+|---|---|---|
+| `mu` | one number | distributions of a number, such as `norm` |
+| `theta[j]`, `x[i, j]` | an element of a vector or matrix | the same |
+| `beta`, `Sigma` | a whole vector or matrix, with no index | distributions of a vector or matrix, such as `mvnorm` and `lkj` |
+| `x[e, ]` | row `e` of a matrix: the second index is empty | `mvnorm`, `mvt`, `dirichlet` and `multinom` |
+
+Elements are numbered from 1, as in R, and there are at most two indices.
+
+**A vector must be written element by element.** A name with no index stands for one number when the distribution is of a number. With five observations, write
+
+```
+for (i in 1:5) y[i] ~ norm(theta, 1)
+```
+
+`y ~ norm(theta, 1)` is refused, and so is `norm(mu, 1)` when `mu` is a vector.
+
+**Arguments** are given in order, without names. The exceptions are the named options that some distributions have, such as `scale` in `abc_uniform`; their entries say so.
+
+### Names {#statement-names}
+
+ilike decides what a name is by looking in this order:
+
+1. the index of an enclosing loop;
+2. a constant (section \@ref(constants));
+3. a data variable (section \@ref(data));
+4. a value defined by `<-`;
+5. otherwise, a parameter.
+
+In the schools model, `j` is an index, `J` a constant, `y` and `s` are data, and `mu`, `tau` and `theta` are parameters. A misspelt name is therefore read as a new parameter, one with no prior. You may list the parameters in a `parameters` section, and ilike then checks each one's type, size and range against the model (section \@ref(parameters-section)).
+
+A parameter with no `~` statement is still a parameter. Give its prior in another way, with a `prior` statement. In `MCMC`, a parameter with no prior at all is treated as having a flat one: write `x ~ flat()` to say that you mean it (section \@ref(flat)).
+
+**Data and parameters as indices.** An index may read data, as in `alpha[g[i]]`, where `g[i]` is the group of observation `i`. It may also read a discrete parameter, as in `mu[z[i]]`. An index outside the variable stops the run, unless the index depends on a parameter; then the density is 0 at that point.
+
+### Loops {#statement-loops}
+
+`for (i in a:b)` runs over the whole numbers from `a` to `b`. If `b` is less than `a`, the loop has no statements in it. Loops may be nested, with different indices:
+
+```
+for (i in 1:n)
+  for (j in 1:m)
+    y[i, j] ~ norm(mu[j], sigma)
+```
+
+The limits may be numbers, constants, expressions of them, data, or the size of a variable in the data. An expression needs brackets, as in R: `1:(K - 1)`, since `1:K - 1` means `(1:K) - 1`.
+
+| Size | Meaning |
+|---|---|
+| `length(y)` | the number of elements |
+| `nrow(y)` | the number of rows |
+| `ncol(y)` | the number of columns |
+
+These three take the name of a constant, or of data given as values in the file. They are refused for data given by a function, whose size is not known when compiling: give the size as a constant.
+
+**When the size of the data may change.** The same compiled model can sometimes be run on more or fewer observations, for example by `continue_SMC` or `tune_rate`. It depends on how the loop is written.
+
+| Loop | Size of the data |
+|---|---|
+| to `length(y)`, `nrow(y)` or `ncol(y)`, with only data statements, `factor ... +=` terms and `<-` values inside, none of which reads a parameter by the loop's index | read from the data when the model runs, so it may change |
+| to `length(y)`, `nrow(y)` or `ncol(y)`, otherwise | fixed when compiling; data of another size are refused |
+| to a number or a constant, reading the data to their end | fixed; data of another size are refused |
+| to a number or a constant, stopping before the data's end | the loop always reads that part, whatever the size |
+
+So write `for (i in 1:length(y)) y[i] ~ norm(mu, sigma)` for a model that will be continued with more data.
+
+### Discrete parameters {#statement-discrete}
+
+A parameter may have a discrete distribution, as in `for (k in 1:9) z[k] ~ bern(0.3)`. See section \@ref(discrete-parameters) for the distributions and the moves that suit them.
+
+## Expressions {#statement-expressions}
+
+The arguments of distributions, the right sides of `<-` and `+=`, and indices are **expressions**. This section lists what they may contain. Settings elsewhere in the file have simpler expressions (section \@ref(expressions)).
+
+### Operators {#statement-operators}
+
+From the one that is applied first to the one applied last, as in R:
+
+| Operator | Meaning |
+|---|---|
+| `^` | power |
+| `-x` | minus |
+| `a:b` | a range, only in `for` and `sum` |
+| `%*%` | matrix product |
+| `*`, `/` | multiply, divide |
+| `+`, `-` | add, subtract |
+
+Use brackets to change the order. `a * X %*% beta` is `a * (X %*% beta)`, and `-x^2` is `-(x^2)`. Division is never whole-number division: `1 / 2` is 0.5. A line may break after an operator, not before one.
+
+### Functions of numbers {#statement-functions}
+
+| Function | Value |
+|---|---|
+| `exp(x)`, `log(x)`, `sqrt(x)`, `abs(x)` | as in R |
+| `pow(x, a)` | $x^a$, the same as `x^a` |
+| `log1p(x)`, `expm1(x)` | $\log(1 + x)$ and $e^x - 1$, accurate for small $x$ |
+| `inv_logit(x)`, or `ilogit(x)` | $1/(1 + e^{-x})$ |
+| `logit(p)` | $\log\{p/(1 - p)\}$ |
+| `lgamma(x)` | $\log \Gamma(x)$ |
+| `sin(x)`, `cos(x)`, `tanh(x)` | as in R |
+| `min(a, b)`, `max(a, b)` | the smaller or the larger of two numbers |
+| `equals(a, b)` | 1 if $a = b$, otherwise 0 |
+| `step(x)` | 1 if $x \geq 0$, otherwise 0 |
+| `ifelse(condition, a, b)` | `a` if the condition holds, otherwise `b` (section \@ref(statement-ifelse)) |
+| `sum(k in a:b, expression)` | a sum over an index (section \@ref(statement-sum)) |
+| `max(k in a:b, expression)`, `min(k in a:b, expression)` | the largest or smallest term over an index (section \@ref(statement-max)) |
+
+**Refuses.** Any other function. Functions in C++, R, Python or Julia cannot be called within an expression. Instead, write a value computed by C++ (`x <- cpp::f(...)`, section \@ref(deterministic-nodes)), a term in C++ (section \@ref(cpp-terms)), or the whole likelihood as a function (section \@ref(user-factors)).
+
+**Advice.** Write a probability as `bern(inv_logit(eta))` or `binom(n, inv_logit(eta))`, with `inv_logit` directly inside. ilike then works from `eta`, which stays accurate when the probability is very close to 0 or 1.
+
+### `ifelse`: a choice between two values {#statement-ifelse}
+
+```
+ifelse(condition, a, b)
+```
+
+The condition may use `>`, `>=`, `<`, `<=`, `==`, `!=`, `&&` (and), `||` (or), `!` (not) and brackets. A number counts as true unless it is 0. For a Poisson process whose rate changes at an unknown year `k`:
+
+```
+for (i in 1:n) rate[i] <- ifelse(year[i] <= k, early, late)
+```
+
+See `lang_change_point.ilike`, one of the example files (section \@ref(getting-help)).
+
+- These operators are read only in the condition of `ifelse`. Elsewhere, use `step` and `equals`.
+- `ifelse` is for single numbers, not for vectors as in R.
+- Only the chosen value is computed, so the other may be undefined: `ifelse(x > 0, log(x), 0)`.
+- To compare with a negative number, leave a space: `x < -1`. Without it, `<-` is read as an assignment.
+- The gradient is that of the chosen value. If the condition depends on a parameter, the density usually jumps where the condition changes. Gradient-based moves are still correct, but may reject more often there.
+
+### `sum`: a sum over an index {#statement-sum}
+
+```
+sum(k in a:b, expression)
+```
+
+`k` exists only inside the sum, and must not already be the name of a loop's index, of data, of a constant or of a `<-` value. The range may depend on data and on the enclosing loops, but not on parameters.
+
+Sums are useful for models with neighbours. Give the neighbours as data: `nb[i, k]` is the `k`-th neighbour of site `i`, and `nn[i]` is the number of neighbours it has. Fill the rest of each row of `nb` with any value, such as 0. A conditional autoregressive (CAR) model, $x \sim \mathcal{N}(0, \sigma^2(D - \rho W)^{-1})$, with $D$ the diagonal matrix of the numbers of neighbours and $W$ the matrix of 0s and 1s that says which sites are neighbours, is then
+
+```
+for (i in 1:n)
+  factor car += -0.5 / pow(sigma, 2) * (nn[i] * pow(x[i], 2) - rho * x[i] * sum(k in 1:nn[i], x[nb[i, k]]))
+```
+
+This leaves out the normalising constant, which is right only when `rho` and `sigma` are fixed. When they are parameters, add it. Compute the eigenvalues `lambda` of $D^{-1/2} W D^{-1/2}$ once in R, and give them as data:
+
+```
+factor car_constant += 0.5 * sum(k in 1:n, log(nn[k])) + 0.5 * sum(k in 1:n, log(1 - rho * lambda[k])) -
+                       n * log(sigma)
+```
+
+(A term $-\frac{n}{2}\log 2\pi$ is also needed if you want the evidence.) For other models of spatial fields, see section \@ref(structured-priors); for Ising and Potts models, section \@ref(ising).
+
+### `max` and `min`: the largest and smallest term {#statement-max}
+
+```
+max(k in a:b, expression)
+min(k in a:b, expression)
+```
+
+These are written as `sum` is. They are useful for limits that come from many values at once. For example, a level `b` for which every `x[j] + b` stays between 0 and 1 is
+
+```
+b ~ unif(max(j in 1:n, -x[j]), min(j in 1:n, 1 - x[j]))
+```
+
+Their gradient is that of the chosen term (the first, if several are equal), so gradient-based moves can use them. Over an empty range they are `-Inf` and `Inf`.
+
+### Vectors and matrices {#statement-matrices}
+
+These may be used where a vector or a matrix is needed: the arguments of `mvnorm`, `mvt`, `matnorm`, `dirichlet`, `categorical` and similar distributions, and whole `<-` values.
+
+| Write | Meaning |
+|---|---|
+| `beta`, `S` | a whole variable |
+| `x[e, ]` | row `e` of a matrix, used as a vector |
+| `[a, b, c]` | a vector of expressions |
+| `[[a, b], [c, d]]` | a matrix of expressions, row by row |
+| `diag(3)`, `diag([1, 2])` | an identity or a diagonal matrix, of numbers |
+| `A %*% B` | the matrix product. A vector is used as a row or a column, whichever fits; two vectors of the same length give their inner product |
+| `t(A)` | the transpose; `t(v)` of a vector is a row |
+| `solve(A, b)`, `solve(A)` | the solution of $Ax = b$, and the inverse of $A$. `A` must be square |
+| `u + v`, `u - v`, `-u` | element by element, for equal sizes, or with one number |
+| `a * u`, `u / a` | multiply or divide by one number |
+
+A product that gives a single number can be used as a number, which is how a regression is written:
+
+```
+for (i in 1:n) y[i] ~ norm(X[i, ] %*% beta, s)
+```
+
+or, for the whole vector at once, `y ~ mvnorm(m + X %*% beta, S)`. A covariance may be written from a factor, `mvnorm(m, t(L) %*% L)`, or from a precision matrix, `mvnorm(m, solve(P))`.
+
+**Refuses.** `*` between two vectors or matrices, and division by a vector: neither is the matrix product. Sizes that do not match, which are found when the model runs, with a message that gives the place in the file. An index on `t(...)` and other results: give the result a name first (section \@ref(deterministic-nodes)).
+
+**Good to know.**
+
+- Where the matrix in `solve` is singular, the density is 0, so a proposal there is rejected. The same holds for a covariance that depends on parameters and is not positive definite. A fixed covariance that is not positive definite stops the run.
+- Gradients pass through all of these. Second derivatives do not, with a few exceptions (section \@ref(statement-gradients)).
+- `gibbs` is not available for a variable that is read through `%*%`, `t` or `solve`.
+- `t(...)` in an expression is the transpose; `y ~ t(...)` is the Student t distribution; and `t` may still be the name of a loop's index.
+
+## `<-`: values computed from other values {#deterministic-nodes}
+
+`m <- expression` defines a **deterministic node**: a value computed from parameters, data, constants and other nodes, to be used in other statements. It is not a parameter, so no move changes it and it is not in the results. In a regression with an effect for each group:
+
+```
+model {
+  for (k in 1:3) alpha[k] ~ norm(0, 2)
+  b ~ norm(0, 1)
+  sigma ~ lnorm(0, 0.5)
+  for (i in 1:6) {
+    mu[i] <- alpha[g[i]] + b * x[i]
+    y[i] ~ norm(mu[i], sigma)
+  }
+}
+```
+
+**The kinds of node.**
+
+| Write | The value | Read as | Gradient | Second derivatives |
+|---|---|---|---|---|
+| `m <- e` | one number | `m` | yes | yes |
+| `for (i in 1:n) m[i] <- e` | an element for each `i` (or `i` and `j`) | `m[i]`; or whole, as `m`, if the loops run from 1 to numbers or constants | yes | yes for elements, no when read whole |
+| `S <- matrix expression` | a whole vector or matrix | `S`, `S[i, ]` or `S[i, j]` | yes | no |
+| `for (i in 1:n) m[i, ] <- vector expression` | a row for each `i` | `m[i, ]` or `m[i, d]` | yes | no |
+| `x <- cpp::f(a, b)` | a whole vector or matrix, from a C++ function | `x` or `x[i]` | no | no |
+| `z <- ode(...)` | the solution of a differential equation | section \@ref(ode) | yes | yes |
+
+**Refuses.** Two statements that define the same node. A name that is data or a constant. In a loop, indices on the left that are not the loop's own: write `m[i]`, not `m[i + 1]`. A matrix of rows inside two loops.
+
+**Values computed in C++.** `x <- cpp::f(a, b)` calls `arma::mat f(const arma::mat &a, const arma::mat &b)`, written in a `cpp` section. The arguments are variables, data, constants or numbers, read whole, but not other nodes. The statement has no index and is not in a loop.
+
+**Name what is shared.** Suppose that many observations need the same sum or product. If it has a name of its own, it is computed once in each evaluation of the density. Written out in the statement of each observation, it is computed again for every one.
+
+```
+for (k in 1:K) w[k] <- tau * exp(-lambda * k) * z[k]
+g <- X %*% w
+for (i in 1:N) y[i] ~ norm(alpha + g[i], sigma)
+```
+
+The layers of a neural network are written in the same way:
+
+```
+for (n in 1:N) for (j in 1:J) h[n, j] <- tanh(a0[j] + sum(m in 1:M, x[n, m] * a[m, j]))
+for (n in 1:N) y[n] ~ norm(b0 + sum(j in 1:J, h[n, j] * b[j]), s)
+```
+
+**Series.** A node may read its own elements, earlier ones or later ones. For the standard deviations of a GARCH(1, 1) model:
+
+```
+for (t in 1:200) sigma[t] <- ifelse(t == 1, s1, sqrt(a + b * y[t - 1]^2 + c * sigma[t - 1]^2))
+```
+
+An element may read several others, or read them through another node, as the errors and means of a moving average do. The time taken by the density and its gradient is proportional to the length of the series. Two things take longer:
+
+- A move on one element of a variable computes the whole series again.
+- Second derivatives, which `Laplace` uses for example, take time that grows faster than the length. They are not available when each element reads several others and there are more than 20 elements.
+
+For a hidden Markov model, `forward` is simpler and faster (section \@ref(finite-state)).
+
+## `ode`: the solution of a differential equation {#ode}
+
+The solution of an ordinary differential equation $dz/dt = f(t, z)$, from a given state at an initial time. The likelihood is exact, up to the small error of the numerical solution. For a state whose equation has noise, see `sde` (section \@ref(sde)).
+
+**Kind.** A value computed from others, written with `<-` in the model section.
+
+**Syntax.** One of
+
+```
+[u, v] <- ode(drift = [f1, f2], initial = [a1, a2], times = ts, initial_time = 0, time = t)
+z <- ode(drift = [f1, f2], initial = [a1, a2], times = ts)
+for (j in 1:J) [u[j], v[j]] <- ode(...)
+```
+
+All arguments are given by name.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `drift` | list of expressions | required | the rate of change of each element of the state |
+| `initial` | list of expressions | required | the state at the initial time, one expression for each element |
+| `times` | data, a constant or a list of numbers | required | the times at which the solution is wanted, in increasing order (repeats are allowed), none before the initial time |
+| `initial_time` | number, data or a constant | 0 | the time at which the state is `initial` |
+| `time` | a name | none | the name that stands for the time in `drift`, as in `ode(drift = [dose * exp(-k * t) - r * u], ..., time = t)` |
+
+Expressions may read parameters, data, constants and other nodes.
+
+**Reading the solution.** The names mean different things inside and outside `drift`.
+
+| Written as | Inside `drift` | Elsewhere |
+|---|---|---|
+| `[u, v] <- ode(...)` | `u` is the first element of the state now | `u[n]` is the first element at the `n`-th of `times` |
+| `z <- ode(...)` | `z[k]` is element `k` of the state now | `z[n, k]` is element `k` at the `n`-th time |
+| `[u[j], v[j]] <- ode(...)` in a loop over `j` | `u` is the first element for subject `j` | `u[j, n]` is that of subject `j` at the `n`-th time |
+
+**Example.** Yearly counts of a prey $u$ and a predator $v$, with $du/dt = (a - bv)u$ and $dv/dt = (-c + du)v$, unknown numbers at time 0, and log-normal errors:
+
+```
+data {
+  year = [1, 2, 3, 4, 5, 6, 7, 8]
+  hare = [47.2, 70.2, 77.4, 36.3, 20.6, 18.1, 21.4, 22.0]
+  lynx = [6.1, 9.8, 35.2, 59.4, 41.7, 19.0, 13.0, 8.3]
+}
+
+model {
+  a ~ tnorm(1, 0.5, 0, Inf)
+  b ~ tnorm(0.05, 0.05, 0, Inf)
+  c ~ tnorm(1, 0.5, 0, Inf)
+  d ~ tnorm(0.05, 0.05, 0, Inf)
+  u0 ~ lnorm(log(30), 0.5)
+  v0 ~ lnorm(log(5), 0.5)
+  s ~ lnorm(-1, 1)
+
+  [u, v] <- ode(drift = [(a - b * v) * u, (-c + d * u) * v],
+                initial = [u0, v0], times = year)
+
+  for (n in 1:8) hare[n] ~ lnorm(log(u[n]), s)
+  for (n in 1:8) lynx[n] ~ lnorm(log(v[n]), s)
+}
+
+algorithm nuts {
+  solver = rk45(tolerance = 1e-6)
+  move m = nuts([a, b, c, d, u0, v0, s], step = 0.1,
+                adapt = dual_averaging(until = iterations(500), mass = diagonal))
+  termination = iterations(3000)
+}
+```
+
+**An equation for each subject.** In a loop, one equation is solved for each subject, with parameters, an initial state and, if you like, times of its own: `times = ts[j, ]` is row `j` of the data `ts`. If a subject has fewer times than the others, repeat its last one. This is a model for the concentration of a drug, with an absorption rate for each subject:
+
+```
+model {
+  mu ~ norm(0, 1)
+  tau ~ halfnorm(0.5)
+  ke ~ lnorm(-1, 0.5)
+  s ~ halfnorm(0.5)
+  for (j in 1:3) {
+    ka[j] ~ lnorm(mu, tau)
+    [g[j], c[j]] <- ode(drift = [-ka[j] * g, ka[j] * g - ke * c],
+                        initial = [dose[j], 0], times = ts[j, ])
+    for (n in 1:number[j]) y[j, n] ~ norm(c[j, n], s)
+  }
+}
+```
+
+A move that changes one subject's parameters solves only that subject's equation again.
+
+**Refuses.** `~` in place of `<-`. An `ode` inside two loops. Different numbers of expressions in `drift` and `initial`. An `initial_time` that depends on a parameter. A `time` name that is already used.
+
+**See also.** Example files `lang_ode.ilike` and `lang_ode_subjects.ilike`; `sde` (section \@ref(sde)).
+
+### The solvers: `rk45`, `rk4` and `implicit` {#ode-solvers}
+
+How the equation is solved is a setting of the algorithm, `solver = ...`, written in the `algorithm` section.
+
+| `solver =` | Method | Use |
+|---|---|---|
+| `rk45(...)` | Runge-Kutta of order 5 (Dormand and Prince), which chooses the length of each step | the default |
+| `implicit(...)` | implicit Runge-Kutta of order 4, which also chooses its steps [@hairer1996solving] | stiff equations |
+| `rk4(steps = 10)` | classical Runge-Kutta of order 4, with steps of equal length | when the same steps are wanted everywhere |
+
+| Name | Type | Default | Meaning | For |
+|---|---|---|---|---|
+| `tolerance` | number above 0 | `1e-6` | the largest relative error of a step | `rk45`, `implicit` |
+| `absolute_tolerance` | number above 0 | `1e-6` | the largest absolute error of a step; the two are added | `rk45`, `implicit` |
+| `max_steps` | whole number, 1 or more | 100000 | the most steps tried in one solution | `rk45`, `implicit` |
+| `steps` | whole number, 1 or more | 10 | the steps between each two of the times | `rk4` |
+
+**Refuses.** `solver` in a model without an `ode`.
+
+**When a solution fails.** If more than `max_steps` steps are needed, or the solution is not finite, the density is 0 and the proposal is rejected. A message at the end of the run says how often this happened.
+
+**Advice.**
+
+- An equation is **stiff** when its parts change at very different speeds, as in a chemical reaction where one part settles at once and another goes on slowly. `rk45` must then take very short steps all the way. Suspect this if a run is unexpectedly slow, or if the density is often 0 because of `max_steps`, and try `implicit`. For other equations `rk45` is faster.
+- An equation may be stiff only far from the bulk of the posterior, so give `MCMC` plausible initial values.
+- If the drift jumps at a known time, as with `ifelse(t >= 1, rate, 0)`, include that time in `times`. The steps then end there, and the jump costs no accuracy.
+- `nuts` and `hmc` suit these models. The gradient costs about as much as one more solution, however many parameters there are. Keep the tolerance small: with one as loose as `1e-3`, the gradient can be far from that of the true solution.
+- A move that changes only other parameters, such as the size of the errors, does not solve the equation again.
+
+## `factor name += ...`: terms of a named factor {#factor-terms}
+
+Adds a term to the log of the target. Use it for parts of a model that are not the density of a variable: an interaction between neighbours, a smoothing penalty, a soft constraint. It does what `target += ...` does in Stan.
+
+**Kind.** A model statement, in loops or not. All the terms with one name make one likelihood factor.
+
+**Syntax.** `factor name += expression`
+
+**Example.** An Ising model on a $3 \times 3$ grid, with spins $\sigma_k = 2 s_k - 1$ and the potential $\beta \sigma_a \sigma_b$ on each of the 12 edges:
+
+```
+data {
+  a = [1, 2, 4, 5, 7, 8, 1, 2, 3, 4, 5, 6]
+  b = [2, 3, 5, 6, 8, 9, 4, 5, 6, 7, 8, 9]
+}
+
+constants { real beta = 0.4 }
+
+model {
+  for (k in 1:9) s[k] ~ bern(0.3)
+  for (e in 1:12) factor ising += beta * (2 * s[a[e]] - 1) * (2 * s[b[e]] - 1)
+}
+
+algorithm mcmc {
+  for (k in 1:9) move m = gibbs(s[k])
+  termination = iterations(10000)
+}
+```
+
+A Gaussian smoothing penalty between neighbouring means, $-\frac{\tau}{2}\sum_k (\theta_{k+1} - \theta_k)^2$:
+
+```
+for (k in 1:(K - 1)) factor smooth += -0.5 * tau * (theta[k + 1] - theta[k])^2
+```
+
+**Refuses.** A name that is data, a constant or a variable of the other statements. An index on the name: the loop gives the terms.
+
+**Good to know.** The terms are a likelihood factor, not part of the prior, because ilike cannot in general simulate from them. In SMC with annealing they are raised to a power with the rest of the likelihood.
+
+**Advice.** If a term has a normalising constant that depends on parameters, and you leave it out, the posterior of those parameters is wrong. In the Ising example `beta` is a constant, so nothing is lost. To infer `beta`, write the field as `ising(...)` or `unnormalised(...)` (section \@ref(unnormalised)), so that ilike knows about the constant.
+
+**See also.** `loss(...)`, for terms that are losses (section \@ref(generalised-bayes)).
+
+## Terms written in C++ {#cpp-terms}
+
+A term that is awkward to write as an expression can be a C++ function. ilike still handles the terms one at a time, so moves on single elements stay fast. This is the advantage over writing the whole likelihood as a function.
+
+**Kind.** A model statement, usually in a loop.
+
+**Syntax.** `factor name += cpp::f(indices, reads = [...], maximum = cpp::g, kernel = false)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `indices` | expressions, in order | none | whole numbers passed to `f`, usually the loop's index, with the values they have in the file (from 1) |
+| `reads` | list | required | everything the term reads from the parameters: `sigma` for a whole variable, `mu[group[i]]` for one element |
+| `maximum` | `cpp::g` | none | a function with the arguments of `f`, giving the largest log value that the term can take given the parameters it reads |
+| `kernel` | `true` or `false` | `false` | the term acts as an ABC kernel: along decreasing tolerances, the ratio of its values at two tolerances is largest at its maximum. Needs `maximum` |
+
+The function is `double f(const Parameters &parameters, const Data &data, int i, ...)`, with one `int` for each index, and returns the log of the term.
+
+**Refuses.** A term without `reads`. Gradient-based moves on the variables that the term reads, since it has no gradient. A learning rate, `rate name = w`, for its factor.
+
+**Example.**
+
+```
+model {
+  for (j in 1:3) mu[j] ~ norm(0, 2)
+  sigma ~ halfnorm(1)
+  for (i in 1:6) factor lik += cpp::term(i, reads = [mu[group[i]], sigma])
+}
+
+cpp {
+double term(const Parameters &parameters, const Data &data, int i)
+{
+  int g = (int)data["group"][i - 1];
+  return dnorm(data["y"][i - 1], parameters["mu"][g - 1], parameters["sigma"][0]);
+}
+}
+```
+
+**Advice.**
+
+- **Declare everything that the term reads.** ilike cannot look inside the function. If a term reads `mu[2]` without saying so, it is not evaluated again when `mu[2]` changes, and the results are wrong. To find such a mistake, run once with `check_factor_index = TRUE` (section \@ref(selecting-factors)).
+- `maximum` lets a move stop evaluating a proposal early, once it is certain to be rejected. For a density of data it is the log density at its mode. ilike already knows it for `norm`, `mvnorm`, `abc_uniform` and `abc_gaussian`. A factor containing a C++ term without a maximum is always evaluated in full.
+- `kernel = true` is for `integrate u with smc(...)` (section \@ref(integrate)), where it lets the inner SMC stop early.
+
+## How statements become factors {#statements-factors}
+
+You need the names of factors to say which ones a move should use (section \@ref(selecting-factors)) or which ones SMC should anneal.
+
+| Statements | Factor | Kind |
+|---|---|---|
+| all the `~` statements of one data variable, such as `y[j] ~ ...` | named after the variable: `y` | likelihood |
+| all the `~` statements of parameters, together | `model_prior` | prior |
+| all the `factor name += ...` terms with one name | `name` | likelihood |
+| `factor name = ...`, `prior name = ...` | `name` | as written |
+| `integrate x with ...`, for `is`, `smc`, `laplace` and `conjugate` | `x` | likelihood |
+
+Some distributions add factors of their own, such as `x_potential` for `x ~ ising(...)`. Their entries say so.
+
+**The prior can be simulated.** ilike writes a function that draws all the parameters from `model_prior`, each after those that its distribution depends on. Importance sampling, SMC, and chains started from the prior therefore need nothing more. A prior in which parameters depend on each other in a circle is refused. A few priors cannot be drawn from, such as `flat()` (section \@ref(flat)).
+
+**What a prior may read.** The prior is simulated before any data are seen. So its arguments, the limits of its loops and the nodes that it uses may read constants and data given as values in the file, but not data given by a function (section \@ref(data)).
+
+**Constants are fixed when compiling.** The values of constants used in statements are built into the compiled model. If you give another value, the model is compiled again (section \@ref(constants)).
+
+**Models with only simple priors.** Some models have no loop, no data statement, no `<-` and no `+=`, and all their `~` statements are of the distributions below with numbers or constants as arguments. These need no generated code:
+
+```
+model {
+  theta ~ norm(0, 1)
+  factor lik = cpp::log_likelihood
+}
+```
+
+They differ from other models in four ways:
+
+- Each prior is a factor of its own, named after its variable (`theta`), instead of `model_prior`.
+- The distributions are `norm`, `mvnorm`, `lnorm`, `mvlnorm`, `gamma`, `tnorm` and `grid`. `mvlnorm(meanlog, covlog)` and `grid(values, log_weights)` exist only here.
+- Arguments may be given by name: `theta ~ norm(mean = 0, sd = 1)`. The limits of `tnorm` may be left out.
+- Constants may take their values when the algorithm is run.
+
+If any statement of the model needs more than this, all the `~` statements follow the ordinary rules.
+
+## Models that are quick to evaluate {#plates}
+
+ilike keeps the value of each term of a factor: one for each statement and each value of its loops. It also knows which elements of the parameters each term reads. When a move changes a few elements, only the terms that read them are evaluated again. With 2000 groups and 20000 observations, a move on one group's mean evaluates about ten terms, not 22000.
+
+To make the most of this:
+
+- Write the likelihood as statements in loops, not as one function. ilike cannot see what a function reads, so every move evaluates a function in full, unless you say otherwise (section \@ref(selecting-factors)).
+- Use moves on single elements for models with many weakly related parameters (section \@ref(element-moves)).
+- Give a name to values that many terms share (section \@ref(deterministic-nodes)).
+- Read a row at once, `m[i, ]`, not element by element, when the row is computed.

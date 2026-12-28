@@ -1,0 +1,866 @@
+# State-space models {#ssm}
+
+A *state-space model* describes a hidden state that changes over time and is measured with error. This chapter says how to write one: the state's first value, its *transition* from one time to the next, its measurements and its time index. It also describes the settings that belong to these models, such as better proposals for a particle filter. Read it if your data are a time series with something unobserved behind them. To estimate a model's parameters with a filter, read section \@ref(algorithmic-likelihood) next.
+
+## A complete example {#ssm-example}
+
+The state $x_t$ starts from $\mathcal{N}(0, 1)$ and follows an autoregression. Each $y_t$ is $x_t$ plus noise, for $t = 0, \ldots, 4$.
+
+```
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(matrix = 0.9, covariance = 0.5)
+  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm kf { }
+
+algorithm pf {
+  particles = 1000
+}
+
+algorithm enkf {
+  ensemble_members = 1000
+  shifter = stochastic()
+}
+```
+
+Save it as `ssm.ilike`. Any of the filters can run it:
+
+```{r,eval=FALSE}
+recipe = compile("ssm.ilike")
+KF(recipe, algorithm = "kf", results_name = "kf")
+PF(recipe, algorithm = "pf", results_name = "pf", seed = 1)
+EnKF(recipe, algorithm = "enkf", results_name = "enkf", seed = 1)
+```
+
+Each returns the logarithm of the likelihood $p(y_{0:4})$: exact from the Kalman filter, estimated by the others (sections \@ref(inference-kf), \@ref(inference-pf) and \@ref(inference-enkf)).
+
+## What is in this chapter {#ssm-contents}
+
+| To | See |
+|---|---|
+| write the four parts of a model | section \@ref(ssm-parts) |
+| set the times | section \@ref(time-index) |
+| choose a transition | section \@ref(transition-models) |
+| use a state of several variables | section \@ref(several-transitions) |
+| let a measurement read the previous state | section \@ref(ssm-previous) |
+| track a spectrum that changes over time | section \@ref(local-whittle) |
+| improve a particle filter: a proposal, a look-ahead, or a fitted policy | sections \@ref(transition-proposal), \@ref(apf) and \@ref(controlled-smc) |
+| take several steps between observations | section \@ref(bridges) |
+| write the path as ordinary model statements, in one file | section \@ref(path-statements) |
+
+## The parts of a model {#ssm-parts}
+
+| Part | Written | Meaning |
+|---|---|---|
+| First state | `x ~ norm(0, 1)` | the distribution of $x_0$: a prior, as in chapter \@ref(models). It does not describe later times |
+| Transition | `transition x = ...`, or `x ~ sde(...)` | $p(x_t \mid x_{t-1})$ |
+| Measurement | `factor obs = ...`, or `y ~ norm(x, 1)` | $p(y_t \mid x_t)$ |
+| Time index | `time = ssm(...)` | which times there are |
+
+**Measurements.** Any likelihood factor will do, such as a function (section \@ref(user-factors)) or a normal measurement (section \@ref(gaussian-data-models)), or a statement about data. In it, `y` means the measurement at the current time only. If the data come from another file, as for `pf(inner)`, a measurement written as a statement needs `y` to be declared: `data { vector y }`. A statement whose distribution reads the state, on a name that is not data, is refused.
+
+With several measurement factors, the observed variables are independent given the state. All the filters accept this.
+
+**What each filter needs.**
+
+| | First state | Transition | Measurements |
+|---|---|---|---|
+| Kalman filter (`KF`, `kf`) | `norm` or `mvnorm`, with numbers or constants | `linear_gaussian` | `linear_gaussian` |
+| Particle filter (`PF`, `pf`) | anything that can be simulated | any | any density |
+| Ensemble Kalman filter (`EnKF`, `enkf`) | anything that can be simulated | any that suits a continuous state | `linear_gaussian`, `nonlinear_gaussian`, or other data through a latent observation (section \@ref(enkf-factor)) |
+| Forward algorithm (`forward`) | `categorical` | `categorical`, or a `density` with `log` | any density |
+
+**How the data are laid out.** One row for each time: the measurement at index $t$ is row $t$, counting from 0. (This count follows the index of `ssm`, not the usual rule that indices start at 1.) A vector has one measurement for each time. A matrix has one column for each element of the measurement. A data variable with fewer rows than there are times cannot be a measurement, so the measurement factors receive it whole at every time. This is how to pass a number or a short vector.
+
+## `time = ssm(...)`: the time index {#time-index}
+
+Says which times the model has, and how they relate to the data.
+
+**Kind.** A statement of the model section. Every state-space model needs it, except a path written as statements (section \@ref(path-statements)).
+
+**Syntax.** `time = ssm(index, first_index, last_index, time, initial_time, time_difference, time_step, predictions_per_update)`, by name or in this order
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `index` | name | required | a variable for the index, the $t$ in $x_t$ |
+| `first_index` | whole number, 0 or more | required | the first index: the row of the data that is used first, counting from 0 |
+| `last_index` | whole number, 0 or more, or the size of a data variable | required | the last index. `length(y) - 1` (also `nrow` or `ncol`, plus or minus a whole number) is read from the data when the model is run |
+| `time` | name | required | a variable for the time of the observation |
+| `initial_time` | number | required | the time of the first observation |
+| `time_difference` | name | required | a variable for the length of one step of the transition |
+| `time_step` | number | required | the time from one *observation* to the next |
+| `predictions_per_update` | whole number | required | how many times the transition is used from one observation to the next |
+
+One step of the transition therefore has length `time_step / predictions_per_update`. With `time_step = 1` and `predictions_per_update = 4`, the state moves four times, by 0.25 each time, between observations that are 1 apart.
+
+**Models that depend on time.** The variables named by `index`, `time` and `time_difference` can be read by the transition, the measurements and the transition proposal, as parameters: `i` in an expression, `parameters["i"][0]` in C++. The matrices of a Kalman filter may read them too. Between two observations, all the transitions see the values of the observation they lead to.
+
+**Refuses.** A last index before the first, or past the end of the data.
+
+**Example.** `time = ssm(i, 0, length(y) - 1, t, 0, dt, 1, 1)`
+
+**Advice.** Use `length(y) - 1` rather than a number: the same file then runs on more observations, as `continue_SMC` needs (section \@ref(continue-smc)). The names `t` and `dt` must be given even if nothing reads them.
+
+## Transition models {#transition-models}
+
+A transition is written `transition x = ...`, where `x` is the state.
+
+| Transition | One line | Kalman | Particle | Ensemble Kalman | Forward |
+|---|---|---|---|---|---|
+| `linear_gaussian` | a matrix times the state, plus normal noise | ✓ | ✓ | ✓ | |
+| `nonlinear_gaussian` | a function of the state, plus normal noise | | ✓ | ✓ | |
+| `norm_rw`, `mvnorm_rw`, `unif_rw`, `mvunif_rw` | a random walk | | ✓ | ✓ | |
+| `density` | your own functions | | ✓ | ✓ | ✓ with `states = K` |
+| `categorical` | a state with values $1, \ldots, K$ | | ✓ | | ✓ |
+| `sde` | a stochastic differential equation | | ✓ | ✓, but not with exact observations | |
+
+A path held as a parameter, `ssm(inner, path = x)` (section \@ref(ssm-factor)), needs a transition with a density.
+
+### `linear_gaussian`: linear with normal noise {#linear-gaussian-transition}
+
+$$
+x_t \sim \mathcal{N}(A x_{t-1}, Q)
+(\#eq:lgtm)
+$$
+
+**Kind.** A transition, for every filter except `forward`. (A measurement written `linear_gaussian(data = ...)` is a different thing: section \@ref(gaussian-data-models).)
+
+**Syntax.** `transition x = linear_gaussian(matrix, covariance)`, by name or in this order, with the other options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `matrix` | matrix (below) | required | $A$ |
+| `covariance` | matrix (below) | required | $Q$, a covariance, not a standard deviation |
+| `state` | list of names | the transition's own variable | which state variables the matrix multiplies, stacked in this order (section \@ref(several-transitions)) |
+| `given` | list of names | none | state variables whose *new* value is read (section \@ref(several-transitions)) |
+| `reads` | list of names | known for expressions | the parameters that `cpp::A` and `cpp::Q` read (below) |
+
+**Ways to write a matrix.** The same forms are used by `nonlinear_gaussian`, by `categorical(matrix = )` and by `linear` and `diffusion` in `sde`.
+
+| Form | Example |
+|---|---|
+| numbers | `0.9`, `[[0.5, 0], [0, 0.5]]` |
+| an expression for a single number | `s^2` |
+| an expression for each element | `[[a, 1 - a]]` |
+| a parameter that is a matrix, by name | `S` |
+| a diagonal matrix | `diag([s1, s2^2])`, `diag(v)` for a vector `v` |
+| a matrix times or over a number; sums, differences and negation of matrices of the same size | `s^2 * diag(2)`, `0.1 * diag(2) + diag([s1, s2])` |
+| a product of matrices, a transpose | `L %*% t(L)`, with `L` written out, such as `[[s1, 0], [0.5, s2]]` |
+| a deterministic node made element by element, in loops with known bounds | `Q`, after `for (i in 1:2) for (j in 1:2) Q[i, j] <- ...` |
+| a C++ function | `cpp::A`, with `arma::mat A(const Parameters &parameters)` |
+
+An expression may read parameters, constants, deterministic nodes and the variables of `time = ssm(...)`. It may not read the state, or data given only when the model is run. Between two matrices, `*` is not available: use `%*%`. `solve()` works only on numbers. A node written as a whole matrix, `Q <- ...` with no index, is not read here: write its expression instead.
+
+**Gradients.** Matrices written as expressions have exact gradients in the parameters. A C++ function has one if it is a template on the number type, `template <class T> MatrixT<T> A(const ParametersT<T> &parameters)`:
+
+```
+template <class T> MatrixT<T> A(const ParametersT<T> &parameters)
+{
+  MatrixT<T> m(1, 1);          // filled with zeros
+  m(0, 0) = parameters["a"][0];
+  return m;
+}
+```
+
+These gradients are for moves on the parameters when the path is held as a variable.
+
+**Saving time with `reads`.** A filter evaluates `cpp::A` and `cpp::Q` for every particle at every time. `reads = [a, s]` promises that they read only the parameters `a` and `s`, so that they are computed once for each run. If they read anything else, the run stops with a message. Do not write `reads` when both matrices are numbers or expressions: ilike then knows what they read.
+
+**Refuses.** A matrix or covariance that reads the state: use `nonlinear_gaussian`. `reads` with numbers or expressions, or naming the state or a time variable. A C++ function without arguments beside an expression.
+
+**Example.**
+
+```
+transition x = linear_gaussian(matrix = a, covariance = s^2)
+transition x = linear_gaussian(matrix = [[1, dt], [0, 1]], covariance = 0.1 * diag(2))
+```
+
+**Advice.** The second argument is a variance. For a standard deviation `s`, write `s^2`.
+
+### `nonlinear_gaussian`: a function with normal noise {#nonlinear-gaussian-transition}
+
+$$x_t \sim \mathcal{N}(f(x_{t-1}), Q)$$
+
+**Kind.** A transition, for particle and ensemble Kalman filters.
+
+**Syntax.** `transition x = nonlinear_gaussian(function, covariance)`, by name or in this order, with the other options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `function` | expression, list of expressions, or `cpp::f` | required | the mean $f$, reading the previous state and the parameters |
+| `covariance` | matrix, in any form of section \@ref(linear-gaussian-transition) | required | $Q$ |
+| `given` | list of names | none | state variables whose new value is read |
+| `reads` | list of names | known for expressions | the parameters that a covariance function reads, as for `linear_gaussian` |
+
+As an expression, `function = a * x`, or one for each element, `function = [a * x[1], x[1] + x[2]]`. In C++, `Parameters f(const Parameters &parameters)` returns the predicted state, under its name. For exact gradients in C++, write it as `template <class T> ValuesT<T> h(const ParametersT<T> &parameters)`, which returns the elements of each variable as a `std::vector<T>`.
+
+**Example.**
+
+```
+transition x = nonlinear_gaussian(function = r * x * exp(-x), covariance = s^2)
+```
+
+**Advice.** Prefer expressions: they are shorter, and have gradients.
+
+### `norm_rw` and others: random walks {#random-walk-transition}
+
+$$x_t \sim \mathcal{N}(x_{t-1}, \sigma^2)$$
+
+**Kind.** Transitions, for particle and ensemble Kalman filters.
+
+**Syntax.** `transition x = norm_rw(x, 0.5)`. The state may be left out: `norm_rw(0.5)`
+
+The random walks are `norm_rw`, `mvnorm_rw`, `unif_rw` and `mvunif_rw`, with the arguments of section \@ref(mcmc-proposals). `norm_rw` takes two more as a transition:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `sd` | number, or expression of the parameters when a limit is given | required | the standard deviation of a step |
+| `lower`, `upper` | number, expression, or one for each element | none | keep the state within limits: each step is drawn from the normal cut off at them |
+
+**Refuses.** `given` and `state`: a random walk reads only its own variable. The Kalman filter: write `linear_gaussian(matrix = 1, covariance = 0.25)`. With limits, `predictive_mean()` and `twisting`, since the step is no longer normal.
+
+**Example.** `transition a = norm_rw(a, 0.2, lower = 0)`
+
+**Advice.** For a standard deviation that is a parameter, `linear_gaussian(matrix = 1, covariance = s^2)` is the direct way, and works with every filter that takes a continuous state.
+
+### `density`: a transition of your own {#own-transition}
+
+**Kind.** A transition, for particle and ensemble Kalman filters, and for `forward` when the state takes finitely many values.
+
+**Syntax.** `transition x = density(simulate = cpp::f, log = cpp::g)`, all by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `simulate` | function | required | draws $x_t$ given $x_{t-1}$ |
+| `log` | function | none | the log density of $x_t$ given $x_{t-1}$ |
+| `gradient` | function, `autodiff`, `autodiff(forward)` or `autodiff(reverse)` | none | the gradient of the log density in a parameter |
+| `second_gradient` | the same | none | its second derivatives in two parameters |
+| `given` | list of names | none | state variables whose new value is read |
+
+**When each is needed.** `simulate` always. `log` for a transition proposal, for a path held as a variable, for backward sampling and for `forward`. `gradient` for gradient-based moves on the parameters. `second_gradient` for standard errors from `forward`.
+
+| Function | C++ form |
+|---|---|
+| `simulate` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| `log` | `double g(const Parameters &proposed_parameters, const Parameters &parameters)` |
+| `gradient` | `arma::mat h(const std::string &variable, const Parameters &proposed_parameters, const Parameters &parameters)` |
+| `second_gradient` | `arma::mat h2(const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters)` |
+
+`parameters` holds $x_{t-1}$, the model's parameters and the time variables; `proposed_parameters` holds $x_t$. The gradient has the shape of `variable`, with zeros if the density does not read it. The second derivatives have a row for each element of `variable1` and a column for each of `variable2`.
+
+For `autodiff`, write `log` as a template, `template <class T> T g(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters)`. By default, forward mode is used below 10 elements and reverse mode from 10.
+
+**Refuses.** `autodiff(forward)`, `autodiff(reverse)` and `second_gradient = autodiff` when `log` is not a template. `second_gradient = autodiff(finite_difference)`, or a `second_gradient` in a language other than C++.
+
+**Example.**
+
+```
+transition x = density(simulate = cpp::simulate_state, log = cpp::log_transition)
+```
+
+```
+cpp {
+Parameters simulate_state(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  return Parameters("x", rnorm(rng, 0.9*parameters["x"][0], sqrt(0.5)));
+}
+
+double log_transition(const Parameters &proposed_parameters, const Parameters &parameters)
+{
+  return dnorm(proposed_parameters["x"][0], 0.9*parameters["x"][0], sqrt(0.5));
+}
+}
+```
+
+**Advice.** The two functions must describe the same distribution; ilike does not check this. One transition of this kind may draw all the variables of a state at once.
+
+### `categorical`: a state with finitely many values {#finite-state}
+
+A hidden Markov model: the state takes the values $1, \ldots, K$, and
+$$P(x_t = j \mid x_{t-1} = i) = P_{ij}.$$
+
+**Kind.** A transition, for particle filters, `forward` and `ffbs`. The first state is `x ~ categorical(p)`.
+
+**Syntax.** `transition x = categorical(matrix = P)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `matrix` | $K \times K$ matrix, in any form of section \@ref(linear-gaussian-transition) | required | row $i$ is the distribution of the next value when the current value is $i$ |
+
+The matrix may read parameters and the time variables, so it can change over time. As a C++ function it takes the parameters, `arma::mat P(const Parameters &parameters)`.
+
+**Reading another state variable.** With several state variables, a matrix given as a C++ function may read another of them. `transition v = categorical(matrix = cpp::P, given = [x])` makes `P` see the *new* value of `x`. Without `given`, it sees the previous one.
+
+**Refuses.** A matrix written as an expression that reads the state: use a C++ function. A matrix whose rows do not sum to 1, when the model is run. A proposed parameter that gives an entry outside $[0, 1]$ does not stop the run: the transition then has probability 0.
+
+**Example.**
+
+```
+x ~ categorical([0.5, 0.3, 0.2])
+transition x = categorical(matrix = [[1 - p, p / 2, p / 2], [p / 2, 1 - p, p / 2], [p / 2, p / 2, 1 - p]])
+```
+
+**Advice.** Do not use a particle filter for the parameters of such a model: `forward(inner)` (section \@ref(algorithmic-forward)) gives the exact likelihood, with gradients. If the model can be written with statements, `integrate x with forward` (section \@ref(integrate-forward)) needs no second file.
+
+### `sde`: a stochastic differential equation {#sde}
+
+A state that moves in continuous time between the observations:
+$$dx = (A x + \gamma(x))\,dt + \Sigma\,dW.$$
+The model states the equation. How one step of it is approximated is a setting of the algorithm, `scheme`, so one file can be run with several schemes.
+
+**Kind.** A transition, written with `~`, beside the first state's distribution. For particle and ensemble Kalman filters. A state without noise is an ordinary differential equation: write `x <- ode(...)` (section \@ref(ode)).
+
+**Syntax.** `x ~ sde(drift = [f1, f2], diffusion = S)` or `[u, v] ~ sde(...)`, all by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `diffusion` | matrix, in any form of section \@ref(linear-gaussian-transition) | required | $\Sigma$, with one row for each element of the state |
+| `drift` | list of expressions | none | the whole drift, one expression for each element |
+| `linear` | matrix, in the same forms | none | $A$: the linear part. Beside `drift`, it says which part of it the splitting schemes solve exactly |
+| `nonlinear` | list of expressions, or `cpp::f` | none | $\gamma$, added to $A x$ |
+| `flow` | `cpp::f`, or a list | computed | the solution of $dx/dt = \gamma(x)$ after a time $h$ |
+| `inverse_flow` | `cpp::f`, or a list | computed from expressions | the inverse of the flow |
+| `log_jacobian` | `cpp::f`, or a list | computed from expressions | the log determinant of the flow's Jacobian |
+
+Give the drift either whole (`drift`, with `linear` if you like) or in its parts (`linear`, `nonlinear`). In expressions, `x` is the state, `x[1]`, `x[2]`, ... its elements, and for `[u, v] ~ sde(...)` they are `u` and `v`.
+
+| Function | C++ form |
+|---|---|
+| `nonlinear` | `arma::colvec f(const arma::colvec &x, const Parameters &parameters)` |
+| `flow`, `inverse_flow` | `arma::colvec f(const arma::colvec &x, double h, const Parameters &parameters)` |
+| `log_jacobian` | `double f(const arma::colvec &x, double h, const Parameters &parameters)` |
+| `linear`, `diffusion` | `arma::mat f(const Parameters &parameters)` |
+
+ilike does not know the derivatives of a drift written as a function, and some schemes need them. When each variable's flow depends on that variable alone, the three flow functions may be lists, one function for each variable in the state's order.
+
+**The step.** Its length $h$ is `time_step / (predictions_per_update * bridges)`. To take more steps, prefer `bridges` (section \@ref(bridges)).
+
+**Refuses.** A missing `diffusion` or drift. `drift` with `nonlinear` or `flow`. A `diffusion` of 0. `inverse_flow` without `log_jacobian`, or either without `flow`. Expressions that read data given only when the model is run.
+
+**Example.** A population that grows towards a limit, with three ways to run it:
+
+```
+constants {
+  real r = 0.9
+  real K = 5
+}
+
+data {
+  y = [0.7, 1.1, 2.4, 3.2, 4.6, 4.9, 4.7, 5.3]
+}
+
+model {
+  x ~ norm(0.8, 0.3)
+  x ~ sde(drift = [r * x * (1 - x / K)], diffusion = 0.3)
+  factor obs = linear_gaussian(y, x, 1, 0.09)
+  time = ssm(index = i, first_index = 0, last_index = 7, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm linear_noise {
+  particles = 200
+  scheme = linear_noise()
+}
+
+algorithm strang {
+  particles = 200
+  bridges = 4
+  scheme = strang()
+}
+
+algorithm twisted {
+  particles = 50
+  scheme = linear_noise()
+  twisting = controlled(iterations = 2)
+}
+```
+
+`lang_ssm_sde.ilike`, in `system.file("extdata", package = "ilike")`, gives a drift with its flow as C++ functions.
+
+**Advice.** Write the drift as expressions, so that every scheme is available. Then check that the likelihood does not change when you double `bridges`.
+
+### `scheme`: how a step of an `sde` is approximated {#sde-schemes}
+
+**Kind.** A setting of the algorithm section: `scheme = strang()`.
+
+| Scheme | One step | Needs | Good for |
+|---|---|---|---|
+| `lie_trotter()`, the default | follow the nonlinear flow for a time $h$, then take the exact step of the linear equation with noise [@huang2025diffusions] | nothing more | most equations. Exact when there is no nonlinear part |
+| `strang()` | half the flow, the exact linear step, half the flow | the drift as expressions, or the three flow functions | the most accurate splitting scheme at large steps |
+| `linear_noise()` | the mean follows the equation without noise, and the covariance follows its linearisation [@fearnhead2014inference] | the drift as expressions, or `linear` alone | long steps with small noise. Exact when the drift is linear |
+| `euler_maruyama()` | $x + h(Ax + \gamma(x))$, plus noise with covariance $h\Sigma\Sigma^\top$ | not `flow` alone | short steps only |
+
+In formulas, the Lie-Trotter step is $x' \sim \mathcal{N}(e^{Ah}\,\Gamma_h(x), C(h))$, with $\Gamma_h$ the flow and $C(h) = \int_0^h e^{As}\Sigma\Sigma^\top e^{A^\top s}\,ds$. The linear noise step starts from $m = x$ and $S = 0$ and solves $dm/dt = F(m)$ and $dS/dt = J(m)S + SJ(m)^\top + \Sigma\Sigma^\top$, with $F$ the whole drift and $J$ its Jacobian.
+
+`lie_trotter(flow_steps = 10, flow_tolerance = 0, stiff = false)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `flow_steps` | whole number, 1 or more | 10 | without `flow`: the Runge-Kutta steps that compute it |
+| `flow_tolerance` | number, 0 or more | 0 | if above 0: compute the flow with steps chosen for this error instead |
+| `stiff` | `true` or `false` | `false` | use an implicit method. `flow_tolerance` is then `1e-6` unless given |
+
+`strang(flow_steps = 10)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `flow_steps` | whole number, 1 or more | 10 | without `flow`: the Runge-Kutta steps for each half of the flow |
+
+`linear_noise(tolerance = 1e-6, absolute_tolerance = 1e-10, stiff = false)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `tolerance` | number above 0 | `1e-6` | the largest relative error of a step of the solver |
+| `absolute_tolerance` | number above 0 | `1e-10` | the largest absolute error; the two are added |
+| `stiff` | `true` or `false` | `false` | use an implicit method |
+
+`euler_maruyama()` has no arguments.
+
+**Stiff equations** have parts that change at very different speeds. If the fast part is linear, put it in `linear`: the splitting schemes solve it exactly. Otherwise use `stiff = true`, which needs the drift as expressions. It is slower when the equation is not stiff.
+
+**Which work with what.** Every scheme but `strang()` has a normal step, so it can be used with `lookahead = predictive_mean()`. All of them can be used with `twisting`.
+
+**Advice.** Start with the default. Try `strang()` when you can afford only a few steps between observations.
+
+### Exact observations of an `sde` {#sde-exact}
+
+Some elements of the state may be observed without noise. Write them as data in the state: `[y, u] ~ sde(...)`, where `y` is a data name and `u` is not. `y ~ sde(...)` observes the whole state.
+
+```
+data {
+  y = [0.4, 0.9, 0.1, -0.5, -0.2, 0.6]
+}
+
+model {
+  u ~ norm(0, 1)
+  [y, u] ~ sde(linear = [[-0.5, 0.3], [-0.2, -0.4]], diffusion = [[0.6, 0], [0, 0.8]])
+  time = ssm(index = i, first_index = 0, last_index = 5, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm filter {
+  particles = 200
+  bridges = 4
+}
+```
+
+**How it works.** At the first time `y` is its first datum, and `u` is drawn from its own distribution; `y` has none. At each later observation, `u` is drawn from its normal distribution under the step given `y`, and the particle's weight is the density of `y` under the step. Between observations, `y` is unknown, like `u`. No measurement factor is needed.
+
+**With `strang()`**, the nonlinear part must act on each variable separately. Write it as expressions, each reading only its own variable, with the terms that join the variables in `linear`: `nonlinear = [(v - v^3) / eps, beta]`. Or give `flow`, `inverse_flow` and `log_jacobian` as lists. `lang_ssm_sde_fhn.ilike` is a complete example, for the FitzHugh-Nagumo model.
+
+**Refuses.** Filters other than particle filters. More than one prediction for each update: use `bridges`. A `lookahead` or `transition_proposal`. SMC$^2$, correlated estimates and quasi-random numbers.
+
+**Advice.** Use `twisting = controlled(...)`, which works here when there is one latent variable (it may be a vector). If the noise acts only on the latent variable and you use `bridges`, the first run of the filter can collapse: add `start = "coarse"` (section \@ref(controlled-smc)).
+
+## A state of several variables {#several-transitions}
+
+Give each variable its own first distribution and its own transition:
+
+```
+x ~ norm(0, 1)
+v ~ norm(0, 1)
+transition x = linear_gaussian(state = [x, v], matrix = [[0.7, 0.3]], covariance = 0.5)
+transition v = linear_gaussian(state = [x, v], matrix = [[0.4, 0.5]], covariance = 0.2, given = [x])
+```
+
+Each transition reads the *previous* values of the state, except the variables named in `given`, whose *new* values it reads. Here
+$$x_t \sim \mathcal{N}(0.7 x_{t-1} + 0.3 v_{t-1},\, 0.5), \qquad v_t \sim \mathcal{N}(0.4 x_t + 0.5 v_{t-1},\, 0.2).$$
+
+| In | How it reads the other variables |
+|---|---|
+| `linear_gaussian` | `state = [x, v]` lists what the matrix multiplies, stacked in that order |
+| `nonlinear_gaussian`, `density` | the function finds in `parameters` the new values of the variables in `given` and the previous values of the rest. In `log`, `proposed_parameters` holds all the new values |
+| random walks, `categorical` | they read only their own variable, and take no `given`. For a chain that depends on another variable's new value, use `density` |
+
+The order of the statements does not matter. A switching model uses `given`, since the state depends on the regime at the same time. A vector autoregression does not.
+
+**With the Kalman filter**, every transition and every measurement must be `linear_gaussian`, and each variable needs a `norm` or `mvnorm` prior.
+
+**Refuses.** Transitions that read each other's new values in a circle. A variable with a first distribution but no transition, which would never change. `given` naming the transition's own variable, or a name that is not a state variable.
+
+## Measurements that read the previous state {#ssm-previous}
+
+For a measurement $p(y_t \mid x_t, x_{t-1})$, such as an autoregressive observation:
+
+```
+factor obs = density(log = cpp::f, gradient = autodiff, previous = [x])
+```
+
+`previous` lists the state variables whose previous value is needed. The function reads it as `parameters["previous_x"]`, beside `parameters["x"]`.
+
+| Steps between observations | The previous state is |
+|---|---|
+| none | the state at the previous observation |
+| `predictions_per_update = m` | the state at the previous observation |
+| `bridges = B` | the state one step before |
+
+At the first time there is no previous state, and the factor is left out. Write the first measurement as a factor of its own, which is 0 at later times:
+
+```
+if (value_of(parameters["i"][0]) > 0.5) return T(0.0);
+```
+
+**Available with** particle filters, `ssm(inner, path = x)` and `forward`.
+
+**Refuses.** A variable that is not part of the state. A name `previous_x` already used in the file. `lookahead = predictive_mean()` and `twisting`.
+
+## `local_whittle`: tracking a spectrum {#local-whittle}
+
+For a signal whose spectrum changes over time, such as a chirp or a note. The state gives the spectral density near time $t$, and the measurement compares it with a local estimate $\hat I$ of the signal's spectrum [@everitt2013online]:
+$$\log g_t(\theta_t) = -w \sum_{k=1}^{M} \left[\log 2\pi f_{\theta_t}(\omega_k) + \hat I(t, \omega_k) / f_{\theta_t}(\omega_k)\right], \qquad \omega_k = \pi k / M.$$
+
+**Kind.** A measurement factor, for particle filters.
+
+**Syntax.** `factor obs = local_whittle(data, spectrum)`, with the options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `data` | data name | required | the whole signal: a vector, or a matrix with one column for each series |
+| `spectrum` | one of the forms below | required | the spectral density given by the state |
+| `estimate` | `recursive(...)` or `short_time(...)` | `recursive()` | how the local spectrum is estimated |
+| `frequencies` | whole number, 1 or more | 64 | the number $M$ of frequencies |
+| `hop` | whole number, 1 or more | 1 | the samples between two times of the filter |
+| `weight` | number | 0.5 | $w$. Estimates at nearby times share most of their data, so this is not a true likelihood, and $w$ controls how much it counts |
+
+| `spectrum` | Meaning |
+|---|---|
+| `ar_spectrum(phi, s2)`, `arma_spectrum(phi, theta, s2)` | an autoregression, or with moving-average terms (section \@ref(whittle)) |
+| `sde_spectrum(linear = A, diffusion = S, observe = H, noise = R, time_step = d)` | a linear stochastic differential equation (section \@ref(whittle)) |
+| `lorentzian(a, mu, v)`, `lorentzian(a, mu, v, c)` | peaks $a_j / (1 + (\omega - \mu_j)^2 / v_j)$, plus a floor `c` |
+| `cpp::f` | `arma::colvec f(const arma::colvec &omega, const Parameters &parameters)`, the density at each frequency |
+
+The arguments are expressions in the state, such as `theta[1]` or `exp(theta[2])`. Except for `sde_spectrum`, they are given in order, without names.
+
+| `estimate` | Name | Default | Meaning |
+|---|---|---|---|
+| `recursive(forgetting, lag_window)` | `forgetting` | 0.97 | between 0 and 1: how far back it looks, about $1/(1 - \rho)$ samples |
+| | `lag_window` | 0.97 | between 0 and 1: how much it smooths across frequencies |
+| `short_time(window, taper)` | `window` | required | the number of samples in each window, 2 or more |
+| | `taper` | `hann` | `hann` or `none` |
+
+`recursive` is updated from one time to the next, so its cost and memory do not grow with the length of the signal. When its two settings are equal the estimate cannot be negative; otherwise negative values are taken as 0. `short_time` is the periodogram of the last `window` samples, with their mean removed.
+
+**The number of times.** For a signal of $n$ samples, the filter may have at most $\lfloor n / h \rfloor$ times with `recursive`, and $\lfloor (n - L)/h \rfloor + 1$ with `short_time(window = L)`, where $h$ is `hop`. Beyond that, the run stops with a message that gives the last index to use.
+
+**Several series.** With `data = Y`, a matrix, the term uses the cross-spectral matrices:
+$$-w \sum_k \left[\log\det 2\pi f(\omega_k) + \mathrm{tr}\left(f(\omega_k)^{-1} \hat I_k\right)\right].$$
+The spectrum is `sde_spectrum` with one row of `observe` for each series, or `arma::cx_cube f(const arma::colvec &omega, const Parameters &parameters)`, which returns a $p \times p \times M$ array.
+
+**Refuses.** A model without `time = ssm(...)`. A signal with missing or infinite values.
+
+**Example.** A tone that rises in frequency, with one peak whose place moves at a nearly constant speed:
+
+```
+model {
+  theta ~ mvnorm([1, 0], [[0.5, 0], [0, 0.001]])
+  transition theta = linear_gaussian(matrix = [[1, 1], [0, 1]], covariance = [[0.00003, 0.00005], [0.00005, 0.0001]])
+  factor obs = local_whittle(data = y, spectrum = lorentzian(0.8, theta[1], 0.01, 0.04), frequencies = 64, hop = 4)
+  time = ssm(index = i, first_index = 0, last_index = 99, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+```
+
+The complete file, with its data, is `lang_local_whittle_chirp.ilike`. To draw the time-frequency picture, store every time:
+
+```{r,eval=FALSE}
+recipe = compile(system.file("extdata", "lang_local_whittle_chirp.ilike", package = "ilike"))
+PF(recipe, results_name = "chirp", seed = 1, smc_iterations_to_store = 100)
+tf = time_frequency("chirp", function(p) lorentzian(0.8, p$theta[1], 0.01, 0.04))
+ggplot2::ggplot(tf, ggplot2::aes(Index, Frequency, fill = log(Mean))) + ggplot2::geom_raster()
+```
+
+**Advice.** The estimate looks back over its memory, so the tracked spectrum lags behind the true one: a smaller `forgetting` lags less, but is noisier. For heights and widths that must be positive, either give their logarithms a random walk and write `exp(...)` in the spectrum, or use a random walk with limits, `norm_rw(a, 0.05, lower = 0)`. The first keeps the transition normal.
+
+**See also.** `whittle` (section \@ref(whittle)), for a spectrum that does not change; `time_frequency` (section \@ref(time-frequency)).
+
+## Settings that improve a particle filter {#filter-settings}
+
+These go in the algorithm section of the file with the state-space model, for `PF` and `pf`. Without them, the filter is the bootstrap filter [@gordon1993novel]: particles are moved by the transition and weighted by the measurement. (The settings that every SMC algorithm has, such as `particles` and `resampling_scheme`, are in chapter \@ref(smc).)
+
+| Setting | Use it when | Works with |
+|---|---|---|
+| `transition_proposal` | you can write a good guess of $x_t$ from $x_{t-1}$ and $y_t$ | any transition with a density |
+| `lookahead` | the next observation says a lot about which particles matter | any transition; `predictive_mean()` needs normal steps |
+| `twisting` | the likelihood estimate is too variable, and the steps are normal | normal steps and a normal first state |
+| `bridges` | the state needs several steps between observations | any transition |
+
+| Together? | `transition_proposal` | `lookahead` | `twisting` | `bridges` |
+|---|---|---|---|---|
+| `transition_proposal` | | yes | no | yes |
+| `lookahead` | yes | | no | no |
+| `twisting` | no | no | | yes |
+| `bridges` | yes | no | yes | |
+
+None of them may be used with `correlated = crank_nicolson(...)` or `random_numbers = rqmc`. In SMC$^2$, and when the run is conditional on a path (`conditional_smc` with the filter, or `path = x`), `lookahead`, `twisting` and `bridges` are not available.
+
+### `transition_proposal`: guide the particles {#transition-proposal}
+
+Moves the particles with a proposal that also sees the measurement, and corrects for it in the weights. A good one makes the likelihood estimate much less variable.
+
+**Kind.** A setting of a particle filter. The transition must have a density.
+
+**Syntax.** `transition_proposal = density(simulate = cpp::f, log = cpp::g)`, or a random walk such as `norm_rw(x, 0.5)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `simulate` | function | required | draws $x_t$ |
+| `log` | function | required | the log density of that draw |
+
+| Function | C++ form |
+|---|---|
+| `simulate` | `Parameters f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` |
+| `log` | `double g(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)` |
+
+`parameters` holds $x_{t-1}$, the model's parameters and the time variables, set for the time being proposed. `data` holds the measurement at that time: `data["y"][0]` is $y_t$, not the whole series.
+
+**Refuses.** `predictions_per_update` above 1. A transition written as `density` without `log`.
+
+**Example.** For the model at the start of the chapter, the best proposal is known: $x_t$ given $x_{t-1}$ and $y_t$ is normal.
+
+```
+algorithm guided {
+  transition_proposal = density(simulate = cpp::simulate_guided, log = cpp::log_guided)
+  particles = 1000
+}
+
+cpp {
+// N(m, v), with v = 1 / (1/0.5 + 1/1) and m = v (0.9 x_{t-1} / 0.5 + y_t / 1)
+Parameters simulate_guided(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+{
+  double v = 1.0/(1.0/0.5 + 1.0);
+  double m = v*(0.9*parameters["x"][0]/0.5 + data["y"][0]);
+  return Parameters("x", rnorm(rng, m, sqrt(v)));
+}
+
+double log_guided(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)
+{
+  double v = 1.0/(1.0/0.5 + 1.0);
+  double m = v*(0.9*parameters["x"][0]/0.5 + data["y"][0]);
+  return dnorm(proposed_parameters["x"][0], m, sqrt(v));
+}
+}
+```
+
+**Advice.** Give the proposal tails at least as heavy as those of the transition times the measurement. The first state has its own proposal: the setting `proposal` (section \@ref(is-proposal)).
+
+### `lookahead`: the auxiliary particle filter {#apf}
+
+Resamples the particles at time $t$ with weights that already take account of $y_{t+1}$, so that those likely to explain it are carried forward [@pitt1999filtering].
+
+**Kind.** A setting of a particle filter.
+
+**Syntax.** `lookahead = predictive_mean()` or `lookahead = cpp::f`
+
+| `lookahead =` | Meaning |
+|---|---|
+| `predictive_mean()` | the density of $y_{t+1}$ at the mean of the transition from $x_t$ |
+| `cpp::f` | your approximation of $\log p(y_{t+1} \mid x_t)$: `double f(const Parameters &parameters, const Data &data)` |
+
+In your function, `parameters` holds $x_t$, and `data` holds the data of the *next* time, so `data["y"][0]` is $y_{t+1}$. The index variable is still $t$. It is not called at the last time.
+
+**What it does.** Following @johansen2008note, with $H_t(x_t)$ the look-ahead, the weight of a particle gains $\log H_t(x_t) - \log H_{t-1}(x_{t-1})$, where $x_{t-1}$ is its ancestor. The estimate of the likelihood stays unbiased for any $H$, so the filter can be used inside MCMC.
+
+**Refuses.** For both: `twisting`, `bridges`, and an `sde` with exact observations. For `predictive_mean()`: a transition whose step is not normal (`strang()` included), more than one prediction for each update, and a measurement that reads the previous state. Write your own function in these cases.
+
+**Output.** At times before the last, the stored particles represent the filtering distribution multiplied by $H_t$, not the filtering distribution itself. At the last time they are as usual.
+
+**Example.** With the look-ahead $p(y_{t+1} \mid x_t)$ and the proposal of the last example, the filter is *fully adapted*:
+
+```
+algorithm adapted {
+  particles = 100
+  lookahead = cpp::predictive
+  transition_proposal = density(simulate = cpp::simulate_guided, log = cpp::log_guided)
+}
+
+cpp {
+// log N(y_{t+1}; 0.9 x_t, 0.5 + 1)
+double predictive(const Parameters &parameters, const Data &data)
+{
+  return dnorm(data["y"][0], 0.9*parameters["x"][0], sqrt(1.5));
+}
+}
+```
+
+**Advice.** `predictive_mean()` needs no work, so try it first. A look-ahead with tails that are too light can make the estimate worse.
+
+### `twisting`: controlled SMC and the iterated auxiliary filter {#controlled-smc}
+
+The best look-ahead would use *all* the future observations. These methods learn an approximation to it by running the filter several times. After each run, a *policy* $\psi_t(x_t)$ is fitted to the particles, backwards in time. The next run is *twisted* by it: its transitions are drawn from $f(x_t \mid x_{t-1})\,\psi_t(x_t)$, normalised, and its first state likewise. The estimate returned is that of a final run, so it is unbiased for any policy.
+
+In ilike, $-\log \psi_t(x) = x^\top A_t x + b_t^\top x + c_t$, so a twisted normal step is still normal. For a linear-Gaussian model one fit gives the exact likelihood.
+
+**Kind.** A setting of a particle filter. The transition must have normal steps: `linear_gaussian`, `nonlinear_gaussian`, or an `sde` with any scheme. The first state must have a `norm` or `mvnorm` prior with numbers or constants. The state must be one variable (it may be a vector).
+
+**Syntax.** `twisting = controlled(...)` [@heng2020controlled] or `twisting = iapf(...)` [@guarniero2017iterated]
+
+`controlled` makes a set number of runs:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `iterations` | whole number, 0 or more | 3 | the number of pilot runs, each followed by a fit. One more run gives the estimate |
+| `ess` | number above 0, up to 1 | none | stop earlier: when the smallest effective sample size over time, as a share of the particles, reaches this or stops improving |
+| `refine` | `"incremental"` or `"direct"` | `"incremental"` | multiply the policy by a fit to the last run's weights, or fit it again to the measurements. With ilike's policies the two should agree up to rounding |
+| `diagonal` | `true` or `false` | `false` | fit only the diagonal of $A_t$ |
+| `warm_start` | `"none"`, `"fixed"` or `"previous"` | `"none"` | inside MCMC: what to keep from one run to the next (below) |
+| `start` | `"none"` or `"coarse"` | `"none"` | with `bridges`: fit the first policy from the filter without them |
+
+`iapf` decides for itself when to stop:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `k` | whole number, 1 or more | 3 | compare the last $k + 1$ estimates |
+| `tau` | number above 0 | 0.5 | stop when their relative standard deviation is below this |
+| `max_iterations` | whole number, 1 or more | 20 | the most fits |
+| `refine` | `"direct"` or `"incremental"` | `"direct"` | as above |
+
+When its estimates, made with the same number of particles, are not increasing, `iapf` doubles that number.
+
+**How many particles.** With $d$ elements in the state, each fit has $d(d + 1)/2 + d + 1$ coefficients, or $2d + 1$ with `diagonal = true`, and needs at least that many particles. With fewer, those steps are not twisted, and ilike warns with the number needed.
+
+| $d$ | Full | `diagonal = true` |
+|---|---|---|
+| 1 | 3 | 3 |
+| 5 | 21 | 11 |
+| 20 | 231 | 41 |
+| 40 | 861 | 81 |
+
+**Inside MCMC** (`pf(inner)`), the filter runs for every proposed parameter.
+
+| `warm_start` | Each run | The chain |
+|---|---|---|
+| `"none"` | fits its policy from the start | exact |
+| `"fixed"` | uses the policy fitted at the chain's first value, with no pilot runs | exact, and much cheaper |
+| `"previous"` | starts its fits from the last run's policy | not exactly valid |
+
+**With exact observations of an `sde`**, the policy is a function of the whole state, applied with the observed part at its data. One latent variable is supported, and `y ~ sde(...)`, with nothing latent, is refused.
+
+**With `strang()`**, the policy at each step after the first is a function of the normal variable inside the step, not of the state.
+
+**Refuses.** `transition_proposal`, `lookahead` or a `proposal` for the first state, since the policy gives all three. More than one prediction for each update: use `bridges`. A measurement that reads the previous state. A state of several variables, each with its own prior. `start = "coarse"` without `bridges`.
+
+**Output.** Particles stored at times before the last represent the filtering distribution multiplied by the look-ahead. The loaded output has a column `FilteringLogWeight` with the weights for the filtering distribution itself.
+
+**Example.** Counts whose log mean follows an autoregression:
+
+```
+data {
+  y = [1, 0, 2, 4, 3, 1, 0, 2, 5, 3]
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(0.9, 0.3)
+  factor obs = cpp::log_poisson
+  time = ssm(index = i, first_index = 0, last_index = 9, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm controlled {
+  particles = 50
+  twisting = controlled(iterations = 3)
+}
+
+algorithm iterated_apf {
+  particles = 50
+  twisting = iapf(k = 2, tau = 0.5)
+}
+
+cpp {
+double log_poisson(const Parameters &parameters, const Data &data)
+{
+  double y = data["y"][0];
+  double x = parameters["x"][0];
+  return y*x - exp(x) - std::lgamma(y + 1.0);
+}
+}
+```
+
+**Advice.** A twisted run costs several times a bootstrap run with the same particles. Inside MCMC it pays only when the bootstrap filter needs many particles, as with long series; then use `warm_start = "fixed"`. With a state of high dimension, use `diagonal = true`. If the first run collapses between observations, use `start = "coarse"`; with `iterations = 0`, that first fit alone is the policy.
+
+**See also.** `twisting` for an SMC sampler (section \@ref(smc-controlled)).
+
+### `bridges`: steps between observations {#bridges}
+
+Makes the filter take several steps from one observation to the next, each with its own weights, resampling and stored particles.
+
+**Kind.** A setting of a particle filter. The forward algorithm uses it too. It works with any transition.
+
+**Syntax.** `bridges = B`, a whole number, 1 or more (default 1)
+
+**What a step is.** Each step applies the transition once, with the time difference divided by `B`. A state that follows an SDE, and a transition written as a function of the time difference, read that shorter step, so more bridges give a finer approximation of the same model. A transition written with numbers or expressions of the parameters, such as `linear_gaussian(0.9, 0.5)`, cannot read the step: it is applied `B` times between observations. That is a different model from the one without bridges, the same as with `predictions_per_update = B`, and ilike says so in a note when the file is compiled. For a finite-state transition `categorical(matrix = P)` the same holds, without a note: `B` bridges make the transition between observations $P^B$.
+
+**Two ways to take several steps.**
+
+| | `predictions_per_update = m`, in the model | `bridges = B`, in the algorithm |
+|---|---|---|
+| Length of a step | `time_step / m` | `time_step / B` |
+| Between the steps | nothing: they are one step of the filter | the particles are weighted if a proposal or policy needs it, resampled when the rule says so, and stored |
+| Filters | all | particle filters and `forward` |
+| With `twisting` | no | yes |
+
+With both, a step has length `time_step / (m * B)`. The measurements are used only at the observation times. Between them the index variable keeps the last observation's index, and the time variable moves on with each step.
+
+**Refuses.** `lookahead`. SMC$^2$. A run conditional on a path. `correlated` estimates and quasi-random numbers.
+
+**Example.** `bridges = 4`
+
+**Advice.** For an `sde`, increase `bridges` until the likelihood stops changing. It is not a setting of `KF` or `EnKF`: use `predictions_per_update` for them.
+
+## Paths written as model statements {#path-statements}
+
+A state-space model can also be written with ordinary statements, in one file, with the whole path `x[1]`, `x[2]`, ... as a variable. There is no `transition` and no `time = ssm(...)`, and times count from 1.
+
+```
+data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }
+
+model {
+  a ~ unif(0, 1)
+  x[1] ~ norm(0, 1)
+  for (t in 2:5) x[t] ~ norm(a * x[t - 1], sqrt(0.5))
+  for (t in 1:5) y[t] ~ norm(x[t], 1)
+}
+
+algorithm particle_gibbs {
+  move p = conditional_smc(x, particles = 10, path = backward)
+  move m = metropolis(norm_rw(a, 0.2))
+  termination = iterations(10000)
+}
+```
+
+**When it is read as a state-space model.** When something names the path as one:
+
+| Written | Does | Section |
+|---|---|---|
+| `move p = conditional_smc(x, ...)` | redraws the path with a particle filter | \@ref(conditional-smc) |
+| `move p = ffbs(x)` | draws the path exactly, for a state with values $1, \ldots, K$ | \@ref(ffbs) |
+| `move p = averaged(..., latent = x)` | moves the parameters and the path together | \@ref(averaged-moves) |
+| `integrate x with forward` | sums the path out, for a state with values $1, \ldots, K$ | \@ref(integrate-forward) |
+
+Without any of these it is an ordinary model, and every ordinary move can be used on `x`.
+
+**The rules.**
+
+| Part | How to write it |
+|---|---|
+| First state | `x[1] ~ ...` |
+| Transition | `x[t] ~ ...` in a loop from 2 to the number of times, reading `x` only as `x[t - 1]` |
+| Measurements | statements for data in a loop over times, reading `x[t]`, and also `x[t - 1]` if wanted. The loop then starts at 2, and the first measurement is a statement of its own, `for (t in 1:1) y[t] ~ ...` |
+| Observations at some times only | a loop over part of the times, or `x[tau[j]]` with `tau` in the data, given as values |
+| A state of several elements | rows, `x[1, ] ~ mvnorm(m, P)` and `x[t, ] ~ mvnorm(A %*% x[t - 1, ], Q)`; or elements, `x[t, d]` in a loop over `d` from 1 to the state's length |
+| Several states | a first state and a transition for each, with the same times, named together: `conditional_smc([x, v], ...)`. A state may read the others' previous values, and the new values of those drawn before it |
+| Deterministic nodes | allowed, and follow the same rules about times |
+
+The number of times is a number, a constant, or the size of data given as values, such as `length(y)`. When both the transition and the measurements run to the same data size, it is read again when the model is run, so the file can be used with more observations.
+
+**Refuses.** A statement that breaks the structure, by name: one that reads `x[t - 2]`, reads `x` whole, or reads it at different times in different terms. A measurement with a learning rate, or written as `factor f += ...`. A distribution that reads `x` for a variable that is not data. States that read each other's new values in a circle.
+
+**Advice.** This is the shortest way to write a model whose parts are ilike distributions. Use a separate file when the transition is written in C++ or is an `sde`, or when you want a filter's likelihood from `pf` or `kf`.

@@ -1,0 +1,814 @@
+# Tuning and preparing {#tuning}
+
+The functions of this chapter are used before a run, or between two runs: to check a model, to choose a setting that the algorithm cannot choose for itself, or to turn the results of one run into the starting point of another. Moves that tune themselves *during* a run are in chapter \@ref(adaptive-mcmc).
+
+**What do you need to choose?**
+
+| You want to know | Use | Section |
+|---|---|---|
+| does my file compile? | `check_ilike_model` | \@ref(check-ilike-model) |
+| is the gradient that I wrote right? | `check_gradient`, `check_hessian` | \@ref(check-gradient) |
+| how many particles, members or simulations should an estimated likelihood have? | `estimate_variability` | \@ref(estimate-variability) |
+| which proposal should importance sampling, SMC or a chain start from? | `fit_proposal` | \@ref(inference-fit-proposal) |
+| where should the components of a mixture proposal be? | `mixture_centres` | \@ref(mixture-centres) |
+| what learning rate should a loss or scoring rule have? | `calibrate_rate`, `tune_rate` | \@ref(choosing-rate) |
+| do the data inform only a few directions of a long parameter? | `active_subspace`, and the statement `reparameterise` | \@ref(active-subspaces) |
+| what are the states of a hidden Markov model, given the parameters or a chain? | `forward_backward` | \@ref(forward-backward) |
+| how do I prepare a series for a spectral likelihood, and is that likelihood accurate? | `periodogram`, `fourier_frequencies`, `ar_spectrum` and the other spectra, `whittle_diagnostic` | \@ref(spectra) |
+| how does the spectrum of a signal change with time? | `time_frequency` | \@ref(time-frequency) |
+
+**Arguments that many of them share.** `recipe` is a compiled recipe, or the name of a file, which is then compiled. `constants` is a named list of values for the constants of the file. `algorithm` names an algorithm section, and is needed when the file has several. `index` holds the positions of factors in the model, from 1. These have the same meaning as in section \@ref(inference-arguments).
+
+## Checking a model {#checking}
+
+### `check_ilike_model`: does it compile? {#check-ilike-model}
+
+Compiles a file and reports the result in a few lines, without stopping. It is made for scripts and for AI assistants that write ilike files.
+
+**Kind.** An R function.
+
+**Syntax.** `check_ilike_model(files)` or `check_ilike_model(text = "...")`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `files` | text | give this or `text` | the files to compile together |
+| `text` | text | give this or `files` | the text of one file |
+| `directory` | text | a temporary folder | with `text`: the folder where it is written and compiled. Files that the model imports or reads by a relative path are looked for there |
+
+**Output.** One piece of text: `OK: ...`, or `ERROR: ...` with the file, line and column, and then any warnings. Its attribute `ok` is `TRUE` or `FALSE`.
+
+**Example.**
+
+```r
+check_ilike_model("model.ilike")
+check_ilike_model(text = "model { theta ~ norm(0, 1) }")
+```
+
+**Advice.** A file that compiles can still fail when it runs, because the arguments of moves and proposals are checked only when the algorithm starts. So also make a very short run.
+
+**See also.** Section \@ref(debugging), on reading errors; `write_model` (section \@ref(write-model)), which shows what the model says.
+
+### `check_gradient` and `check_hessian`: are the derivatives right? {#check-gradient}
+
+`check_gradient` compares the gradient of the log posterior with differences of the log posterior itself, element by element. `check_hessian` compares the second derivatives with differences of the gradient. Use them whenever you have written a derivative by hand (sections \@ref(user-factors) and \@ref(statement-hessians)).
+
+**Kind.** R functions.
+
+**Syntax.** `check_gradient(recipe, parameters)` and `check_hessian(recipe, parameters)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `parameters` | named list | required | the point at which to check |
+| `variables` | names | all in `parameters` | the variables to check. `check_hessian` stacks them in this order |
+| `index` | whole numbers | all factors | check these factors only |
+| `constants` | named list | none | values for the constants |
+| `algorithm` | text | the only one | the algorithm section, if there are several |
+
+**Output.** A data frame.
+
+| Function | Columns |
+|---|---|
+| `check_gradient` | `variable`, `element`, `gradient` (the model's), `finite_difference`, `error` |
+| `check_hessian` | `row` and `column` (positions among the stacked elements), `hessian` (the model's), `finite_difference`, `error` |
+
+`error` is the difference between the two, divided by the size of the second if that is above 1.
+
+**Example.**
+
+```r
+check_gradient("model.ilike", list(beta = c(0.3, -1), sigma = 0.8))
+check_gradient("model.ilike", list(beta = c(0.3, -1), sigma = 0.8), variables = "beta", index = 2)
+```
+
+**Advice.** Errors of about $10^{-6}$ or less are as good as finite differences can show. Check at a point where nothing is zero or equal by accident, since mistakes hide there. If a check fails, use `index` to find the factor. Check the gradient before the second derivatives, which are compared with it.
+
+## The size of an estimated likelihood {#estimate-variability}
+
+### `estimate_variability` {#estimate-variability-entry}
+
+When the likelihood is an estimate, from a particle filter for example, a chain gets stuck if the estimate is too variable: a lucky high value is hard to leave. A larger filter costs more at each iteration. This function estimates the likelihood many times at one point and says how to change the size.
+
+**Kind.** An R function.
+
+**Syntax.** `estimate_variability(recipe, parameters)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `parameters` | named list | required | the point, for example near the posterior mean |
+| `replicates` | whole number, 2 or more | 100 | the number of estimates |
+| `index` | whole numbers | all factors | the factors to estimate. Factors that are exact do not change the result |
+| `criterion` | `"relative_variance"` or `"log_sd"` | `"relative_variance"` | the measure to bring to `target`: $\mathrm{var}(\hat Z)/E(\hat Z)^2$, or the standard deviation of $\log \hat Z$ |
+| `target` | number above 0 | 1.5 for the first, 1.2 for the second | the value to aim at |
+| `constants`, `algorithm` | | | as above |
+| `seed` | whole number | random | the first seed. The estimates use `seed`, `seed + 1`, ... |
+
+**Output.** A list:
+
+| Element | Meaning |
+|---|---|
+| `scale` | **multiply the number of particles (or members, or simulations) by this.** `NA` if every estimate is the same |
+| `relative_variance`, `sd` | the two measures |
+| `largest_share` | the share of the largest estimate in their total |
+| `log_estimates` | the estimates |
+| `criterion`, `target` | as used |
+
+**Refuses.** A point where every estimate is 0.
+
+**Example.**
+
+```r
+v = estimate_variability("pmmh.ilike", list(a = 0.8), seed = 1)
+v$scale      # with 100 particles and scale = 2.4, use 240
+```
+
+**Advice.** The default rule follows @sherlock2024variance. The older rule, a standard deviation of about 1.2 for the log [@doucet2015efficient], agrees with it when the log estimate is close to normal. When the estimate has rare large values, the default is the safer guide.
+
+- `scale` assumes that the variance of the log estimate falls in proportion to the size. Run the function again at the new size to check.
+- A warning says when the largest estimate is more than a fifth of the total. The relative variance then rests on a few values: use more replicates or a larger filter. If the warning stays, the estimate may have heavy tails. A better proposal in the filter, or correlated estimates (section \@ref(algorithmic-pf)), may help.
+- For a synthetic likelihood, whose estimate is not unbiased, the rule is still a reasonable guide.
+
+## Proposals from an earlier run {#earlier-run}
+
+### `fit_proposal`: a proposal fitted to another run {#inference-fit-proposal}
+
+Turns the results of a cheap or earlier run into a proposal for importance sampling or SMC, or into starting points for MCMC. The first run may be approximate: new points are weighted by the posterior over the proposal, so a poor fit makes the estimates noisier, not wrong.
+
+$$q(\theta) = (1 - w)\, t_\nu(\theta;\, m, C) + w\, p(\theta)$$
+
+The first part is a multivariate $t$ with the mean $m$ and covariance $C$ of the run's final sample, on the scale where each parameter is unbounded (the log of a positive parameter, for example). The second is the prior.
+
+**Kind.** An R function.
+
+**Syntax.** `fit_proposal(fit, df = 5, prior_weight = 0.1, burn_in = 0, scale = "auto")`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `fit` | text, data frame or list | required | the first run: the folder of results of `MCMC`, `IS`, SMC, `IENKI` or `MFDS`; the output of a loading function, in the long format; or what `Laplace` returned |
+| `df` | number above 0 | 5 | the degrees of freedom $\nu$. The heavy tails keep the weights stable. `Inf` is a normal distribution |
+| `prior_weight` | number from 0, below 1 | 0.1 | the share $w$ of the prior |
+| `burn_in` | whole number | 0 | for `MCMC`: leave out this many stored iterations of each chain |
+| `scale` | `"auto"` or `"none"` | `"auto"` | the unbounded scale of each parameter, or the model's own |
+
+**Output.** An object to give as `proposal` to `IS`, `SMC`, `SMC_with_MCMC` or `SMC_marginal`. An annealing sequence then starts from it instead of the prior. Print it to see the means and standard deviations. It also holds:
+
+| Element | Use |
+|---|---|
+| `initial_values` | a function: `q$initial_values(4)` gives four starting points for `MCMC` |
+| `mean`, `covariance` | those of the sample, on the model's scale: a covariance for `mvnorm_rw`, for example |
+
+The attribute `components` of the estimate that `IS` returns says how much of the weight came from each part.
+
+**Refuses.**
+
+- Discrete parameters, or fewer points than there are parameter values.
+- A run of a model with other parameters.
+- A flat prior, unless `prior_weight = 0`: a flat prior cannot be simulated.
+- `MFDS` runs with `transform = cpp::f`, whose prior means something else to the other algorithms. Write the transformation as a deterministic node instead.
+- For `Laplace`: a `scale` other than the one that it used, or an approximation on the `transform` of its algorithm section.
+- SMC with `weighting = backward`, which takes no importance proposal.
+
+**Example.**
+
+```r
+MCMC("model.ilike", results_name = "fit", seed = 1)
+q = fit_proposal("fit", burn_in = 1000)
+IS("model.ilike", proposal = q, number_of_importance_points = 10000, seed = 2)
+MCMC("model.ilike", results_name = "again", initial_values = q$initial_values(4), seed = 3)
+```
+
+**Advice.** Give the second run a different `seed`.
+
+*Keep `prior_weight` above 0 when you can.* The prior covers what the first run missed. Suppose there are two modes, and the first run found one. Without the prior part, the other is lost, and the evidence is wrong with no sign of it in the effective sample size. With it, the few points that land in the other mode have large weights, so the effective sample size falls. A low effective sample size here is therefore a warning about the first run. Starting `MCMC` from `initial_values` has no such safeguard.
+
+**See also.** `MFDS(..., correct = TRUE)` and `Laplace(..., correct = TRUE)`, which do this in one call.
+
+### `mixture_centres`: the states of chains as centres {#mixture-centres}
+
+Takes the states of one or more chains as the centres of the components of a mixture proposal. This is *layered adaptive importance sampling* [@martino2017layered]: chains find where the posterior is, and importance sampling around their states gives the evidence.
+
+**Kind.** An R function, for the results of `MCMC`.
+
+**Syntax.** `mixture_centres(output, variable, burn_in = 0, thin = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | text or data frame | required | the folder of the results, or the output of `load_mcmc_output` in the long format |
+| `variable` | text | required | the variable whose states are the centres |
+| `burn_in` | number, 0 or more | 0 | leave out this many stored iterations of each chain |
+| `thin` | whole number, 1 or more | 1 | then keep every `thin`-th |
+
+**Output.** A matrix with one row for each state kept, and one column for each element of the variable.
+
+**Example.** The file has the centres as constants, one section for the chains and one for importance sampling. The defaults of the constants only let it compile before the centres are known.
+
+```
+data { y = [2, -1, 3] }
+constants {
+  matrix centres = [[-5, -5, 0], [5, 5, 0]]
+  int K = 2
+}
+model {
+  theta ~ mvnorm([0, 0, 0], 25 * diag(3))
+  y ~ mvnorm(theta, 4 * diag(3))
+}
+algorithm chains {
+  move m = metropolis(mvnorm_rw(theta, diag(3)))
+  termination = iterations(300)
+}
+algorithm grid {
+  proposal = mixture(k in 1:K, mvnorm(theta, centres[k, ], 1.5625 * diag(3)))
+}
+```
+
+```r
+MCMC("layers.ilike", algorithm = "chains", number_of_chains = 4, results_name = "chains", seed = 1)
+centres = mixture_centres("chains", "theta", burn_in = 100, thin = 20)
+recipe = compile("layers.ilike", constants = list(centres = centres, K = nrow(centres)))
+IS(recipe, algorithm = "grid", number_of_importance_points = 2000, seed = 2)
+```
+
+**Advice.** A few dozen centres are usually enough, since each point's weight needs the density of every component. The components should be wide enough to overlap.
+
+**See also.** `mixture` (section \@ref(is-mixture)).
+
+## The learning rate of a loss {#choosing-rate}
+
+In a generalised posterior (section \@ref(generalised-bayes)), $\pi(\theta)\exp\{-w L(\theta)\}$, a loss $L$ takes the place of the log likelihood, and the **learning rate** $w$ sets how strongly the data count. It has no single right value. Two functions propose one:
+
+| Function | Chooses the rate by | Costs |
+|---|---|---|
+| `calibrate_rate` | a rule that matches the loss with something else | little, except for `method = "coverage"` |
+| `tune_rate` | how well each posterior predicts data that it has not seen | one SMC run, or one for each fold |
+
+Both return `rate`. Write it in the model, for example `rate med = 0.7`, or as `rate = 0.7` in a scoring rule.
+
+**The rate already in the file.** A model may be compiled with a rate other than 1. Tell the functions with `current_rate`, or the answer will be wrong by that factor.
+
+### `calibrate_rate`: by a rule {#calibrate-rate}
+
+**Kind.** An R function.
+
+**Syntax.** `calibrate_rate(recipe, factor, method = "reference")`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `factor` | name or number | required | the loss |
+| `method` | one of the four below | `"reference"` | the rule |
+| `current_rate` | number above 0 | 1; for `pro(...)`, read from the model | the rate that the loss was compiled with |
+| `constants` | named list | none | values for the constants |
+| `seed` | whole number | 1 | the seed |
+
+| `method =` | The rule | Its arguments |
+|---|---|---|
+| `"reference"` | the loss changes between parameter values by as much as another factor does, so the two posteriors have about the same scale [@pacchiardi2024generalized] | `reference`: the other factor, such as a likelihood or a synthetic likelihood, required. `reference_recipe`: the model that holds it, if another, with the same parameters. `pairs`: pairs of prior draws, 200 |
+| `"unit_information"` | the loss of one observation carries as much information as the prior [@bissiri2016general] | `observations`: how many there are, required. `minimiser`. `pairs`: prior draws, 200 |
+| `"information"` | the posterior's precision matches the sampling variability of the loss's minimiser [@lyddon2019general] | `data`: needed unless the loss is written as statements. `minimiser`. `step`: of the differences, $10^{-4}$, relative to the parameter |
+| `"coverage"` | the posterior's credible regions are also confidence regions of the same level [@syring2019calibrating] | `data`, `algorithm` and `rates`: required. `level`: 0.95. `bootstraps`: resamples of the data, 100. `minimiser` |
+
+In these, `data` is a named list with one observation in each row, `minimiser` is the parameter value where the loss is least, a named list, which is found for you if left out, and `rates` is a vector of rates to try. With the last two methods, `pairs` is the number of prior draws among which the search for the minimiser starts.
+
+**What each computes.** With $\hat\theta$ the minimiser, $n$ observations and $p$ parameters:
+
+- *Reference.* The median, over pairs of prior draws, of $\{L_{\text{ref}}(\theta) - L_{\text{ref}}(\theta')\} / \{L(\theta) - L(\theta')\}$, where $-L_{\text{ref}}$ is the log of the reference factor.
+- *Unit information.* $w = E_\pi[\log\{\pi(\hat\theta_\pi)/\pi(\theta)\}] \big/ \{L(\hat\theta)/(n - p)\}$, with $\hat\theta_\pi$ the mode of the prior. It assumes that the loss of one observation is 0 at its own best value, as for $|y - \theta|$.
+- *Information.* $w = \mathrm{tr}(J I^{-1} J^\top)/\mathrm{tr}(J)$, with $J$ the mean second derivative of the observations' losses at $\hat\theta$, and $I$ the mean outer product of their gradients.
+- *Coverage.* For each resample of the data, one SMC run gives the posterior at every rate. The coverage of a rate is the share of resamples whose credible ellipsoid contains $\hat\theta$. It falls as the rate grows, and the answer is where it crosses `level`, interpolated between the rates. `algorithm` is as for `tune_rate`.
+
+**Output.** A list with `rate`, `method`, and what led to it:
+
+| `method` | Also returned |
+|---|---|
+| `"reference"` | `ratios`, one for each pair |
+| `"unit_information"` | `prior_information`, `unit_loss`, `prior_mode`, `minimiser` |
+| `"information"` | `J`, `I`, `observations`, `minimiser` |
+| `"coverage"` | `coverage` (a data frame of each rate and its coverage), `level`, `minimiser` |
+
+**Refuses.** For `"unit_information"`: a flat prior; no more observations than parameters; a loss that is not above 0 at its minimiser. For `"information"`: no more observations than parameters. For `"coverage"`: fewer than two rates, or a `pro(...)` factor. With `covariates` in the scoring rule: `data` without them.
+
+**Example.** The median by its absolute loss:
+
+```
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+constants { int n = 10; real w = 1 }
+model {
+  theta ~ norm(0, 3)
+  for (i in 1:n) factor med += loss(abs(y[i] - theta))
+  rate med = w
+}
+```
+
+```r
+r = calibrate_rate("median.ilike", "med", method = "unit_information", observations = 10)
+recipe = compile("median.ilike", constants = list(w = r$rate))
+```
+
+**Advice.** Use `"reference"` when a rough likelihood is available, and `"information"` when each observation has a smooth loss of its own. For a scoring rule, `"information"` uses the same simulations at every point, and a larger step, such as `step = 0.05`, smooths over the kinks of the estimate. `"coverage"` is the most costly: one SMC run for each resample. If it warns that the coverage never crosses the level, widen `rates`.
+
+*For `pro(...)` factors* (section \@ref(pro-posteriors)), the rules are applied where all the copies are equal, and a warning says that their theory does not cover this. The list then also has `gibbs_rate`, the rate for one copy, and `copies`; `rate` is their product. `tune_rate` is the better choice there.
+
+### `tune_rate`: by prediction {#tune-rate}
+
+Finds the posterior at each candidate rate from training data, predicts test data with it, and chooses the rate with the best score. One SMC run gives every posterior, since each rate is one of its targets.
+
+**Kind.** An R function.
+
+**Syntax.** `tune_rate(recipe, factor, rates, algorithm = "...")`, with either `test` or `folds` and `data`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `factor` | name or number | required | the loss |
+| `rates` | numbers above 0 | required | the candidates |
+| `algorithm` | text | required | an SMC section that anneals the loss alone (below) |
+| `test` | named list | give this or `folds` | the test data, one observation in each row |
+| `train` | named list | the model's data | the training data |
+| `folds` | whole number, 2 or more | give this or `test` | cross-validation with this many groups |
+| `data` | named list | needed with `folds` | the data to divide |
+| `split` | `"random"`, `"contiguous"` or `"forward"` | `"random"` | with `folds`: how to divide the rows (below) |
+| `score` | `"factor"` or `"log"` | `"factor"` | how a prediction is scored (below) |
+| `points` | whole number | 100 | for `"factor"`: simulations at each particle |
+| `current_rate` | number above 0 | 1; for `pro(...)`, read from the model | the rate that the loss was compiled with |
+| `repeats` | whole number | 1 | make the whole comparison this many times, with different seeds |
+| `constants`, `seed` | | none, 1 | as for `calibrate_rate` |
+
+**The algorithm section** has `sequence = annealing(power, [0, 1], factors = [g])`, with the loss alone in `factors`. Its schedule is replaced by 0 and the rates. Its moves, `particles` and `target` are used as they are.
+
+| `score =` | For | A prediction is scored by |
+|---|---|---|
+| `"factor"` | a scoring rule, `sbi(energy_score(...), ...)` and the like | the same rule, applied to simulations from all the particles together |
+| `"log"` | a loss that is minus a log likelihood, such as a likelihood with `rate` | minus the log of the predictive density |
+
+| `split =` | The rows are divided | For |
+|---|---|---|
+| `"random"` | at random | observations in no particular order |
+| `"contiguous"` | into blocks of consecutive rows, each predicted from all the others | data whose dependence fades quickly |
+| `"forward"` | into the same blocks, each from the second on predicted from those before it | time series: how well does the past forecast the future? |
+
+**Output.** A list:
+
+| Element | Holds |
+|---|---|
+| `rate` | the rate with the smallest score |
+| `scores` | a row for each rate: `rate`, `score`, and `score_sd` over the repeats. Without `folds` also `khat`, and the mean and standard deviation of each parameter, such as `mean_theta` and `sd_theta` |
+| `posteriors` | without `folds`: for each rate, the particles (`points`) and their `log_weights` |
+| `folds`, `assignment` | with `folds`: the table of each group, and the group of each row |
+
+**Refuses.** A section that anneals anything but the loss. `test` or `train` together with `folds`. `split` without `folds`. With `score = "log"`, a likelihood whose loop runs to a number or a constant: write `for (i in 1:length(y))`.
+
+**Example.** The rate of a normal likelihood, for data with an outlier:
+
+```
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+model {
+  theta ~ norm(0, 3)
+  for (i in 1:length(y)) y[i] ~ norm(theta, 1)
+}
+algorithm rates {
+  move m = metropolis(norm_rw(theta, 0.6), smc_adapt = gaussian())
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1], factors = [y])
+  particles = 1000
+}
+```
+
+```r
+y = c(1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0)
+tuned = tune_rate("outlier.ilike", "y", rates = c(0.25, 0.5, 1, 2), algorithm = "rates",
+                  score = "log", folds = 5, data = list(y = y), repeats = 3)
+tuned$scores
+```
+
+To use the chosen rate, add `rate y = 0.5` (say) to the model.
+
+**Advice.** The scores are estimates. Use `repeats`, and take a difference seriously only if it is large compared with `score_sd`. A `khat` above 0.7 means that the particles at that rate are unreliable: add rates in between, or particles.
+
+*For a time series*, each test row is predicted alone, given the parameters. So a row must carry the past that it depends on. For an autoregression, write `y[i] ~ norm(a * x[i], s)` and give the lagged values as data: `data = list(y = y[-1], x = y[-n])`.
+
+**See also.** `leave_out` (section \@ref(leave-out)), which compares models from one sample, and `reweight`, which shows how the posterior changes with the rate.
+
+## Active subspaces {#active-subspaces}
+
+A long parameter $\theta$ may affect the likelihood along only a few directions. These span its **active subspace** [@constantine_accelerating_2016]. With $A$ holding the active directions and $B$ the rest, together orthonormal,
+
+$$\theta = A a + B i,$$
+
+and the *active variables* $a$ are few, while the *inactive variables* $i$ mostly follow the prior. An algorithm can then work hard on $a$ and treat $i$ cheaply.
+
+**Four ways to use it.**
+
+| You want | Use |
+|---|---|
+| to see how many directions matter | the R function `active_subspace` |
+| a model whose variables are $a$ and $i$, for `MCMC` or SMC | the statement `reparameterise` |
+| moves in SMC along directions that are estimated again at each step | `subspace s = active_subspace(theta, ...)` in the algorithm section (section \@ref(smc-subspace)) |
+| the same, with $i$ integrated out at each particle | `integrate ... with is(..., as = T)` and `reproject` |
+
+### `active_subspace`: find the directions {#active-subspace-function}
+
+Computes the eigenvectors of the average outer product of the likelihood's gradient,
+
+$$\hat C = \sum_m w_m\, \nabla \log l(\theta_m)\, \nabla \log l(\theta_m)^\top.$$
+
+Large eigenvalues belong to the directions that matter.
+
+**Kind.** An R function. The likelihood needs a gradient.
+
+**Syntax.** `active_subspace(recipe, variable)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `variable` | text | required | the vector $\theta$ |
+| `k` | number | 0.9 | the number of directions, a whole number; or a number between 0 and 1: as few as hold this share of the sum of the eigenvalues |
+| `draws` | whole number, 1 or more | 1000 | the number of prior draws $\theta_m$, when `points` is not given |
+| `points` | matrix | prior draws | the points $\theta_m$, one in each row |
+| `weights` | numbers, 0 or more | equal | with `points`: the weights $w_m$, such as those of SMC particles |
+| `parameters` | named list | none | with `points`: the values of the model's other variables |
+| `index` | whole numbers | all except the priors | the factors that make up $l$ |
+| `constants`, `algorithm` | | | as at the start of the chapter |
+| `seed` | whole number | random | the seed of the draws |
+
+**Output.** A list:
+
+| Element | Holds |
+|---|---|
+| `values`, `vectors` | the eigenvalues, largest first, and their eigenvectors, in columns |
+| `k`, `A`, `B` | the number of active directions, and the two parts of the eigenvectors |
+| `C` | $\hat C$ |
+| `points`, `gradients` | the points and the gradients there, in rows |
+
+**Refuses.** A gradient that is not finite at some point. `k` above the length of the variable. A share `k` when every gradient is 0.
+
+**Example.** From the posterior rather than the prior:
+
+```r
+draws = load_mcmc_output("pilot", wide = TRUE)
+theta = as.matrix(draws[grepl("^theta_", names(draws))])
+s = active_subspace("model.ilike", "theta", points = theta, k = 0.95)
+plot(s$values, log = "y")
+s$k
+```
+
+**Advice.** Look for a gap in the eigenvalues: a sharp fall after the first few is what makes the method work. The directions that matter over the prior and over the posterior may differ; the posterior's are usually the more useful.
+
+### `reparameterise`: a model in the new variables {#reparameterise}
+
+Replaces $\theta$ in the model by $a$ and $i$. The likelihood is left as it is written, and still reads $\theta$.
+
+**Kind.** A model statement.
+
+**Syntax.** Let ilike find the directions when compiling, or give them:
+
+```
+reparameterise theta = active_subspace(active = a, inactive = i, k = 0.9, draws = 1000, seed = 1)
+reparameterise theta = A %*% a + B %*% i
+```
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `active`, `inactive` | new names | required | the names of $a$ and $i$ |
+| `k` | number | 0.9 | as for the R function |
+| `draws` | whole number | 1000 | the number of prior draws |
+| `seed` | whole number | 1 | the seed, so that compiling twice gives the same model |
+
+In the second form, `A` and `B` are matrices known when compiling, usually constants given in `compile(..., constants = list(A = s$A, B = s$B))`.
+
+**What it does.** The prior of $\theta$ must be normal, and is replaced by those of $a$ and $i$. With mean $\mu$, covariance $\Sigma$ and $K = B^\top \Sigma A (A^\top \Sigma A)^{-1}$,
+
+$$a \sim \mathcal{N}(A^\top\mu,\, A^\top\Sigma A), \qquad i \mid a \sim \mathcal{N}\big(B^\top\mu + K(a - A^\top\mu),\; B^\top\Sigma B - K A^\top\Sigma B\big).$$
+
+The posterior is unchanged. If the elements of $\theta$ are independent with equal variances, $a$ and $i$ are independent in the prior.
+
+- **Moves** are written on `a` and `i`, not on `theta`.
+- **Results** have `a`, `i` and `theta`.
+- **A likelihood written in C++** reads `theta` as before. Its gradient, if a move needs one, must be a C++ function too, `gradient = cpp::g`.
+- `recipe$active_subspace` holds the eigenvalues, `k`, `A` and `B` that were found.
+
+**Refuses.**
+
+- A prior other than `theta ~ mvnorm(m, S)`, or `for (j in 1:d) theta[j] ~ norm(m, s)` with `m` and `s` numbers or `c[j]` for a vector `c`, with values known when compiling.
+- A second `reparameterise`; names that are already used; `A` and `B` that are not orthonormal, or that leave no inactive direction.
+- For a likelihood written as a function: functions in other languages, templates on the number type, `gradient = autodiff`, and second derivatives. Priors written as functions, and simulators, do not see `theta`.
+
+**Example.** The data inform only the sum of 25 parameters. The inactive variables are drawn afresh from their prior, and a random walk moves the active one:
+
+```
+constants { vector one = rep(1, 25) }
+data { ybar = 0.109 }
+
+model {
+  for (j in 1:25) theta[j] ~ norm(0, 70.7)
+  reparameterise theta = active_subspace(active = a, inactive = i, k = 1)
+  g <- t(one) %*% theta
+  ybar ~ norm(g[1], 0.1)
+}
+
+algorithm mcmc {
+  move mi = metropolis_hastings(prior(i))
+  move ma = metropolis(norm_rw(a, 0.06))
+  termination = iterations(10000)
+}
+```
+
+**Advice.** `prior(i)` (section \@ref(prior-proposal)) is accepted nearly always if the subspace is good. Many rejections mean that `k` is too small. In place of the random walk, `conditional_smc(a, ...)` with a kernel (section \@ref(conditional-smc-sampler)) moves $a$ further at each iteration.
+
+### Integrating the inactive variables out {#integrate-inactive}
+
+After `reparameterise`, the inactive variables can be integrated out, so that the algorithm moves $a$ alone. The likelihood of $a$, $\int p(i \mid a)\, l(Aa + Bi)\, di$, is estimated without bias, by importance sampling or by SMC.
+
+**Kind.** The statement `integrate` (section \@ref(integrate)), on the inactive variable.
+
+```
+integrate i with is(points = 10, keep = true)
+
+integrate i with smc(particles = 10, move = metropolis_hastings(prior(i)),
+                     sequence = annealing(power, [0, 0.0625, 0.4823, 1]),
+                     termination = iterations(1), keep = true)
+```
+
+The algorithm then needs only a move on `a`. A likelihood written as a function is taken into the integral, since it reads $\theta$.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `keep` | `false` | store the inner points, which are needed for the posterior of $\theta$ |
+| `anneal` | `outside` | in `SMC` with an annealing sequence: `outside` raises the *estimate* to the power. `inside` puts the power on the likelihood *within* the integral, so that each step has the exact tempered posterior of $a$ |
+
+Both values of `anneal` are exact at the end. With `anneal = inside`, `is` keeps each particle's points and weights them again at each step, and `smc` has no `sequence` of its own: it follows the outer one.
+
+**The posterior of $\theta$.** With `keep = true`, `load_smc_output` with `nesting_level = 1` (section \@ref(nested-output)) gives the inner points, with $\theta$ at each. Use all of them, with their weights. After `MCMC`:
+
+```r
+n = load_smc_output("run", nesting_level = 1, factor = 2, as.mcmc = TRUE)
+n = n[n$ParameterName == "theta" & n$Target == max(n$Target), ]
+tapply(n$Value * exp(n$LogWeight), n$Dimension, sum) / length(unique(n$ExternalIndex))    # the means
+```
+
+After `SMC` with `anneal = inside`:
+
+```r
+n = load_smc_output("run", nesting_level = 1, factor = 2, wide = TRUE)
+n = n[n$ExternalTarget == max(n$ExternalTarget), ]
+colSums(exp(n$LogWeight) * as.matrix(n[grepl("^theta_", names(n))]))                      # the means
+```
+
+**Refuses.** `sample_path(i)` and `conditional_smc(i)` with `anneal = inside`.
+
+**Advice.** Do not draw new inner points for the final particles yourself: averages over a few fresh points for each particle are biased, however many particles there are.
+
+### The points as a variable of the model {#integrate-points}
+
+`as = P` makes the inner points a variable, with one row for each point. Every move can then work on them, and gradient-based moves can work on the other parameters with the points held.
+
+```
+model {
+  // (here the statements of the model, with reparameterise theta = ...)
+  integrate i with is(points = 10, anneal = inside, as = P)
+}
+
+algorithm smc {
+  move r = metropolis_hastings(prior(P))              // the points drawn afresh, a held
+  move ma = metropolis_hastings(langevin(a, 1, 0.6))  // a moved, the points held
+  sweep = deterministic(r, ma)
+  termination = iterations(1)
+  sequence = annealing(power, [0, 0.01, 0.1, 0.3, 1])
+}
+```
+
+ilike adds the prior of the rows, made from the prior of `i`, which may read `a`.
+
+**Refuses.** `as` with `smc`: it is for `is` only. `points` that are not known when compiling. A prior of `i` that is not written `i ~ dist(...)` or `for (j in 1:d) i[j] ~ dist(...)`.
+
+This works on any variable that `integrate` takes, not only on inactive ones. The next section uses it on $\theta$ itself.
+
+### `reproject`: directions that follow the particles {#reproject}
+
+The directions that matter change as SMC goes from the prior to the posterior. `reproject` estimates them again at each target, and moves every particle to the new ones without changing what it stands for [@ripoli_sequential_2024].
+
+**Kind.** A setting of an SMC algorithm section, `transformation = ...`. It is the only transformation there is.
+
+**Syntax.** `transformation = reproject(T, s, order = before_weighting)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `T` | variable | required | the points: `as = T` in `integrate theta with is(...)` |
+| `s` | subspace | required | a subspace of `T`, declared in the section |
+| `order` | `before_weighting` or `after_weighting` | `before_weighting` | find the new directions before the weights of the new target, which can then use them; or after |
+
+**Example.**
+
+```
+constants { vector one = rep(1, 6); matrix S0 = [[1]] }
+data { y = 1.5 }
+
+model {
+  for (j in 1:6) theta[j] ~ norm(0.3, 1.4142135623730951)
+  integrate theta with is(points = 10, anneal = inside, keep = true, as = T)
+  g <- t(one) %*% theta
+  y ~ norm(g[1], 0.1)
+}
+
+algorithm smc {
+  subspace s = active_subspace(T, k = 1, estimate = adaptive)
+  transformation = reproject(T, s)
+  move r = metropolis_hastings(prior(T, subspace = s.inactive))
+  move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))
+  sweep = deterministic(r, ma)
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.003, 0.01, 0.03, 0.1, 0.3, 1])
+}
+```
+
+Here the model stays in $\theta$, with no `reparameterise`. All the rows of `T` in a particle share their active part, and differ in their inactive parts.
+
+**What it does at each target.**
+
+1. It estimates the directions from every point, with the weights of the particles and of their points.
+2. For each particle, it chooses one point by the points' weights and keeps it. Its active part, in the new directions, is the particle's $a$.
+3. It draws the other points afresh from the prior, given that $a$.
+
+This leaves the target unchanged, so the particles' weights need no correction.
+
+**The moves** name a block of the subspace:
+
+| Written on `T` | Moves |
+|---|---|
+| `prior(T, subspace = s.inactive)` | the inactive parts: drawn afresh from the prior given $a$ |
+| a random walk, `langevin` or `hmc` with `subspace = s.active` | $a$, with the inactive parts held |
+| a random walk or `langevin` with `subspace = s.active, fresh = s.inactive` | both together, in `metropolis_hastings`: $a$ is moved, and new inactive parts are drawn for it |
+| the same with `fresh_rho = r` | as the last, but the inactive parts take a small step instead: `r` from 0 (drawn afresh) to just below 1 |
+
+**Refuses.** `T` that is not the points of an `integrate`, or a subspace of another variable. A prior of $\theta$ that is not normal with values known when compiling. `pcn` on the active block of points.
+
+**Advice.** Start with `k = 0.9`, or with `k = ess()`, which chooses the number of directions by how well the points integrate the rest (section \@ref(smc-subspace)). `load_smc_output` shows the number at each target in the column `SubspaceK_s`. With `after_weighting` the directions come from newer particles, but a larger number of them helps the weights only one target later.
+
+## Hidden Markov models {#forward-backward}
+
+### `forward_backward`: the states, given the parameters {#forward-backward-entry}
+
+For a model whose state takes the values $1, \ldots, K$ (section \@ref(finite-state)), computes the probability of each state at each time, and the most probable path. All are exact at given parameters. Given a chain on the parameters, it averages them over the chain.
+
+**Kind.** An R function, for a model with `forward(inner)` (section \@ref(algorithmic-forward)), or with the path held by `ssm(inner, path = x)` (section \@ref(ffbs)).
+
+**Syntax.** `forward_backward(recipe, parameters = list(...))` or `forward_backward(recipe, results_directory = "run")`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `parameters` | named list | give this or `results_directory` | the values of the parameters |
+| `results_directory` | text | give this or `parameters` | the folder of an `MCMC` run on the parameters |
+| `burn_in` | whole number | 0 | with a run: leave out this many stored iterations of each chain |
+| `factor` | whole number | the only one | the position of the factor, if several have a finite state |
+| `pairwise` | `TRUE` or `FALSE` | `FALSE` | also the joint probabilities of the states at neighbouring times |
+| `constants` | named list | none | values for the constants |
+| `algorithm` | text | the only one | the name of the algorithm section, if the file has several |
+
+**Output.** A list. For a series of $T$ times:
+
+| Element | Holds | With a run |
+|---|---|---|
+| `log_likelihood` | the log likelihood | |
+| `filtering` | a $T \times K$ matrix: row $t$ is $p(x_t \mid y_{1:t})$ | |
+| `smoothing` | a $T \times K$ matrix: row $t$ is $p(x_t \mid y_{1:T})$ | averaged |
+| `viterbi` | the most probable path, with values from 1 to $K$ | |
+| `pairwise` | a $K \times K \times (T - 1)$ array: slice $t$ is $p(x_t = i, x_{t+1} = j \mid y_{1:T})$ | averaged |
+| `points` | | the number of points averaged |
+
+*A state of several variables.* $K$ counts the joint values, numbered with the first variable changing fastest, and that is the order of the columns. `viterbi` is then a matrix with a column for each variable, and `variables` names them.
+
+*Several steps between observations.* The values are those at the observation times. `viterbi` is then taken from the most probable path over every step.
+
+**Refuses.** Both `parameters` and `results_directory`, or neither. A recipe with several algorithm sections: use a file with one.
+
+**Example.**
+
+```r
+recipe = compile("hmm.ilike")
+at = forward_backward(recipe, parameters = list(p = 0.3))
+at$viterbi
+MCMC(recipe, results_name = "hmm", seed = 1)
+matplot(forward_backward(recipe, results_directory = "hmm", burn_in = 1000)$smoothing, type = "l")
+```
+
+**Advice.** With a run, this estimates $p(x_t = k \mid y)$ with the parameters integrated out. The run need not have drawn any paths. It is better than counting the paths of `sample_path` when the probabilities are small.
+
+## Spectra {#spectra}
+
+These functions go with the Whittle likelihood (section \@ref(whittle)), which compares the periodogram of a stationary series with the spectral density of a model. The spectral density $f$ is a function of the frequency $\omega$, in radians for each time step, on $(-\pi, \pi]$, and its integral is the variance of the series.
+
+### `periodogram` and `fourier_frequencies`: prepare the data {#periodogram}
+
+$$I_k = \frac{1}{2\pi n}\Big|\sum_{t=1}^n y_t e^{-i\omega_k t}\Big|^2, \qquad \omega_k = \frac{2\pi k}{n}, \qquad k = 1, \ldots, \lfloor (n - 1)/2 \rfloor$$
+
+**Kind.** R functions.
+
+**Syntax.** `periodogram(y)` and `fourier_frequencies(n)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `y` | numeric vector, 3 values or more | required | the series, equally spaced in time |
+| `n` | whole number, 3 or more | required | the length of the series |
+
+**Output.** `periodogram` returns the ordinates $I_k$, with the frequencies as the attribute `frequencies`. `fourier_frequencies` returns the $\omega_k$. The frequencies 0 and $\pi$ are left out, so that each ordinate is close to exponential with mean $f(\omega_k)$.
+
+**Refuses.** Missing or infinite values.
+
+**Example.** For a model that has `S ~ whittle(f)`, with data `S` and `w`:
+
+```r
+S = as.numeric(periodogram(y))
+w = fourier_frequencies(length(y))
+```
+
+**Advice.** You need these only when the model gives $f$ as a vector. For `y ~ whittle(ar_spectrum(...))` and the like, the data are the series itself.
+
+### `ar_spectrum`, `arma_spectrum`, `sde_spectrum` and `lorentzian`: spectral densities {#spectral-densities}
+
+The spectral densities of the model language, with the same names and arguments, as R functions. Use them to plot a fitted spectrum, or with the two functions below.
+
+**Kind.** R functions, each of which returns a function of the frequency.
+
+**Syntax.**
+
+| Call | The spectrum of |
+|---|---|
+| `ar_spectrum(phi, s2)` | $y_t = \sum_j \phi_j y_{t-j} + \epsilon_t$, with $\epsilon_t$ of variance `s2` |
+| `arma_spectrum(phi, theta, s2)` | the same, with $\sum_j \theta_j \epsilon_{t-j}$ added |
+| `sde_spectrum(linear, diffusion, observe, noise = 0, time_step = 1)` | $y_k = H x(k\Delta) + e_k$, where $dx = A x\,dt + \Sigma\,dW$ |
+| `lorentzian(a, mu, v, c = 0)` | peaks: $c + \sum_j a_j / \{1 + (\omega - \mu_j)^2/v_j\}$ |
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `phi`, `theta` | numbers | required | the coefficients |
+| `s2` | number | required | the variance of the innovations |
+| `linear`, `diffusion` | matrices | required | $A$ and $\Sigma$. For a nonlinear equation near a stable equilibrium, $A$ is the Jacobian of the drift there |
+| `observe` | matrix | required | $H$: one row for each series, and one column for each element of the state |
+| `noise` | number, vector or matrix | 0 | the variance of $e_k$. For several series, one number for all, one for each, or a covariance matrix |
+| `time_step` | number | 1 | $\Delta$, the time between observations |
+| `a`, `mu`, `v` | numbers, as many in each | required | the heights, places and widths of the peaks |
+| `c` | number | 0 | the floor beneath them |
+
+**Output.** A function of a vector of frequencies. `sde_spectrum` is the spectrum of the *sampled* series, and is infinite if the process is not stationary. With several series it returns a complex array, $p \times p \times$ the number of frequencies, of cross-spectral matrices.
+
+**Example.** The data with a fitted spectrum:
+
+```r
+w = fourier_frequencies(length(y))
+plot(w, periodogram(y), log = "y")
+lines(w, ar_spectrum(c(0.6, -0.3), 1)(w))
+```
+
+### `whittle_diagnostic`: is the Whittle likelihood accurate? {#whittle-diagnostic}
+
+The Whittle likelihood ignores the covariances between frequencies. These are at most $\phi/n$, with $\phi = \sum_h |h|\,|\gamma(h)|$ and $\gamma$ the autocovariance of the series. This function compares that bound with the largest value of the spectrum [@maybank2017fast].
+
+**Kind.** An R function.
+
+**Syntax.** `whittle_diagnostic(spectrum, n, threshold = 0.01, grid = 2^14)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `spectrum` | function | required | a spectral density, from one of the functions above or your own |
+| `n` | whole number | required | the length of the series |
+| `threshold` | number | 0.01 | the ratio below which the likelihood counts as accurate |
+| `grid` | whole number | $2^{14}$ | the number of frequencies used to find $\gamma$ |
+
+**Output.** A list: `phi`; `ratio`, which is $\phi/(2\pi n \max f)$; and `accurate`, whether it is below `threshold`.
+
+**Refuses.** A spectrum that is infinite or negative somewhere, such as that of a process that is not stationary.
+
+**Example.** `whittle_diagnostic(ar_spectrum(0.5, 1), n = 1000)$accurate`
+
+**Advice.** The answer depends on the parameters, so try a few points of the posterior. The ratio is large for short series, and for series with a long memory: near a unit root, or oscillations that die out slowly. The check is cautious: the likelihood can be good enough when it fails. For a nonlinear model described by its linearisation, it says nothing about the linearisation.
+
+### `time_frequency`: a spectrum that changes with time {#time-frequency}
+
+For a particle filter whose state gives the spectrum of a signal (a model with `factor obs = local_whittle(...)`, chapter \@ref(ssm)), computes the posterior mean of the spectrum at each time.
+
+**Kind.** An R function, for the results of `PF`.
+
+**Syntax.** `time_frequency(results, spectrum, frequencies = pi*(1:64)/64, index = "i")`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results` | text or data frame | required | the folder of the results, or the output of `load_smc_output` in the long format |
+| `spectrum` | function | required | given one particle, a named list of its variables, returns its spectral density, a function of the frequency |
+| `frequencies` | numbers | 64 values from $\pi/64$ to $\pi$ | the frequencies, in radians for each time step |
+| `index` | text | `"i"` | the name of the time index in `time = ssm(...)` |
+| `results_path` | text | the working directory | the folder that holds the folder `results` |
+
+**Output.** A data frame with one row for each time and frequency: `Target`, the step of the filter; `Index`, the value of the time index; `Frequency`; and `Mean`. For several series, whose `spectrum` returns an array as `sde_spectrum` does, there is a row for each pair of series: `Row` and `Column` say which, `Mean` is the real part and `Imaginary` the imaginary part. The spectrum of a single series is where `Row` equals `Column`.
+
+**Example.**
+
+```r
+recipe = compile(system.file("extdata", "lang_local_whittle_chirp.ilike", package = "ilike"))
+PF(recipe, results_name = "chirp", seed = 1)
+tf = time_frequency("chirp", function(p) lorentzian(0.8, p$theta[1], 0.01, 0.04))
+library(ggplot2)
+ggplot(tf, aes(Index, Frequency, fill = log(Mean))) + geom_raster()
+```
+
+**Advice.** Write `spectrum` with the same numbers as in the model file. Every time must be in the results, as it is by default. If the filter is run with `write_to_file_at_each_iteration = FALSE`, set `smc_iterations_to_store` to at least the number of times.

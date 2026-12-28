@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="" xml:lang="">
+<head>
+
+  <meta charset="utf-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>36.4 Models written in BUGS, JAGS or NIMBLE | ilike documentation</title>
+  <meta name="description" content="Documentation for the ilike R package." />
+  <meta name="generator" content="bookdown 0.48 and GitBook 2.6.7" />
+
+  <meta property="og:title" content="36.4 Models written in BUGS, JAGS or NIMBLE | ilike documentation" />
+  <meta property="og:type" content="book" />
+  
+  <meta property="og:description" content="Documentation for the ilike R package." />
+  <meta name="github-repo" content="richardgeveritt/ilike_documentation" />
+
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="36.4 Models written in BUGS, JAGS or NIMBLE | ilike documentation" />
+  
+  <meta name="twitter:description" content="Documentation for the ilike R package." />
+  
+
+<meta name="author" content="Richard G. Everitt" />
+
+
+<meta name="date" content="2026-12-28" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  
+  
+<link rel="prev" href="from-pymc.html"/>
+<link rel="next" href="verified.html"/>
+<script src="libs/jquery-3.6.0/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fuse.js@6.4.6/dist/fuse.min.js"></script>
+<link href="libs/gitbook-2.6.7/css/style.css" rel="stylesheet" />
+<link href="libs/gitbook-2.6.7/css/plugin-table.css" rel="stylesheet" />
+<link href="libs/gitbook-2.6.7/css/plugin-bookdown.css" rel="stylesheet" />
+<link href="libs/gitbook-2.6.7/css/plugin-highlight.css" rel="stylesheet" />
+<link href="libs/gitbook-2.6.7/css/plugin-search.css" rel="stylesheet" />
+<link href="libs/gitbook-2.6.7/css/plugin-fontsettings.css" rel="stylesheet" />
+<link href="libs/gitbook-2.6.7/css/plugin-clipboard.css" rel="stylesheet" />
+
+
+
+
+
+
+
+
+<link href="libs/anchor-sections-1.1.0/anchor-sections.css" rel="stylesheet" />
+<link href="libs/anchor-sections-1.1.0/anchor-sections-hash.css" rel="stylesheet" />
+<script src="libs/anchor-sections-1.1.0/anchor-sections.js"></script>
+
+
+<style type="text/css">
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+    color: #aaaaaa;
+  }
+pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+code span.at { color: #7d9029; } /* Attribute */
+code span.bn { color: #40a070; } /* BaseN */
+code span.bu { color: #008000; } /* BuiltIn */
+code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+code span.ch { color: #4070a0; } /* Char */
+code span.cn { color: #880000; } /* Constant */
+code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+code span.dt { color: #902000; } /* DataType */
+code span.dv { color: #40a070; } /* DecVal */
+code span.er { color: #ff0000; font-weight: bold; } /* Error */
+code span.ex { } /* Extension */
+code span.fl { color: #40a070; } /* Float */
+code span.fu { color: #06287e; } /* Function */
+code span.im { color: #008000; font-weight: bold; } /* Import */
+code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+code span.op { color: #666666; } /* Operator */
+code span.ot { color: #007020; } /* Other */
+code span.pp { color: #bc7a00; } /* Preprocessor */
+code span.sc { color: #4070a0; } /* SpecialChar */
+code span.ss { color: #bb6688; } /* SpecialString */
+code span.st { color: #4070a0; } /* String */
+code span.va { color: #19177c; } /* Variable */
+code span.vs { color: #4070a0; } /* VerbatimString */
+code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+</style>
+
+<style type="text/css">
+  
+  div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+</style>
+<style type="text/css">
+/* Used with Pandoc 2.11+ new --citeproc when CSL is used */
+div.csl-bib-body { }
+div.csl-entry {
+  clear: both;
+}
+.hanging div.csl-entry {
+  margin-left:2em;
+  text-indent:-2em;
+}
+div.csl-left-margin {
+  min-width:2em;
+  float:left;
+}
+div.csl-right-inline {
+  margin-left:2em;
+  padding-left:1em;
+}
+div.csl-indent {
+  margin-left: 2em;
+}
+</style>
+
+<link rel="stylesheet" href="style.css" type="text/css" />
+</head>
+
+<body>
+
+
+
+  <div class="book without-animation with-summary font-size-2 font-family-1" data-basepath=".">
+
+    <div class="book-summary">
+      <nav role="navigation">
+
+<ul class="summary">
+<li><a href="./">ilike documentation</a></li>
+
+<li class="divider"></li>
+<li class="part"><span><b>I Introduction</b></span></li>
+<li class="chapter" data-level="1" data-path="index.html"><a href="index.html"><i class="fa fa-check"></i><b>1</b> What ilike does</a>
+<ul>
+<li class="chapter" data-level="1.1" data-path="introduction-algorithms.html"><a href="introduction-algorithms.html"><i class="fa fa-check"></i><b>1.1</b> The algorithms</a></li>
+<li class="chapter" data-level="1.2" data-path="installing.html"><a href="installing.html"><i class="fa fa-check"></i><b>1.2</b> Installing</a></li>
+<li class="chapter" data-level="1.3" data-path="book-organisation.html"><a href="book-organisation.html"><i class="fa fa-check"></i><b>1.3</b> How this book is organised</a></li>
+</ul></li>
+<li class="chapter" data-level="2" data-path="toy-example.html"><a href="toy-example.html"><i class="fa fa-check"></i><b>2</b> A first model</a>
+<ul>
+<li class="chapter" data-level="2.1" data-path="toy-file.html"><a href="toy-file.html"><i class="fa fa-check"></i><b>2.1</b> The file</a></li>
+<li class="chapter" data-level="2.2" data-path="toy-run.html"><a href="toy-run.html"><i class="fa fa-check"></i><b>2.2</b> Compiling and running</a></li>
+<li class="chapter" data-level="2.3" data-path="toy-results.html"><a href="toy-results.html"><i class="fa fa-check"></i><b>2.3</b> Looking at the results</a></li>
+</ul></li>
+<li class="chapter" data-level="3" data-path="how-ilike-works.html"><a href="how-ilike-works.html"><i class="fa fa-check"></i><b>3</b> How ilike works</a>
+<ul>
+<li class="chapter" data-level="3.1" data-path="file-to-results.html"><a href="file-to-results.html"><i class="fa fa-check"></i><b>3.1</b> From a file to results</a></li>
+<li class="chapter" data-level="3.2" data-path="the-target.html"><a href="the-target.html"><i class="fa fa-check"></i><b>3.2</b> The target</a></li>
+<li class="chapter" data-level="3.3" data-path="factors.html"><a href="factors.html"><i class="fa fa-check"></i><b>3.3</b> Factors</a></li>
+<li class="chapter" data-level="3.4" data-path="estimated-likelihoods.html"><a href="estimated-likelihoods.html"><i class="fa fa-check"></i><b>3.4</b> Exact and estimated likelihoods</a></li>
+<li class="chapter" data-level="3.5" data-path="moves-idea.html"><a href="moves-idea.html"><i class="fa fa-check"></i><b>3.5</b> Moves</a></li>
+<li class="chapter" data-level="3.6" data-path="importance-idea.html"><a href="importance-idea.html"><i class="fa fa-check"></i><b>3.6</b> Importance sampling</a></li>
+<li class="chapter" data-level="3.7" data-path="smc-idea.html"><a href="smc-idea.html"><i class="fa fa-check"></i><b>3.7</b> Sequential Monte Carlo</a></li>
+<li class="chapter" data-level="3.8" data-path="filters-idea.html"><a href="filters-idea.html"><i class="fa fa-check"></i><b>3.8</b> State-space models and filters</a></li>
+</ul></li>
+<li class="chapter" data-level="4" data-path="getting-help.html"><a href="getting-help.html"><i class="fa fa-check"></i><b>4</b> Getting help</a>
+<ul>
+<li class="chapter" data-level="4.1" data-path="checking-files.html"><a href="checking-files.html"><i class="fa fa-check"></i><b>4.1</b> Checking a file</a></li>
+<li class="chapter" data-level="4.2" data-path="describing-runs.html"><a href="describing-runs.html"><i class="fa fa-check"></i><b>4.2</b> Describing what you did</a></li>
+<li class="chapter" data-level="4.3" data-path="app.html"><a href="app.html"><i class="fa fa-check"></i><b>4.3</b> An app: <code>ilike_app()</code></a></li>
+<li class="chapter" data-level="4.4" data-path="ai-assistants.html"><a href="ai-assistants.html"><i class="fa fa-check"></i><b>4.4</b> Help from AI assistants</a>
+<ul>
+<li class="chapter" data-level="4.4.1" data-path="ai-assistants.html"><a href="ai-assistants.html#assistant-setup"><i class="fa fa-check"></i><b>4.4.1</b> Setting up <code>ilike_assistant()</code></a></li>
+<li class="chapter" data-level="4.4.2" data-path="ai-assistants.html"><a href="ai-assistants.html#assistant-models"><i class="fa fa-check"></i><b>4.4.2</b> Other models, and free ones</a></li>
+</ul></li>
+</ul></li>
+<li class="part"><span><b>II Tutorials</b></span></li>
+<li class="chapter" data-level="5" data-path="tutorials.html"><a href="tutorials.html"><i class="fa fa-check"></i><b>5</b> About the tutorials</a></li>
+<li class="chapter" data-level="6" data-path="tutorial-regression.html"><a href="tutorial-regression.html"><i class="fa fa-check"></i><b>6</b> A regression</a>
+<ul>
+<li class="chapter" data-level="6.1" data-path="regression-model.html"><a href="regression-model.html"><i class="fa fa-check"></i><b>6.1</b> The model</a></li>
+<li class="chapter" data-level="6.2" data-path="regression-run.html"><a href="regression-run.html"><i class="fa fa-check"></i><b>6.2</b> Running it</a></li>
+<li class="chapter" data-level="6.3" data-path="regression-trouble.html"><a href="regression-trouble.html"><i class="fa fa-check"></i><b>6.3</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="7" data-path="tutorial-schools.html"><a href="tutorial-schools.html"><i class="fa fa-check"></i><b>7</b> Eight schools: gradients and hierarchical models</a>
+<ul>
+<li class="chapter" data-level="7.1" data-path="schools-model.html"><a href="schools-model.html"><i class="fa fa-check"></i><b>7.1</b> The model</a></li>
+<li class="chapter" data-level="7.2" data-path="schools-run.html"><a href="schools-run.html"><i class="fa fa-check"></i><b>7.2</b> Running it</a></li>
+<li class="chapter" data-level="7.3" data-path="schools-trouble.html"><a href="schools-trouble.html"><i class="fa fa-check"></i><b>7.3</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="8" data-path="tutorial-smc.html"><a href="tutorial-smc.html"><i class="fa fa-check"></i><b>8</b> From MCMC to SMC</a>
+<ul>
+<li class="chapter" data-level="8.1" data-path="smc-model.html"><a href="smc-model.html"><i class="fa fa-check"></i><b>8.1</b> The model</a></li>
+<li class="chapter" data-level="8.2" data-path="smc-from-mcmc.html"><a href="smc-from-mcmc.html"><i class="fa fa-check"></i><b>8.2</b> Converting an MCMC section into an SMC section</a></li>
+<li class="chapter" data-level="8.3" data-path="smc-run.html"><a href="smc-run.html"><i class="fa fa-check"></i><b>8.3</b> Running it</a></li>
+<li class="chapter" data-level="8.4" data-path="smc-trouble.html"><a href="smc-trouble.html"><i class="fa fa-check"></i><b>8.4</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="9" data-path="tutorial-is.html"><a href="tutorial-is.html"><i class="fa fa-check"></i><b>9</b> Importance sampling, and reusing a run</a>
+<ul>
+<li class="chapter" data-level="9.1" data-path="is-trouble.html"><a href="is-trouble.html"><i class="fa fa-check"></i><b>9.1</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="10" data-path="tutorial-tracking.html"><a href="tutorial-tracking.html"><i class="fa fa-check"></i><b>10</b> Tracking an object</a>
+<ul>
+<li class="chapter" data-level="10.1" data-path="filtering_cv.html"><a href="filtering_cv.html"><i class="fa fa-check"></i><b>10.1</b> The model</a></li>
+<li class="chapter" data-level="10.2" data-path="tracking-run.html"><a href="tracking-run.html"><i class="fa fa-check"></i><b>10.2</b> Three filters</a></li>
+<li class="chapter" data-level="10.3" data-path="tracking-trouble.html"><a href="tracking-trouble.html"><i class="fa fa-check"></i><b>10.3</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="11" data-path="tutorial-pmmh.html"><a href="tutorial-pmmh.html"><i class="fa fa-check"></i><b>11</b> Parameters of a state-space model</a>
+<ul>
+<li class="chapter" data-level="11.1" data-path="pmmh-model.html"><a href="pmmh-model.html"><i class="fa fa-check"></i><b>11.1</b> Two files</a></li>
+<li class="chapter" data-level="11.2" data-path="pmmh-run.html"><a href="pmmh-run.html"><i class="fa fa-check"></i><b>11.2</b> Running it</a></li>
+<li class="chapter" data-level="11.3" data-path="pmmh-particles.html"><a href="pmmh-particles.html"><i class="fa fa-check"></i><b>11.3</b> How many particles?</a></li>
+<li class="chapter" data-level="11.4" data-path="pmmh-trouble.html"><a href="pmmh-trouble.html"><i class="fa fa-check"></i><b>11.4</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="12" data-path="tutorial-simulator.html"><a href="tutorial-simulator.html"><i class="fa fa-check"></i><b>12</b> A simulator without a likelihood</a>
+<ul>
+<li class="chapter" data-level="12.1" data-path="simulator-idea.html"><a href="simulator-idea.html"><i class="fa fa-check"></i><b>12.1</b> Comparing simulations with data</a></li>
+<li class="chapter" data-level="12.2" data-path="simulator-run.html"><a href="simulator-run.html"><i class="fa fa-check"></i><b>12.2</b> Two ways to run it</a></li>
+<li class="chapter" data-level="12.3" data-path="simulator-sl.html"><a href="simulator-sl.html"><i class="fa fa-check"></i><b>12.3</b> The synthetic likelihood</a></li>
+<li class="chapter" data-level="12.4" data-path="mcmc-lv.html"><a href="mcmc-lv.html"><i class="fa fa-check"></i><b>12.4</b> A real simulator: predators and prey</a>
+<ul>
+<li class="chapter" data-level="12.4.1" data-path="mcmc-lv.html"><a href="mcmc-lv.html#abc-smc-lv"><i class="fa fa-check"></i><b>12.4.1</b> ABC-SMC for the same model</a></li>
+</ul></li>
+<li class="chapter" data-level="12.5" data-path="simulator-trouble.html"><a href="simulator-trouble.html"><i class="fa fa-check"></i><b>12.5</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="13" data-path="tutorial-evidence.html"><a href="tutorial-evidence.html"><i class="fa fa-check"></i><b>13</b> Evidence and model comparison</a>
+<ul>
+<li class="chapter" data-level="13.1" data-path="evidence-meaning.html"><a href="evidence-meaning.html"><i class="fa fa-check"></i><b>13.1</b> What the evidence is</a></li>
+<li class="chapter" data-level="13.2" data-path="evidence-models.html"><a href="evidence-models.html"><i class="fa fa-check"></i><b>13.2</b> Two models for the schools</a></li>
+<li class="chapter" data-level="13.3" data-path="evidence-methods.html"><a href="evidence-methods.html"><i class="fa fa-check"></i><b>13.3</b> Five ways to estimate it</a></li>
+<li class="chapter" data-level="13.4" data-path="evidence-noise.html"><a href="evidence-noise.html"><i class="fa fa-check"></i><b>13.4</b> Is the difference real?</a></li>
+<li class="chapter" data-level="13.5" data-path="evidence-trouble.html"><a href="evidence-trouble.html"><i class="fa fa-check"></i><b>13.5</b> An estimate that looks fine and is wrong</a></li>
+<li class="chapter" data-level="13.6" data-path="evidence-prediction.html"><a href="evidence-prediction.html"><i class="fa fa-check"></i><b>13.6</b> Comparing predictions instead</a></li>
+</ul></li>
+<li class="chapter" data-level="14" data-path="tutorial-discrete.html"><a href="tutorial-discrete.html"><i class="fa fa-check"></i><b>14</b> Discrete unknowns</a>
+<ul>
+<li class="chapter" data-level="14.1" data-path="discrete-change-point.html"><a href="discrete-change-point.html"><i class="fa fa-check"></i><b>14.1</b> A change point</a></li>
+<li class="chapter" data-level="14.2" data-path="discrete-sum.html"><a href="discrete-sum.html"><i class="fa fa-check"></i><b>14.2</b> Summing the discrete variables out</a></li>
+<li class="chapter" data-level="14.3" data-path="discrete-trouble.html"><a href="discrete-trouble.html"><i class="fa fa-check"></i><b>14.3</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="15" data-path="tutorial-rj.html"><a href="tutorial-rj.html"><i class="fa fa-check"></i><b>15</b> How many components? Reversible jump</a>
+<ul>
+<li class="chapter" data-level="15.1" data-path="rj-model.html"><a href="rj-model.html"><i class="fa fa-check"></i><b>15.1</b> The model</a></li>
+<li class="chapter" data-level="15.2" data-path="rj-idea.html"><a href="rj-idea.html"><i class="fa fa-check"></i><b>15.2</b> Jumping between models</a></li>
+<li class="chapter" data-level="15.3" data-path="rj-run.html"><a href="rj-run.html"><i class="fa fa-check"></i><b>15.3</b> Running it</a></li>
+<li class="chapter" data-level="15.4" data-path="rj-better.html"><a href="rj-better.html"><i class="fa fa-check"></i><b>15.4</b> Better jumps</a></li>
+<li class="chapter" data-level="15.5" data-path="rj-split.html"><a href="rj-split.html"><i class="fa fa-check"></i><b>15.5</b> A jump of your own: split and merge</a></li>
+<li class="chapter" data-level="15.6" data-path="rj-trouble.html"><a href="rj-trouble.html"><i class="fa fa-check"></i><b>15.6</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="16" data-path="tutorial-field.html"><a href="tutorial-field.html"><i class="fa fa-check"></i><b>16</b> A smooth trend in counts</a>
+<ul>
+<li class="chapter" data-level="16.1" data-path="field-model.html"><a href="field-model.html"><i class="fa fa-check"></i><b>16.1</b> The model</a></li>
+<li class="chapter" data-level="16.2" data-path="field-inla.html"><a href="field-inla.html"><i class="fa fa-check"></i><b>16.2</b> Without sampling: INLA</a></li>
+<li class="chapter" data-level="16.3" data-path="field-check.html"><a href="field-check.html"><i class="fa fa-check"></i><b>16.3</b> Checking the approximation</a></li>
+<li class="chapter" data-level="16.4" data-path="field-trouble.html"><a href="field-trouble.html"><i class="fa fa-check"></i><b>16.4</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="17" data-path="tutorial-modes.html"><a href="tutorial-modes.html"><i class="fa fa-check"></i><b>17</b> Modes and maximum likelihood</a>
+<ul>
+<li class="chapter" data-level="17.1" data-path="modes-laplace.html"><a href="modes-laplace.html"><i class="fa fa-check"></i><b>17.1</b> A mode, and a Gaussian around it</a></li>
+<li class="chapter" data-level="17.2" data-path="modes-saem.html"><a href="modes-saem.html"><i class="fa fa-check"></i><b>17.2</b> Maximum likelihood with latent variables: SAEM</a></li>
+<li class="chapter" data-level="17.3" data-path="modes-trouble.html"><a href="modes-trouble.html"><i class="fa fa-check"></i><b>17.3</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="18" data-path="tutorial-ising.html"><a href="tutorial-ising.html"><i class="fa fa-check"></i><b>18</b> An unknown normalising constant</a>
+<ul>
+<li class="chapter" data-level="18.1" data-path="ising-model.html"><a href="ising-model.html"><i class="fa fa-check"></i><b>18.1</b> The model</a></li>
+<li class="chapter" data-level="18.2" data-path="ising-idea.html"><a href="ising-idea.html"><i class="fa fa-check"></i><b>18.2</b> Two ways to deal with the constant</a></li>
+<li class="chapter" data-level="18.3" data-path="ising-run.html"><a href="ising-run.html"><i class="fa fa-check"></i><b>18.3</b> Estimating the ratio: <code>exchange</code></a></li>
+<li class="chapter" data-level="18.4" data-path="ising-sav.html"><a href="ising-sav.html"><i class="fa fa-check"></i><b>18.4</b> Estimating one over the constant: <code>sav</code></a></li>
+<li class="chapter" data-level="18.5" data-path="ising-less-noise.html"><a href="ising-less-noise.html"><i class="fa fa-check"></i><b>18.5</b> Less noisy estimates</a></li>
+<li class="chapter" data-level="18.6" data-path="ising-reciprocal.html"><a href="ising-reciprocal.html"><i class="fa fa-check"></i><b>18.6</b> Estimating the constant, and taking its reciprocal</a></li>
+<li class="chapter" data-level="18.7" data-path="ising-others.html"><a href="ising-others.html"><i class="fa fa-check"></i><b>18.7</b> Other methods</a></li>
+<li class="chapter" data-level="18.8" data-path="ising-trouble.html"><a href="ising-trouble.html"><i class="fa fa-check"></i><b>18.8</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="19" data-path="tutorial-big-data.html"><a href="tutorial-big-data.html"><i class="fa fa-check"></i><b>19</b> Many observations</a>
+<ul>
+<li class="chapter" data-level="19.1" data-path="big-data-idea.html"><a href="big-data-idea.html"><i class="fa fa-check"></i><b>19.1</b> The idea</a></li>
+<li class="chapter" data-level="19.2" data-path="big-data-run.html"><a href="big-data-run.html"><i class="fa fa-check"></i><b>19.2</b> Stochastic gradient Langevin: two steps</a></li>
+<li class="chapter" data-level="19.3" data-path="big-data-check.html"><a href="big-data-check.html"><i class="fa fa-check"></i><b>19.3</b> Checking the bias</a></li>
+<li class="chapter" data-level="19.4" data-path="big-data-pdmp.html"><a href="big-data-pdmp.html"><i class="fa fa-check"></i><b>19.4</b> Staying exact: piecewise-deterministic moves</a></li>
+<li class="chapter" data-level="19.5" data-path="big-data-scaling.html"><a href="big-data-scaling.html"><i class="fa fa-check"></i><b>19.5</b> A hundred thousand observations, or a million</a></li>
+<li class="chapter" data-level="19.6" data-path="big-data-choice.html"><a href="big-data-choice.html"><i class="fa fa-check"></i><b>19.6</b> Which one?</a></li>
+<li class="chapter" data-level="19.7" data-path="big-data-trouble.html"><a href="big-data-trouble.html"><i class="fa fa-check"></i><b>19.7</b> What can go wrong</a></li>
+</ul></li>
+<li class="chapter" data-level="20" data-path="examples.html"><a href="examples.html"><i class="fa fa-check"></i><b>20</b> A gallery of case studies</a>
+<ul>
+<li class="chapter" data-level="20.1" data-path="two-clusters.html"><a href="two-clusters.html"><i class="fa fa-check"></i><b>20.1</b> Split–merge on two clusters</a></li>
+<li class="chapter" data-level="20.2" data-path="gallery-generalised-bayes.html"><a href="gallery-generalised-bayes.html"><i class="fa fa-check"></i><b>20.2</b> Generalised Bayes and predictively oriented posteriors</a></li>
+<li class="chapter" data-level="20.3" data-path="gallery-galaxy.html"><a href="gallery-galaxy.html"><i class="fa fa-check"></i><b>20.3</b> The galaxy data again, by SMC over models</a></li>
+<li class="chapter" data-level="20.4" data-path="gallery-whittle.html"><a href="gallery-whittle.html"><i class="fa fa-check"></i><b>20.4</b> A neuron’s spectrum</a></li>
+<li class="chapter" data-level="20.5" data-path="gallery-unbiased.html"><a href="gallery-unbiased.html"><i class="fa fa-check"></i><b>20.5</b> Short parallel chains without burn-in bias</a></li>
+</ul></li>
+<li class="chapter" data-level="21" data-path="choosing.html"><a href="choosing.html"><i class="fa fa-check"></i><b>21</b> Choosing an algorithm</a>
+<ul>
+<li class="chapter" data-level="21.1" data-path="choosing-summary.html"><a href="choosing-summary.html"><i class="fa fa-check"></i><b>21.1</b> Summary</a></li>
+<li class="chapter" data-level="21.2" data-path="choosing-rw.html"><a href="choosing-rw.html"><i class="fa fa-check"></i><b>21.2</b> Smooth posteriors with few parameters</a></li>
+<li class="chapter" data-level="21.3" data-path="choosing-gradients.html"><a href="choosing-gradients.html"><i class="fa fa-check"></i><b>21.3</b> Smooth posteriors with many parameters</a></li>
+<li class="chapter" data-level="21.4" data-path="choosing-hierarchical.html"><a href="choosing-hierarchical.html"><i class="fa fa-check"></i><b>21.4</b> Hierarchical models</a></li>
+<li class="chapter" data-level="21.5" data-path="choosing-multimodal.html"><a href="choosing-multimodal.html"><i class="fa fa-check"></i><b>21.5</b> Several modes</a></li>
+<li class="chapter" data-level="21.6" data-path="choosing-evidence.html"><a href="choosing-evidence.html"><i class="fa fa-check"></i><b>21.6</b> The evidence, and comparing models</a></li>
+<li class="chapter" data-level="21.7" data-path="choosing-latent-gaussian.html"><a href="choosing-latent-gaussian.html"><i class="fa fa-check"></i><b>21.7</b> Latent Gaussian fields</a></li>
+<li class="chapter" data-level="21.8" data-path="choosing-ssm.html"><a href="choosing-ssm.html"><i class="fa fa-check"></i><b>21.8</b> State-space models</a></li>
+<li class="chapter" data-level="21.9" data-path="choosing-sbi.html"><a href="choosing-sbi.html"><i class="fa fa-check"></i><b>21.9</b> Simulators without a likelihood</a></li>
+<li class="chapter" data-level="21.10" data-path="choosing-unnormalised.html"><a href="choosing-unnormalised.html"><i class="fa fa-check"></i><b>21.10</b> Unknown normalising constants</a></li>
+<li class="chapter" data-level="21.11" data-path="choosing-discrete.html"><a href="choosing-discrete.html"><i class="fa fa-check"></i><b>21.11</b> Discrete parameters and varying dimension</a></li>
+<li class="chapter" data-level="21.12" data-path="choosing-big-data.html"><a href="choosing-big-data.html"><i class="fa fa-check"></i><b>21.12</b> Many observations</a></li>
+<li class="chapter" data-level="21.13" data-path="choosing-optimisation.html"><a href="choosing-optimisation.html"><i class="fa fa-check"></i><b>21.13</b> Optimisation and approximations</a></li>
+<li class="chapter" data-level="21.14" data-path="choosing-other.html"><a href="choosing-other.html"><i class="fa fa-check"></i><b>21.14</b> Other methods</a></li>
+</ul></li>
+<li class="part"><span><b>III Reference</b></span></li>
+<li class="chapter" data-level="22" data-path="ilike-files.html"><a href="ilike-files.html"><i class="fa fa-check"></i><b>22</b> The ilike file</a>
+<ul>
+<li class="chapter" data-level="22.1" data-path="file-structure.html"><a href="file-structure.html"><i class="fa fa-check"></i><b>22.1</b> The sections of a file</a></li>
+<li class="chapter" data-level="22.2" data-path="lexical.html"><a href="lexical.html"><i class="fa fa-check"></i><b>22.2</b> The rules of the language</a>
+<ul>
+<li class="chapter" data-level="22.2.1" data-path="lexical.html"><a href="lexical.html#expressions"><i class="fa fa-check"></i><b>22.2.1</b> Expressions</a></li>
+</ul></li>
+<li class="chapter" data-level="22.3" data-path="constants.html"><a href="constants.html"><i class="fa fa-check"></i><b>22.3</b> Constants</a></li>
+<li class="chapter" data-level="22.4" data-path="data.html"><a href="data.html"><i class="fa fa-check"></i><b>22.4</b> Data</a></li>
+<li class="chapter" data-level="22.5" data-path="parameters-section.html"><a href="parameters-section.html"><i class="fa fa-check"></i><b>22.5</b> Parameters</a></li>
+<li class="chapter" data-level="22.6" data-path="model-section-overview.html"><a href="model-section-overview.html"><i class="fa fa-check"></i><b>22.6</b> The model section</a></li>
+<li class="chapter" data-level="22.7" data-path="code-sections.html"><a href="code-sections.html"><i class="fa fa-check"></i><b>22.7</b> Code in other languages</a></li>
+<li class="chapter" data-level="22.8" data-path="import.html"><a href="import.html"><i class="fa fa-check"></i><b>22.8</b> Importing ilike files</a></li>
+<li class="chapter" data-level="22.9" data-path="algorithm-sections.html"><a href="algorithm-sections.html"><i class="fa fa-check"></i><b>22.9</b> Algorithm sections</a></li>
+<li class="chapter" data-level="22.10" data-path="compiling.html"><a href="compiling.html"><i class="fa fa-check"></i><b>22.10</b> Compiling a file</a>
+<ul>
+<li class="chapter" data-level="22.10.1" data-path="compiling.html"><a href="compiling.html#compile"><i class="fa fa-check"></i><b>22.10.1</b> <code>compile</code>: read a file and compile it</a></li>
+<li class="chapter" data-level="22.10.2" data-path="compiling.html"><a href="compiling.html#what-compiling-does"><i class="fa fa-check"></i><b>22.10.2</b> What compiling does</a></li>
+<li class="chapter" data-level="22.10.3" data-path="compiling.html"><a href="compiling.html#errors"><i class="fa fa-check"></i><b>22.10.3</b> Reading an error</a></li>
+</ul></li>
+<li class="chapter" data-level="22.11" data-path="debugging.html"><a href="debugging.html"><i class="fa fa-check"></i><b>22.11</b> When something goes wrong</a>
+<ul>
+<li class="chapter" data-level="22.11.1" data-path="debugging.html"><a href="debugging.html#messages-about-the-file"><i class="fa fa-check"></i><b>22.11.1</b> Messages about the file</a></li>
+<li class="chapter" data-level="22.11.2" data-path="debugging.html"><a href="debugging.html#messages-about-constants"><i class="fa fa-check"></i><b>22.11.2</b> Messages about constants</a></li>
+<li class="chapter" data-level="22.11.3" data-path="debugging.html"><a href="debugging.html#messages-about-functions"><i class="fa fa-check"></i><b>22.11.3</b> Messages about functions</a></li>
+<li class="chapter" data-level="22.11.4" data-path="debugging.html"><a href="debugging.html#messages-while-running"><i class="fa fa-check"></i><b>22.11.4</b> Messages while running</a></li>
+</ul></li>
+<li class="chapter" data-level="22.12" data-path="bugs.html"><a href="bugs.html"><i class="fa fa-check"></i><b>22.12</b> Known limits</a></li>
+</ul></li>
+<li class="chapter" data-level="23" data-path="models.html"><a href="models.html"><i class="fa fa-check"></i><b>23</b> Model statements</a>
+<ul>
+<li class="chapter" data-level="23.1" data-path="factors-and-models.html"><a href="factors-and-models.html"><i class="fa fa-check"></i><b>23.1</b> What a model is</a></li>
+<li class="chapter" data-level="23.2" data-path="model-statements.html"><a href="model-statements.html"><i class="fa fa-check"></i><b>23.2</b> The forms of statement</a>
+<ul>
+<li class="chapter" data-level="23.2.1" data-path="model-statements.html"><a href="model-statements.html#tilde-statements"><i class="fa fa-check"></i><b>23.2.1</b> Distribution statements: <code>~</code></a></li>
+<li class="chapter" data-level="23.2.2" data-path="model-statements.html"><a href="model-statements.html#statement-names"><i class="fa fa-check"></i><b>23.2.2</b> Names</a></li>
+<li class="chapter" data-level="23.2.3" data-path="model-statements.html"><a href="model-statements.html#statement-loops"><i class="fa fa-check"></i><b>23.2.3</b> Loops</a></li>
+<li class="chapter" data-level="23.2.4" data-path="model-statements.html"><a href="model-statements.html#statement-discrete"><i class="fa fa-check"></i><b>23.2.4</b> Discrete parameters</a></li>
+</ul></li>
+<li class="chapter" data-level="23.3" data-path="statement-expressions.html"><a href="statement-expressions.html"><i class="fa fa-check"></i><b>23.3</b> Expressions</a>
+<ul>
+<li class="chapter" data-level="23.3.1" data-path="statement-expressions.html"><a href="statement-expressions.html#statement-operators"><i class="fa fa-check"></i><b>23.3.1</b> Operators</a></li>
+<li class="chapter" data-level="23.3.2" data-path="statement-expressions.html"><a href="statement-expressions.html#statement-functions"><i class="fa fa-check"></i><b>23.3.2</b> Functions of numbers</a></li>
+<li class="chapter" data-level="23.3.3" data-path="statement-expressions.html"><a href="statement-expressions.html#statement-ifelse"><i class="fa fa-check"></i><b>23.3.3</b> <code>ifelse</code>: a choice between two values</a></li>
+<li class="chapter" data-level="23.3.4" data-path="statement-expressions.html"><a href="statement-expressions.html#statement-sum"><i class="fa fa-check"></i><b>23.3.4</b> <code>sum</code>: a sum over an index</a></li>
+<li class="chapter" data-level="23.3.5" data-path="statement-expressions.html"><a href="statement-expressions.html#statement-max"><i class="fa fa-check"></i><b>23.3.5</b> <code>max</code> and <code>min</code>: the largest and smallest term</a></li>
+<li class="chapter" data-level="23.3.6" data-path="statement-expressions.html"><a href="statement-expressions.html#statement-matrices"><i class="fa fa-check"></i><b>23.3.6</b> Vectors and matrices</a></li>
+</ul></li>
+<li class="chapter" data-level="23.4" data-path="deterministic-nodes.html"><a href="deterministic-nodes.html"><i class="fa fa-check"></i><b>23.4</b> <code>&lt;-</code>: values computed from other values</a></li>
+<li class="chapter" data-level="23.5" data-path="ode.html"><a href="ode.html"><i class="fa fa-check"></i><b>23.5</b> <code>ode</code>: the solution of a differential equation</a>
+<ul>
+<li class="chapter" data-level="23.5.1" data-path="ode.html"><a href="ode.html#ode-solvers"><i class="fa fa-check"></i><b>23.5.1</b> The solvers: <code>rk45</code>, <code>rk4</code> and <code>implicit</code></a></li>
+</ul></li>
+<li class="chapter" data-level="23.6" data-path="factor-terms.html"><a href="factor-terms.html"><i class="fa fa-check"></i><b>23.6</b> <code>factor name += ...</code>: terms of a named factor</a></li>
+<li class="chapter" data-level="23.7" data-path="cpp-terms.html"><a href="cpp-terms.html"><i class="fa fa-check"></i><b>23.7</b> Terms written in C++</a></li>
+<li class="chapter" data-level="23.8" data-path="statements-factors.html"><a href="statements-factors.html"><i class="fa fa-check"></i><b>23.8</b> How statements become factors</a></li>
+<li class="chapter" data-level="23.9" data-path="plates.html"><a href="plates.html"><i class="fa fa-check"></i><b>23.9</b> Models that are quick to evaluate</a></li>
+</ul></li>
+<li class="chapter" data-level="24" data-path="distributions.html"><a href="distributions.html"><i class="fa fa-check"></i><b>24</b> Distributions</a>
+<ul>
+<li class="chapter" data-level="24.1" data-path="statement-distributions.html"><a href="statement-distributions.html"><i class="fa fa-check"></i><b>24.1</b> All the distributions</a>
+<ul>
+<li class="chapter" data-level="24.1.1" data-path="statement-distributions.html"><a href="statement-distributions.html#continuous-distributions"><i class="fa fa-check"></i><b>24.1.1</b> Continuous distributions of a number</a></li>
+<li class="chapter" data-level="24.1.2" data-path="statement-distributions.html"><a href="statement-distributions.html#discrete-distributions"><i class="fa fa-check"></i><b>24.1.2</b> Discrete distributions of a number</a></li>
+<li class="chapter" data-level="24.1.3" data-path="statement-distributions.html"><a href="statement-distributions.html#vector-distributions"><i class="fa fa-check"></i><b>24.1.3</b> Distributions of a vector or matrix</a></li>
+<li class="chapter" data-level="24.1.4" data-path="statement-distributions.html"><a href="statement-distributions.html#other-distributions"><i class="fa fa-check"></i><b>24.1.4</b> Other distributions</a></li>
+</ul></li>
+<li class="chapter" data-level="24.2" data-path="statement-gradients.html"><a href="statement-gradients.html"><i class="fa fa-check"></i><b>24.2</b> Gradients and second derivatives</a></li>
+<li class="chapter" data-level="24.3" data-path="discrete-parameters.html"><a href="discrete-parameters.html"><i class="fa fa-check"></i><b>24.3</b> Discrete parameters</a></li>
+<li class="chapter" data-level="24.4" data-path="flat.html"><a href="flat.html"><i class="fa fa-check"></i><b>24.4</b> <code>flat</code>: an improper flat prior</a></li>
+<li class="chapter" data-level="24.5" data-path="ordered.html"><a href="ordered.html"><i class="fa fa-check"></i><b>24.5</b> <code>ordered</code>: a vector in increasing order</a></li>
+<li class="chapter" data-level="24.6" data-path="matnorm.html"><a href="matnorm.html"><i class="fa fa-check"></i><b>24.6</b> <code>matnorm</code>: matrix normal</a></li>
+<li class="chapter" data-level="24.7" data-path="structured-priors.html"><a href="structured-priors.html"><i class="fa fa-check"></i><b>24.7</b> Priors for latent fields</a>
+<ul>
+<li class="chapter" data-level="24.7.1" data-path="structured-priors.html"><a href="structured-priors.html#rw1"><i class="fa fa-check"></i><b>24.7.1</b> <code>iid</code>, <code>rw1</code>, <code>rw2</code>, <code>ar1</code>: independent values, random walks, autoregression</a></li>
+<li class="chapter" data-level="24.7.2" data-path="structured-priors.html"><a href="structured-priors.html#besag"><i class="fa fa-check"></i><b>24.7.2</b> <code>besag</code>: neighbours on a graph</a></li>
+<li class="chapter" data-level="24.7.3" data-path="structured-priors.html"><a href="structured-priors.html#bym2"><i class="fa fa-check"></i><b>24.7.3</b> <code>bym2</code>: a map with structured and unstructured variation</a></li>
+<li class="chapter" data-level="24.7.4" data-path="structured-priors.html"><a href="structured-priors.html#pc-bym2-phi"><i class="fa fa-check"></i><b>24.7.4</b> <code>pc_bym2_phi</code>: a prior for <code>phi</code></a></li>
+<li class="chapter" data-level="24.7.5" data-path="structured-priors.html"><a href="structured-priors.html#gmrf"><i class="fa fa-check"></i><b>24.7.5</b> <code>gmrf</code>: a given precision matrix</a></li>
+</ul></li>
+<li class="chapter" data-level="24.8" data-path="partition-priors.html"><a href="partition-priors.html"><i class="fa fa-check"></i><b>24.8</b> <code>dirichlet_process</code> and <code>pitman_yor</code>: priors for a clustering</a></li>
+<li class="chapter" data-level="24.9" data-path="whittle.html"><a href="whittle.html"><i class="fa fa-check"></i><b>24.9</b> <code>whittle</code>: a time series through its spectrum</a></li>
+<li class="chapter" data-level="24.10" data-path="abc-kernels.html"><a href="abc-kernels.html"><i class="fa fa-check"></i><b>24.10</b> <code>abc_uniform</code> and <code>abc_gaussian</code>: ABC kernels</a></li>
+<li class="chapter" data-level="24.11" data-path="grid.html"><a href="grid.html"><i class="fa fa-check"></i><b>24.11</b> <code>grid</code>: the values of a grid</a></li>
+<li class="chapter" data-level="24.12" data-path="unnormalised.html"><a href="unnormalised.html"><i class="fa fa-check"></i><b>24.12</b> Distributions with an unknown normalising constant</a>
+<ul>
+<li class="chapter" data-level="24.12.1" data-path="unnormalised.html"><a href="unnormalised.html#ising"><i class="fa fa-check"></i><b>24.12.1</b> <code>ising</code>: a field of 0s and 1s</a></li>
+<li class="chapter" data-level="24.12.2" data-path="unnormalised.html"><a href="unnormalised.html#potts"><i class="fa fa-check"></i><b>24.12.2</b> <code>potts</code>: a field of colours</a></li>
+<li class="chapter" data-level="24.12.3" data-path="unnormalised.html"><a href="unnormalised.html#unnormalised-statements"><i class="fa fa-check"></i><b>24.12.3</b> <code>unnormalised</code>, written as statements</a></li>
+<li class="chapter" data-level="24.12.4" data-path="unnormalised.html"><a href="unnormalised.html#unnormalised-cpp"><i class="fa fa-check"></i><b>24.12.4</b> <code>unnormalised</code>, written in C++</a></li>
+<li class="chapter" data-level="24.12.5" data-path="unnormalised.html"><a href="unnormalised.html#field-draws"><i class="fa fa-check"></i><b>24.12.5</b> How fields are drawn: <code>simulate</code></a></li>
+<li class="chapter" data-level="24.12.6" data-path="unnormalised.html"><a href="unnormalised.html#sav"><i class="fa fa-check"></i><b>24.12.6</b> <code>sav</code>: auxiliary variables</a></li>
+<li class="chapter" data-level="24.12.7" data-path="unnormalised.html"><a href="unnormalised.html#sav-nodes"><i class="fa fa-check"></i><b>24.12.7</b> <code>nodes</code>: reuse the draws of earlier steps</a></li>
+<li class="chapter" data-level="24.12.8" data-path="unnormalised.html"><a href="unnormalised.html#constant-smc"><i class="fa fa-check"></i><b>24.12.8</b> <code>smc</code>: the settings of an estimate of the constant</a></li>
+<li class="chapter" data-level="24.12.9" data-path="unnormalised.html"><a href="unnormalised.html#estimate-normaliser"><i class="fa fa-check"></i><b>24.12.9</b> <code>estimate</code>: the constant estimated at each value</a></li>
+<li class="chapter" data-level="24.12.10" data-path="unnormalised.html"><a href="unnormalised.html#debias"><i class="fa fa-check"></i><b>24.12.10</b> <code>debias</code>: removing the bias</a></li>
+<li class="chapter" data-level="24.12.11" data-path="unnormalised.html"><a href="unnormalised.html#field-abc"><i class="fa fa-check"></i><b>24.12.11</b> <code>likelihood = abc(...)</code> or <code>sl(...)</code>: simulation in place of the likelihood</a></li>
+<li class="chapter" data-level="24.12.12" data-path="unnormalised.html"><a href="unnormalised.html#field-gradient"><i class="fa fa-check"></i><b>24.12.12</b> <code>gradient = estimate(...)</code>: the gradient of the constant</a></li>
+<li class="chapter" data-level="24.12.13" data-path="unnormalised.html"><a href="unnormalised.html#replicates"><i class="fa fa-check"></i><b>24.12.13</b> <code>replicates</code>: several independent fields</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="25" data-path="factor-functions.html"><a href="factor-functions.html"><i class="fa fa-check"></i><b>25</b> Factors: functions, simulators and losses</a>
+<ul>
+<li class="chapter" data-level="25.1" data-path="writing-factors.html"><a href="writing-factors.html"><i class="fa fa-check"></i><b>25.1</b> How a factor is written</a></li>
+<li class="chapter" data-level="25.2" data-path="exact-and-estimated.html"><a href="exact-and-estimated.html"><i class="fa fa-check"></i><b>25.2</b> Exact factors and estimates</a></li>
+<li class="chapter" data-level="25.3" data-path="user-factors.html"><a href="user-factors.html"><i class="fa fa-check"></i><b>25.3</b> Factors written as functions</a>
+<ul>
+<li class="chapter" data-level="25.3.1" data-path="user-factors.html"><a href="user-factors.html#density"><i class="fa fa-check"></i><b>25.3.1</b> <code>density</code>: a prior or likelihood as a function</a></li>
+<li class="chapter" data-level="25.3.2" data-path="user-factors.html"><a href="user-factors.html#density-autodiff"><i class="fa fa-check"></i><b>25.3.2</b> <code>autodiff</code>: a gradient generated from the log density</a></li>
+<li class="chapter" data-level="25.3.3" data-path="user-factors.html"><a href="user-factors.html#statement-hessians"><i class="fa fa-check"></i><b>25.3.3</b> Second derivatives</a></li>
+</ul></li>
+<li class="chapter" data-level="25.4" data-path="gaussian-data-models.html"><a href="gaussian-data-models.html"><i class="fa fa-check"></i><b>25.4</b> Gaussian data models</a>
+<ul>
+<li class="chapter" data-level="25.4.1" data-path="gaussian-data-models.html"><a href="gaussian-data-models.html#linear-gaussian-data"><i class="fa fa-check"></i><b>25.4.1</b> <code>linear_gaussian</code>: a linear function plus noise</a></li>
+<li class="chapter" data-level="25.4.2" data-path="gaussian-data-models.html"><a href="gaussian-data-models.html#nonlinear-gaussian-data"><i class="fa fa-check"></i><b>25.4.2</b> <code>nonlinear_gaussian</code>: any function plus noise</a></li>
+</ul></li>
+<li class="chapter" data-level="25.5" data-path="sbi.html"><a href="sbi.html"><i class="fa fa-check"></i><b>25.5</b> Simulation-based likelihoods</a>
+<ul>
+<li class="chapter" data-level="25.5.1" data-path="sbi.html"><a href="sbi.html#sbi-entry"><i class="fa fa-check"></i><b>25.5.1</b> <code>sbi</code>: a likelihood from simulations</a></li>
+<li class="chapter" data-level="25.5.2" data-path="sbi.html"><a href="sbi.html#generators"><i class="fa fa-check"></i><b>25.5.2</b> <code>generator</code> and <code>noise</code>: a simulator with gradients</a></li>
+<li class="chapter" data-level="25.5.3" data-path="sbi.html"><a href="sbi.html#sbi-covariates"><i class="fa fa-check"></i><b>25.5.3</b> <code>covariates</code>: a simulator that reads the data</a></li>
+<li class="chapter" data-level="25.5.4" data-path="sbi.html"><a href="sbi.html#sl"><i class="fa fa-check"></i><b>25.5.4</b> <code>sl</code>: synthetic likelihood</a></li>
+<li class="chapter" data-level="25.5.5" data-path="sbi.html"><a href="sbi.html#gaussian-abc"><i class="fa fa-check"></i><b>25.5.5</b> ABC on summaries: <code>euclidean_uniform_abc</code>, <code>lp_uniform_abc</code>, <code>gaussian_abc</code></a></li>
+<li class="chapter" data-level="25.5.6" data-path="sbi.html"><a href="sbi.html#abc-data-sets"><i class="fa fa-check"></i><b>25.5.6</b> ABC on whole data sets: <code>wasserstein_abc</code>, <code>mmd_abc</code></a></li>
+<li class="chapter" data-level="25.5.7" data-path="sbi.html"><a href="sbi.html#ienki-abc"><i class="fa fa-check"></i><b>25.5.7</b> <code>ienki_abc</code>: ABC by ensemble Kalman inversion</a></li>
+<li class="chapter" data-level="25.5.8" data-path="sbi.html"><a href="sbi.html#multifidelity"><i class="fa fa-check"></i><b>25.5.8</b> <code>multifidelity</code>: a cheap simulator corrected by an expensive one</a></li>
+</ul></li>
+<li class="chapter" data-level="25.6" data-path="reparameterised-simulators.html"><a href="reparameterised-simulators.html"><i class="fa fa-check"></i><b>25.6</b> Simulators written as transformations of random inputs</a></li>
+<li class="chapter" data-level="25.7" data-path="bernoulli-factory.html"><a href="bernoulli-factory.html"><i class="fa fa-check"></i><b>25.7</b> <code>bernoulli_factory</code>: a likelihood known only as coin flips</a></li>
+<li class="chapter" data-level="25.8" data-path="generalised-bayes.html"><a href="generalised-bayes.html"><i class="fa fa-check"></i><b>25.8</b> Generalised Bayes</a>
+<ul>
+<li class="chapter" data-level="25.8.1" data-path="generalised-bayes.html"><a href="generalised-bayes.html#losses"><i class="fa fa-check"></i><b>25.8.1</b> <code>loss</code> and <code>rate</code>: losses and learning rates</a></li>
+<li class="chapter" data-level="25.8.2" data-path="generalised-bayes.html"><a href="generalised-bayes.html#scoring-rules"><i class="fa fa-check"></i><b>25.8.2</b> Scoring rules: <code>energy_score</code>, <code>kernel_score</code>, <code>mmd</code></a></li>
+<li class="chapter" data-level="25.8.3" data-path="generalised-bayes.html"><a href="generalised-bayes.html#sbi-forecasts"><i class="fa fa-check"></i><b>25.8.3</b> <code>forecast</code>: scoring rules for time series and episodes</a></li>
+<li class="chapter" data-level="25.8.4" data-path="generalised-bayes.html"><a href="generalised-bayes.html#sbi-debias"><i class="fa fa-check"></i><b>25.8.4</b> <code>block_poisson</code>: removing the bias</a></li>
+<li class="chapter" data-level="25.8.5" data-path="generalised-bayes.html"><a href="generalised-bayes.html#pro-posteriors"><i class="fa fa-check"></i><b>25.8.5</b> <code>pro</code>: a predictively oriented posterior</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="26" data-path="latent-variables.html"><a href="latent-variables.html"><i class="fa fa-check"></i><b>26</b> Latent variables: integrated out or estimated</a>
+<ul>
+<li class="chapter" data-level="26.1" data-path="choosing-latent.html"><a href="choosing-latent.html"><i class="fa fa-check"></i><b>26.1</b> Choosing a way</a></li>
+<li class="chapter" data-level="26.2" data-path="integrate.html"><a href="integrate.html"><i class="fa fa-check"></i><b>26.2</b> The statement <code>integrate</code></a>
+<ul>
+<li class="chapter" data-level="26.2.1" data-path="integrate.html"><a href="integrate.html#integrate-is"><i class="fa fa-check"></i><b>26.2.1</b> <code>is</code>: importance sampling</a></li>
+<li class="chapter" data-level="26.2.2" data-path="integrate.html"><a href="integrate.html#integrate-smc"><i class="fa fa-check"></i><b>26.2.2</b> <code>smc</code>: an SMC sampler inside</a></li>
+<li class="chapter" data-level="26.2.3" data-path="integrate.html"><a href="integrate.html#integrate-laplace"><i class="fa fa-check"></i><b>26.2.3</b> <code>laplace</code>: the Laplace approximation</a></li>
+<li class="chapter" data-level="26.2.4" data-path="integrate.html"><a href="integrate.html#integrate-conjugate"><i class="fa fa-check"></i><b>26.2.4</b> <code>conjugate</code>: in closed form</a></li>
+<li class="chapter" data-level="26.2.5" data-path="integrate.html"><a href="integrate.html#integrate-forward"><i class="fa fa-check"></i><b>26.2.5</b> <code>forward</code>: a hidden Markov chain</a></li>
+<li class="chapter" data-level="26.2.6" data-path="integrate.html"><a href="integrate.html#integrate-enumeration"><i class="fa fa-check"></i><b>26.2.6</b> <code>enumeration</code>: independent discrete variables</a></li>
+</ul></li>
+<li class="chapter" data-level="26.3" data-path="algorithmic-likelihood.html"><a href="algorithmic-likelihood.html"><i class="fa fa-check"></i><b>26.3</b> Filters on another file</a>
+<ul>
+<li class="chapter" data-level="26.3.1" data-path="algorithmic-likelihood.html"><a href="algorithmic-likelihood.html#algorithmic-pf"><i class="fa fa-check"></i><b>26.3.1</b> <code>pf</code>: particle filter</a></li>
+<li class="chapter" data-level="26.3.2" data-path="algorithmic-likelihood.html"><a href="algorithmic-likelihood.html#algorithmic-kf"><i class="fa fa-check"></i><b>26.3.2</b> <code>kf</code>: Kalman filter</a></li>
+<li class="chapter" data-level="26.3.3" data-path="algorithmic-likelihood.html"><a href="algorithmic-likelihood.html#algorithmic-forward"><i class="fa fa-check"></i><b>26.3.3</b> <code>forward</code>: forward algorithm</a></li>
+<li class="chapter" data-level="26.3.4" data-path="algorithmic-likelihood.html"><a href="algorithmic-likelihood.html#enkf-factor"><i class="fa fa-check"></i><b>26.3.4</b> <code>enkf</code>: ensemble Kalman filter</a></li>
+<li class="chapter" data-level="26.3.5" data-path="algorithmic-likelihood.html"><a href="algorithmic-likelihood.html#ssm-factor"><i class="fa fa-check"></i><b>26.3.5</b> <code>ssm</code>: keep the path as a parameter</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="27" data-path="ssm.html"><a href="ssm.html"><i class="fa fa-check"></i><b>27</b> State-space models</a>
+<ul>
+<li class="chapter" data-level="27.1" data-path="ssm-example.html"><a href="ssm-example.html"><i class="fa fa-check"></i><b>27.1</b> A complete example</a></li>
+<li class="chapter" data-level="27.2" data-path="ssm-contents.html"><a href="ssm-contents.html"><i class="fa fa-check"></i><b>27.2</b> What is in this chapter</a></li>
+<li class="chapter" data-level="27.3" data-path="ssm-parts.html"><a href="ssm-parts.html"><i class="fa fa-check"></i><b>27.3</b> The parts of a model</a></li>
+<li class="chapter" data-level="27.4" data-path="time-index.html"><a href="time-index.html"><i class="fa fa-check"></i><b>27.4</b> <code>time = ssm(...)</code>: the time index</a></li>
+<li class="chapter" data-level="27.5" data-path="transition-models.html"><a href="transition-models.html"><i class="fa fa-check"></i><b>27.5</b> Transition models</a>
+<ul>
+<li class="chapter" data-level="27.5.1" data-path="transition-models.html"><a href="transition-models.html#linear-gaussian-transition"><i class="fa fa-check"></i><b>27.5.1</b> <code>linear_gaussian</code>: linear with normal noise</a></li>
+<li class="chapter" data-level="27.5.2" data-path="transition-models.html"><a href="transition-models.html#nonlinear-gaussian-transition"><i class="fa fa-check"></i><b>27.5.2</b> <code>nonlinear_gaussian</code>: a function with normal noise</a></li>
+<li class="chapter" data-level="27.5.3" data-path="transition-models.html"><a href="transition-models.html#random-walk-transition"><i class="fa fa-check"></i><b>27.5.3</b> <code>norm_rw</code> and others: random walks</a></li>
+<li class="chapter" data-level="27.5.4" data-path="transition-models.html"><a href="transition-models.html#own-transition"><i class="fa fa-check"></i><b>27.5.4</b> <code>density</code>: a transition of your own</a></li>
+<li class="chapter" data-level="27.5.5" data-path="transition-models.html"><a href="transition-models.html#finite-state"><i class="fa fa-check"></i><b>27.5.5</b> <code>categorical</code>: a state with finitely many values</a></li>
+<li class="chapter" data-level="27.5.6" data-path="transition-models.html"><a href="transition-models.html#sde"><i class="fa fa-check"></i><b>27.5.6</b> <code>sde</code>: a stochastic differential equation</a></li>
+<li class="chapter" data-level="27.5.7" data-path="transition-models.html"><a href="transition-models.html#sde-schemes"><i class="fa fa-check"></i><b>27.5.7</b> <code>scheme</code>: how a step of an <code>sde</code> is approximated</a></li>
+<li class="chapter" data-level="27.5.8" data-path="transition-models.html"><a href="transition-models.html#sde-exact"><i class="fa fa-check"></i><b>27.5.8</b> Exact observations of an <code>sde</code></a></li>
+</ul></li>
+<li class="chapter" data-level="27.6" data-path="several-transitions.html"><a href="several-transitions.html"><i class="fa fa-check"></i><b>27.6</b> A state of several variables</a></li>
+<li class="chapter" data-level="27.7" data-path="ssm-previous.html"><a href="ssm-previous.html"><i class="fa fa-check"></i><b>27.7</b> Measurements that read the previous state</a></li>
+<li class="chapter" data-level="27.8" data-path="local-whittle.html"><a href="local-whittle.html"><i class="fa fa-check"></i><b>27.8</b> <code>local_whittle</code>: tracking a spectrum</a></li>
+<li class="chapter" data-level="27.9" data-path="filter-settings.html"><a href="filter-settings.html"><i class="fa fa-check"></i><b>27.9</b> Settings that improve a particle filter</a>
+<ul>
+<li class="chapter" data-level="27.9.1" data-path="filter-settings.html"><a href="filter-settings.html#transition-proposal"><i class="fa fa-check"></i><b>27.9.1</b> <code>transition_proposal</code>: guide the particles</a></li>
+<li class="chapter" data-level="27.9.2" data-path="filter-settings.html"><a href="filter-settings.html#apf"><i class="fa fa-check"></i><b>27.9.2</b> <code>lookahead</code>: the auxiliary particle filter</a></li>
+<li class="chapter" data-level="27.9.3" data-path="filter-settings.html"><a href="filter-settings.html#controlled-smc"><i class="fa fa-check"></i><b>27.9.3</b> <code>twisting</code>: controlled SMC and the iterated auxiliary filter</a></li>
+<li class="chapter" data-level="27.9.4" data-path="filter-settings.html"><a href="filter-settings.html#bridges"><i class="fa fa-check"></i><b>27.9.4</b> <code>bridges</code>: steps between observations</a></li>
+</ul></li>
+<li class="chapter" data-level="27.10" data-path="path-statements.html"><a href="path-statements.html"><i class="fa fa-check"></i><b>27.10</b> Paths written as model statements</a></li>
+</ul></li>
+<li class="chapter" data-level="28" data-path="inference.html"><a href="inference.html"><i class="fa fa-check"></i><b>28</b> Algorithms</a>
+<ul>
+<li class="chapter" data-level="28.1" data-path="inference-functions.html"><a href="inference-functions.html"><i class="fa fa-check"></i><b>28.1</b> The functions</a></li>
+<li class="chapter" data-level="28.2" data-path="inference-arguments.html"><a href="inference-arguments.html"><i class="fa fa-check"></i><b>28.2</b> Arguments that many functions share</a>
+<ul>
+<li class="chapter" data-level="28.2.1" data-path="inference-arguments.html"><a href="inference-arguments.html#recipe-argument"><i class="fa fa-check"></i><b>28.2.1</b> <code>recipe</code>: the model</a></li>
+<li class="chapter" data-level="28.2.2" data-path="inference-arguments.html"><a href="inference-arguments.html#constants-argument"><i class="fa fa-check"></i><b>28.2.2</b> <code>constants</code>: values for a run</a></li>
+<li class="chapter" data-level="28.2.3" data-path="inference-arguments.html"><a href="inference-arguments.html#results-argument"><i class="fa fa-check"></i><b>28.2.3</b> <code>results_name</code>: where the results go</a></li>
+<li class="chapter" data-level="28.2.4" data-path="inference-arguments.html"><a href="inference-arguments.html#store-argument"><i class="fa fa-check"></i><b>28.2.4</b> <code>store</code>: writing fewer variables</a></li>
+<li class="chapter" data-level="28.2.5" data-path="inference-arguments.html"><a href="inference-arguments.html#iterations-to-store"><i class="fa fa-check"></i><b>28.2.5</b> How many iterations are written</a></li>
+</ul></li>
+<li class="chapter" data-level="28.3" data-path="inference-parallel.html"><a href="inference-parallel.html"><i class="fa fa-check"></i><b>28.3</b> Running in parallel</a></li>
+<li class="chapter" data-level="28.4" data-path="settings-in-files.html"><a href="settings-in-files.html"><i class="fa fa-check"></i><b>28.4</b> Settings in the file</a></li>
+<li class="chapter" data-level="28.5" data-path="inference-returns.html"><a href="inference-returns.html"><i class="fa fa-check"></i><b>28.5</b> What is returned</a></li>
+<li class="chapter" data-level="28.6" data-path="stopping-a-run.html"><a href="stopping-a-run.html"><i class="fa fa-check"></i><b>28.6</b> Stopping a run</a></li>
+<li class="chapter" data-level="28.7" data-path="mcmc-functions.html"><a href="mcmc-functions.html"><i class="fa fa-check"></i><b>28.7</b> Sampling with Markov chains</a>
+<ul>
+<li class="chapter" data-level="28.7.1" data-path="mcmc-functions.html"><a href="mcmc-functions.html#inference-mcmc"><i class="fa fa-check"></i><b>28.7.1</b> <code>MCMC</code>: Markov chain Monte Carlo</a></li>
+<li class="chapter" data-level="28.7.2" data-path="mcmc-functions.html"><a href="mcmc-functions.html#inference-unbiased-mcmc"><i class="fa fa-check"></i><b>28.7.2</b> <code>unbiased_MCMC</code>: pairs of coupled chains</a></li>
+<li class="chapter" data-level="28.7.3" data-path="mcmc-functions.html"><a href="mcmc-functions.html#tune-unbiased-mcmc"><i class="fa fa-check"></i><b>28.7.3</b> <code>tune_unbiased_MCMC</code>: choose the settings</a></li>
+<li class="chapter" data-level="28.7.4" data-path="mcmc-functions.html"><a href="mcmc-functions.html#unbiased-estimate"><i class="fa fa-check"></i><b>28.7.4</b> <code>unbiased_estimate</code>: estimates from the pairs</a></li>
+<li class="chapter" data-level="28.7.5" data-path="mcmc-functions.html"><a href="mcmc-functions.html#coupling-bounds"><i class="fa fa-check"></i><b>28.7.5</b> <code>coupling_bounds</code>: how long a burn-in is needed</a></li>
+<li class="chapter" data-level="28.7.6" data-path="mcmc-functions.html"><a href="mcmc-functions.html#smc-bias-bound"><i class="fa fa-check"></i><b>28.7.6</b> <code>smc_bias_bound</code>: the bias of an importance or SMC sampler</a></li>
+</ul></li>
+<li class="chapter" data-level="28.8" data-path="weighted-functions.html"><a href="weighted-functions.html"><i class="fa fa-check"></i><b>28.8</b> Weighted samples</a>
+<ul>
+<li class="chapter" data-level="28.8.1" data-path="weighted-functions.html"><a href="weighted-functions.html#inference-is"><i class="fa fa-check"></i><b>28.8.1</b> <code>IS</code>: importance sampling</a></li>
+<li class="chapter" data-level="28.8.2" data-path="weighted-functions.html"><a href="weighted-functions.html#smc-weighting"><i class="fa fa-check"></i><b>28.8.2</b> <code>SMC</code>: sequential Monte Carlo</a></li>
+<li class="chapter" data-level="28.8.3" data-path="weighted-functions.html"><a href="weighted-functions.html#inference-smc"><i class="fa fa-check"></i><b>28.8.3</b> <code>SMC_with_MCMC</code>: SMC with MCMC moves</a></li>
+<li class="chapter" data-level="28.8.4" data-path="weighted-functions.html"><a href="weighted-functions.html#inference-smc-marginal"><i class="fa fa-check"></i><b>28.8.4</b> <code>SMC_marginal</code>: SMC with a kernel</a></li>
+<li class="chapter" data-level="28.8.5" data-path="weighted-functions.html"><a href="weighted-functions.html#continue-smc"><i class="fa fa-check"></i><b>28.8.5</b> <code>continue_SMC</code>: carry on when new data arrive</a></li>
+</ul></li>
+<li class="chapter" data-level="28.9" data-path="filter-functions.html"><a href="filter-functions.html"><i class="fa fa-check"></i><b>28.9</b> Filters for state-space models</a>
+<ul>
+<li class="chapter" data-level="28.9.1" data-path="filter-functions.html"><a href="filter-functions.html#inference-pf"><i class="fa fa-check"></i><b>28.9.1</b> <code>PF</code>: particle filter</a></li>
+<li class="chapter" data-level="28.9.2" data-path="filter-functions.html"><a href="filter-functions.html#inference-kf"><i class="fa fa-check"></i><b>28.9.2</b> <code>KF</code>: Kalman filter</a></li>
+<li class="chapter" data-level="28.9.3" data-path="filter-functions.html"><a href="filter-functions.html#inference-enkf"><i class="fa fa-check"></i><b>28.9.3</b> <code>EnKF</code>: ensemble Kalman filter</a></li>
+</ul></li>
+<li class="chapter" data-level="28.10" data-path="approximation-functions.html"><a href="approximation-functions.html"><i class="fa fa-check"></i><b>28.10</b> Approximations and optimisers</a>
+<ul>
+<li class="chapter" data-level="28.10.1" data-path="approximation-functions.html"><a href="approximation-functions.html#inference-laplace"><i class="fa fa-check"></i><b>28.10.1</b> <code>Laplace</code>: a normal at the mode</a></li>
+<li class="chapter" data-level="28.10.2" data-path="approximation-functions.html"><a href="approximation-functions.html#inference-inla"><i class="fa fa-check"></i><b>28.10.2</b> <code>INLA</code>: integrated nested Laplace approximation</a></li>
+<li class="chapter" data-level="28.10.3" data-path="approximation-functions.html"><a href="approximation-functions.html#inference-enki"><i class="fa fa-check"></i><b>28.10.3</b> <code>IENKI</code>: iterative ensemble Kalman inversion</a></li>
+<li class="chapter" data-level="28.10.4" data-path="approximation-functions.html"><a href="approximation-functions.html#inference-mfds"><i class="fa fa-check"></i><b>28.10.4</b> <code>MFDS</code>: ensembles for expensive simulators</a></li>
+<li class="chapter" data-level="28.10.5" data-path="approximation-functions.html"><a href="approximation-functions.html#inference-maximise"><i class="fa fa-check"></i><b>28.10.5</b> <code>maximise</code>: the mode, or maximum likelihood</a></li>
+<li class="chapter" data-level="28.10.6" data-path="approximation-functions.html"><a href="approximation-functions.html#inference-find-root"><i class="fa fa-check"></i><b>28.10.6</b> <code>find_root</code>: a zero of a function</a></li>
+</ul></li>
+<li class="chapter" data-level="28.11" data-path="evidence-functions.html"><a href="evidence-functions.html"><i class="fa fa-check"></i><b>28.11</b> The evidence from MCMC, and the density at a point</a>
+<ul>
+<li class="chapter" data-level="28.11.1" data-path="evidence-functions.html"><a href="evidence-functions.html#inference-path-sampling"><i class="fa fa-check"></i><b>28.11.1</b> <code>path_sampling</code>: along a path</a></li>
+<li class="chapter" data-level="28.11.2" data-path="evidence-functions.html"><a href="evidence-functions.html#inference-bridge-sampling"><i class="fa fa-check"></i><b>28.11.2</b> <code>bridge_sampling</code>: from posterior draws</a></li>
+<li class="chapter" data-level="28.11.3" data-path="evidence-functions.html"><a href="evidence-functions.html#inference-parameter-paths"><i class="fa fa-check"></i><b>28.11.3</b> Along a parameter: the evidence as a curve</a></li>
+<li class="chapter" data-level="28.11.4" data-path="evidence-functions.html"><a href="evidence-functions.html#inference-eval"><i class="fa fa-check"></i><b>28.11.4</b> <code>evaluate_log</code>: the density at a point</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="29" data-path="mcmc.html"><a href="mcmc.html"><i class="fa fa-check"></i><b>29</b> Moves and proposals</a>
+<ul>
+<li class="chapter" data-level="29.1" data-path="mcmc-moves.html"><a href="mcmc-moves.html"><i class="fa fa-check"></i><b>29.1</b> How a move is written</a></li>
+<li class="chapter" data-level="29.2" data-path="move-options.html"><a href="move-options.html"><i class="fa fa-check"></i><b>29.2</b> Options of every move</a></li>
+<li class="chapter" data-level="29.3" data-path="selecting-factors.html"><a href="selecting-factors.html"><i class="fa fa-check"></i><b>29.3</b> Which factors a move uses</a></li>
+<li class="chapter" data-level="29.4" data-path="move-transforms.html"><a href="move-transforms.html"><i class="fa fa-check"></i><b>29.4</b> Moving on another scale</a></li>
+<li class="chapter" data-level="29.5" data-path="barker-acceptance.html"><a href="barker-acceptance.html"><i class="fa fa-check"></i><b>29.5</b> The acceptance rule</a></li>
+<li class="chapter" data-level="29.6" data-path="delayed-acceptance.html"><a href="delayed-acceptance.html"><i class="fa fa-check"></i><b>29.6</b> Screening with a cheap approximation</a></li>
+<li class="chapter" data-level="29.7" data-path="coupling.html"><a href="coupling.html"><i class="fa fa-check"></i><b>29.7</b> Coupled moves</a></li>
+<li class="chapter" data-level="29.8" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html"><i class="fa fa-check"></i><b>29.8</b> Proposals</a>
+<ul>
+<li class="chapter" data-level="29.8.1" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#norm-rw"><i class="fa fa-check"></i><b>29.8.1</b> <code>norm_rw</code>: normal random walk</a></li>
+<li class="chapter" data-level="29.8.2" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#mvnorm-rw"><i class="fa fa-check"></i><b>29.8.2</b> <code>mvnorm_rw</code>: multivariate normal random walk</a></li>
+<li class="chapter" data-level="29.8.3" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#unif-rw"><i class="fa fa-check"></i><b>29.8.3</b> <code>unif_rw</code> and <code>mvunif_rw</code>: uniform random walks</a></li>
+<li class="chapter" data-level="29.8.4" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#tnorm-rw"><i class="fa fa-check"></i><b>29.8.4</b> <code>tnorm_rw</code>: random walk between limits</a></li>
+<li class="chapter" data-level="29.8.5" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#componentwise-rw"><i class="fa fa-check"></i><b>29.8.5</b> <code>componentwise_rw</code>: one element at a time</a></li>
+<li class="chapter" data-level="29.8.6" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#pc-rw"><i class="fa fa-check"></i><b>29.8.6</b> <code>pc_rw</code>: one principal direction at a time</a></li>
+<li class="chapter" data-level="29.8.7" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#grid-rw"><i class="fa fa-check"></i><b>29.8.7</b> <code>grid_rw</code>: walk on a grid</a></li>
+<li class="chapter" data-level="29.8.8" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#mirror"><i class="fa fa-check"></i><b>29.8.8</b> <code>mirror</code>: mirror proposal</a></li>
+<li class="chapter" data-level="29.8.9" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#langevin"><i class="fa fa-check"></i><b>29.8.9</b> <code>langevin</code>: Langevin proposal</a></li>
+<li class="chapter" data-level="29.8.10" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#barker"><i class="fa fa-check"></i><b>29.8.10</b> <code>barker</code>: Barker proposal</a></li>
+<li class="chapter" data-level="29.8.11" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#hmc"><i class="fa fa-check"></i><b>29.8.11</b> <code>hmc</code>: Hamiltonian Monte Carlo</a></li>
+<li class="chapter" data-level="29.8.12" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#hug-hop"><i class="fa fa-check"></i><b>29.8.12</b> <code>hug</code>: along a contour</a></li>
+<li class="chapter" data-level="29.8.13" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#hop"><i class="fa fa-check"></i><b>29.8.13</b> <code>hop</code>: between contours</a></li>
+<li class="chapter" data-level="29.8.14" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#pcn"><i class="fa fa-check"></i><b>29.8.14</b> <code>pcn</code>: for a variable with a Gaussian prior</a></li>
+<li class="chapter" data-level="29.8.15" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#pcn-mala"><i class="fa fa-check"></i><b>29.8.15</b> <code>pcn_mala</code>: <code>pcn</code> with the gradient</a></li>
+<li class="chapter" data-level="29.8.16" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#independent-proposals"><i class="fa fa-check"></i><b>29.8.16</b> Independent proposals</a></li>
+<li class="chapter" data-level="29.8.17" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#prior-proposal"><i class="fa fa-check"></i><b>29.8.17</b> <code>prior</code>: draw a variable from its prior</a></li>
+<li class="chapter" data-level="29.8.18" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#stacked-variables"><i class="fa fa-check"></i><b>29.8.18</b> Moving several variables together</a></li>
+<li class="chapter" data-level="29.8.19" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#adaptive-langevin"><i class="fa fa-check"></i><b>29.8.19</b> <code>adaptive_langevin</code>: a thermostat for noisy gradients</a></li>
+<li class="chapter" data-level="29.8.20" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#sghmc"><i class="fa fa-check"></i><b>29.8.20</b> <code>sghmc</code>: stochastic gradient Hamiltonian Monte Carlo</a></li>
+<li class="chapter" data-level="29.8.21" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#informed-discrete"><i class="fa fa-check"></i><b>29.8.21</b> <code>locally_balanced</code>: the best single change of a discrete variable</a></li>
+<li class="chapter" data-level="29.8.22" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#discrete-gradients"><i class="fa fa-check"></i><b>29.8.22</b> <code>gibbs_with_gradients</code> and <code>discrete_langevin</code>: using a gradient on discrete variables</a></li>
+<li class="chapter" data-level="29.8.23" data-path="mcmc-proposals.html"><a href="mcmc-proposals.html#user-proposals"><i class="fa fa-check"></i><b>29.8.23</b> Proposals of your own</a></li>
+</ul></li>
+<li class="chapter" data-level="29.9" data-path="minibatches.html"><a href="minibatches.html"><i class="fa fa-check"></i><b>29.9</b> Gradients from part of the data</a></li>
+<li class="chapter" data-level="29.10" data-path="metrics.html"><a href="metrics.html"><i class="fa fa-check"></i><b>29.10</b> Metrics that depend on the position</a></li>
+<li class="chapter" data-level="29.11" data-path="proximal-mala.html"><a href="proximal-mala.html"><i class="fa fa-check"></i><b>29.11</b> Targets that are not smooth</a></li>
+<li class="chapter" data-level="29.12" data-path="estimated-gradients.html"><a href="estimated-gradients.html"><i class="fa fa-check"></i><b>29.12</b> Gradients estimated from values of the density</a></li>
+<li class="chapter" data-level="29.13" data-path="own-moves.html"><a href="own-moves.html"><i class="fa fa-check"></i><b>29.13</b> Moves of their own</a>
+<ul>
+<li class="chapter" data-level="29.13.1" data-path="own-moves.html"><a href="own-moves.html#nuts"><i class="fa fa-check"></i><b>29.13.1</b> <code>nuts</code>: the No-U-Turn sampler</a></li>
+<li class="chapter" data-level="29.13.2" data-path="own-moves.html"><a href="own-moves.html#slice"><i class="fa fa-check"></i><b>29.13.2</b> <code>slice</code>: slice sampling, one element at a time</a></li>
+<li class="chapter" data-level="29.13.3" data-path="own-moves.html"><a href="own-moves.html#elliptical"><i class="fa fa-check"></i><b>29.13.3</b> <code>elliptical</code>: elliptical slice sampling</a></li>
+<li class="chapter" data-level="29.13.4" data-path="own-moves.html"><a href="own-moves.html#bouncy"><i class="fa fa-check"></i><b>29.13.4</b> <code>bouncy</code>: keep going in one direction</a></li>
+<li class="chapter" data-level="29.13.5" data-path="own-moves.html"><a href="own-moves.html#pdmp"><i class="fa fa-check"></i><b>29.13.5</b> <code>zig_zag</code>, <code>bps</code> and <code>boomerang</code>: piecewise-deterministic moves</a></li>
+<li class="chapter" data-level="29.13.6" data-path="own-moves.html"><a href="own-moves.html#local-bps"><i class="fa fa-check"></i><b>29.13.6</b> <code>local_bps</code>: a bouncy sampler for sparse models</a></li>
+<li class="chapter" data-level="29.13.7" data-path="own-moves.html"><a href="own-moves.html#multiple-try"><i class="fa fa-check"></i><b>29.13.7</b> <code>multiple_try</code>: several proposals at once</a></li>
+<li class="chapter" data-level="29.13.8" data-path="own-moves.html"><a href="own-moves.html#delayed-rejection"><i class="fa fa-check"></i><b>29.13.8</b> <code>delayed_rejection</code>: a second chance</a></li>
+<li class="chapter" data-level="29.13.9" data-path="own-moves.html"><a href="own-moves.html#gibbs"><i class="fa fa-check"></i><b>29.13.9</b> <code>gibbs</code>: draw from the full conditional</a></li>
+<li class="chapter" data-level="29.13.10" data-path="own-moves.html"><a href="own-moves.html#element-moves"><i class="fa fa-check"></i><b>29.13.10</b> Moves on elements</a></li>
+<li class="chapter" data-level="29.13.11" data-path="own-moves.html"><a href="own-moves.html#involution"><i class="fa fa-check"></i><b>29.13.11</b> <code>involution</code>: any reversible move, from its map</a></li>
+</ul></li>
+<li class="chapter" data-level="29.14" data-path="unknown-constants.html"><a href="unknown-constants.html"><i class="fa fa-check"></i><b>29.14</b> Unknown normalising constants</a>
+<ul>
+<li class="chapter" data-level="29.14.1" data-path="unknown-constants.html"><a href="unknown-constants.html#exchange"><i class="fa fa-check"></i><b>29.14.1</b> <code>exchange</code>: the exchange algorithm</a></li>
+</ul></li>
+<li class="chapter" data-level="29.15" data-path="latent-moves.html"><a href="latent-moves.html"><i class="fa fa-check"></i><b>29.15</b> Moves for latent variables</a>
+<ul>
+<li class="chapter" data-level="29.15.1" data-path="latent-moves.html"><a href="latent-moves.html#annealed-moves"><i class="fa fa-check"></i><b>29.15.1</b> <code>annealed</code>: carry the latent variables along</a></li>
+<li class="chapter" data-level="29.15.2" data-path="latent-moves.html"><a href="latent-moves.html#averaged-moves"><i class="fa fa-check"></i><b>29.15.2</b> <code>averaged</code>: try many values of the latent variables</a></li>
+<li class="chapter" data-level="29.15.3" data-path="latent-moves.html"><a href="latent-moves.html#conditional-is"><i class="fa fa-check"></i><b>29.15.3</b> <code>conditional_is</code>: redraw by importance sampling</a></li>
+<li class="chapter" data-level="29.15.4" data-path="latent-moves.html"><a href="latent-moves.html#conditional-smc"><i class="fa fa-check"></i><b>29.15.4</b> <code>conditional_smc</code>: redraw the path of a state-space model</a></li>
+<li class="chapter" data-level="29.15.5" data-path="latent-moves.html"><a href="latent-moves.html#conditional-smc-sampler"><i class="fa fa-check"></i><b>29.15.5</b> <code>conditional_smc</code> with a sampler of its own</a></li>
+<li class="chapter" data-level="29.15.6" data-path="latent-moves.html"><a href="latent-moves.html#split-merge"><i class="fa fa-check"></i><b>29.15.6</b> <code>split_merge()</code>: redraw a clustering</a></li>
+<li class="chapter" data-level="29.15.7" data-path="latent-moves.html"><a href="latent-moves.html#sample-path"><i class="fa fa-check"></i><b>29.15.7</b> <code>sample_path</code>: draw the latent variables afterwards</a></li>
+<li class="chapter" data-level="29.15.8" data-path="latent-moves.html"><a href="latent-moves.html#pimh"><i class="fa fa-check"></i><b>29.15.8</b> <code>pimh</code>: propose a whole new run</a></li>
+<li class="chapter" data-level="29.15.9" data-path="latent-moves.html"><a href="latent-moves.html#ffbs"><i class="fa fa-check"></i><b>29.15.9</b> <code>ffbs</code>: exact paths of a finite state</a></li>
+</ul></li>
+<li class="chapter" data-level="29.16" data-path="reversible-jump.html"><a href="reversible-jump.html"><i class="fa fa-check"></i><b>29.16</b> Models with a varying number of parameters</a>
+<ul>
+<li class="chapter" data-level="29.16.1" data-path="reversible-jump.html"><a href="reversible-jump.html#birth-death"><i class="fa fa-check"></i><b>29.16.1</b> <code>birth_death</code>: add or remove a component</a></li>
+<li class="chapter" data-level="29.16.2" data-path="reversible-jump.html"><a href="reversible-jump.html#rj"><i class="fa fa-check"></i><b>29.16.2</b> <code>rj</code>: jumps that you design</a></li>
+</ul></li>
+<li class="chapter" data-level="29.17" data-path="mcmc-sweeps.html"><a href="mcmc-sweeps.html"><i class="fa fa-check"></i><b>29.17</b> The order of the moves</a></li>
+<li class="chapter" data-level="29.18" data-path="mcmc-termination.html"><a href="mcmc-termination.html"><i class="fa fa-check"></i><b>29.18</b> When to stop</a></li>
+</ul></li>
+<li class="chapter" data-level="30" data-path="adaptive-mcmc.html"><a href="adaptive-mcmc.html"><i class="fa fa-check"></i><b>30</b> Adaptation</a>
+<ul>
+<li class="chapter" data-level="30.1" data-path="which-adaptor.html"><a href="which-adaptor.html"><i class="fa fa-check"></i><b>30.1</b> Which adaptor for which move</a></li>
+<li class="chapter" data-level="30.2" data-path="adaptation-mcmc.html"><a href="adaptation-mcmc.html"><i class="fa fa-check"></i><b>30.2</b> How adaptation works in MCMC</a>
+<ul>
+<li class="chapter" data-level="30.2.1" data-path="adaptation-mcmc.html"><a href="adaptation-mcmc.html#adaptor-arguments"><i class="fa fa-check"></i><b>30.2.1</b> Arguments that adaptors share</a></li>
+<li class="chapter" data-level="30.2.2" data-path="adaptation-mcmc.html"><a href="adaptation-mcmc.html#averaging"><i class="fa fa-check"></i><b>30.2.2</b> Averaging: <code>averaged</code></a></li>
+<li class="chapter" data-level="30.2.3" data-path="adaptation-mcmc.html"><a href="adaptation-mcmc.html#adaptation-until"><i class="fa fa-check"></i><b>30.2.3</b> When to stop: <code>until</code></a></li>
+<li class="chapter" data-level="30.2.4" data-path="adaptation-mcmc.html"><a href="adaptation-mcmc.html#several-adaptors"><i class="fa fa-check"></i><b>30.2.4</b> Several adaptors on one move</a></li>
+<li class="chapter" data-level="30.2.5" data-path="adaptation-mcmc.html"><a href="adaptation-mcmc.html#conditional-adaptation"><i class="fa fa-check"></i><b>30.2.5</b> Moves on part of the parameters</a></li>
+</ul></li>
+<li class="chapter" data-level="30.3" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html"><i class="fa fa-check"></i><b>30.3</b> Adaptors for MCMC</a>
+<ul>
+<li class="chapter" data-level="30.3.1" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#scaled-am"><i class="fa fa-check"></i><b>30.3.1</b> <code>scaled_am</code>: the covariance and the scale</a></li>
+<li class="chapter" data-level="30.3.2" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#am"><i class="fa fa-check"></i><b>30.3.2</b> <code>am</code> and <code>rb_am</code>: the covariance alone</a></li>
+<li class="chapter" data-level="30.3.3" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#adapt-scale"><i class="fa fa-check"></i><b>30.3.3</b> <code>scale</code>: the scale alone</a></li>
+<li class="chapter" data-level="30.3.4" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#venter"><i class="fa fa-check"></i><b>30.3.4</b> Venter’s gain: <code>gain = venter()</code></a></li>
+<li class="chapter" data-level="30.3.5" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#componentwise-am"><i class="fa fa-check"></i><b>30.3.5</b> <code>componentwise_am</code>: a scale for each element</a></li>
+<li class="chapter" data-level="30.3.6" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#pc-am"><i class="fa fa-check"></i><b>30.3.6</b> <code>pc_am</code> and <code>online_pc_am</code>: principal directions</a></li>
+<li class="chapter" data-level="30.3.7" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#dual-averaging"><i class="fa fa-check"></i><b>30.3.7</b> <code>dual_averaging</code>: the step and mass of <code>nuts</code> and <code>hmc</code></a></li>
+<li class="chapter" data-level="30.3.8" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#score-fit"><i class="fa fa-check"></i><b>30.3.8</b> <code>score_fit</code>: the masses of a hierarchical metric</a></li>
+<li class="chapter" data-level="30.3.9" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#precondition"><i class="fa fa-check"></i><b>30.3.9</b> <code>precondition</code>: a mass for Langevin moves</a></li>
+<li class="chapter" data-level="30.3.10" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#control-variate"><i class="fa fa-check"></i><b>30.3.10</b> <code>control_variate</code>: less noisy minibatches</a></li>
+<li class="chapter" data-level="30.3.11" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#spsa-adaptor"><i class="fa fa-check"></i><b>30.3.11</b> <code>spsa</code>: tune for the distance moved</a></li>
+<li class="chapter" data-level="30.3.12" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#acceptance-rate"><i class="fa fa-check"></i><b>30.3.12</b> <code>acceptance_rate</code>: a constant of your own proposal</a></li>
+<li class="chapter" data-level="30.3.13" data-path="mcmc-adaptors.html"><a href="mcmc-adaptors.html#adapt-function"><i class="fa fa-check"></i><b>30.3.13</b> Your own rule: <code>cpp::f</code>, <code>averaged</code> and <code>adam</code></a></li>
+</ul></li>
+<li class="chapter" data-level="30.4" data-path="smc-adaptor.html"><a href="smc-adaptor.html"><i class="fa fa-check"></i><b>30.4</b> Adaptation from the SMC particles</a>
+<ul>
+<li class="chapter" data-level="30.4.1" data-path="smc-adaptor.html"><a href="smc-adaptor.html#smc-gaussian"><i class="fa fa-check"></i><b>30.4.1</b> <code>gaussian</code>: the particles’ covariance</a></li>
+<li class="chapter" data-level="30.4.2" data-path="smc-adaptor.html"><a href="smc-adaptor.html#esjd"><i class="fa fa-check"></i><b>30.4.2</b> <code>esjd</code>: tune from how far the particles jump</a></li>
+<li class="chapter" data-level="30.4.3" data-path="smc-adaptor.html"><a href="smc-adaptor.html#pretune"><i class="fa fa-check"></i><b>30.4.3</b> <code>pretune</code>: trial moves for <code>hmc</code></a></li>
+<li class="chapter" data-level="30.4.4" data-path="smc-adaptor.html"><a href="smc-adaptor.html#choose"><i class="fa fa-check"></i><b>30.4.4</b> <code>choose</code>: let the particles choose the proposal</a></li>
+</ul></li>
+<li class="chapter" data-level="30.5" data-path="smc-subspace.html"><a href="smc-subspace.html"><i class="fa fa-check"></i><b>30.5</b> Moves on an active subspace</a>
+<ul>
+<li class="chapter" data-level="30.5.1" data-path="smc-subspace.html"><a href="smc-subspace.html#subspace-declaration"><i class="fa fa-check"></i><b>30.5.1</b> <code>active_subspace</code>: declare a subspace</a></li>
+<li class="chapter" data-level="30.5.2" data-path="smc-subspace.html"><a href="smc-subspace.html#subspace-moves"><i class="fa fa-check"></i><b>30.5.2</b> Moves on a block: <code>subspace</code> and <code>fresh</code></a></li>
+<li class="chapter" data-level="30.5.3" data-path="smc-subspace.html"><a href="smc-subspace.html#low-rank"><i class="fa fa-check"></i><b>30.5.3</b> <code>low_rank</code>: a covariance from the subspace</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="31" data-path="smc.html"><a href="smc.html"><i class="fa fa-check"></i><b>31</b> Settings of importance sampling, SMC and filters</a>
+<ul>
+<li class="chapter" data-level="31.1" data-path="smc-settings-table.html"><a href="smc-settings-table.html"><i class="fa fa-check"></i><b>31.1</b> The settings in one table</a></li>
+<li class="chapter" data-level="31.2" data-path="smc-steps.html"><a href="smc-steps.html"><i class="fa fa-check"></i><b>31.2</b> What happens at each step</a></li>
+<li class="chapter" data-level="31.3" data-path="weighting-settings.html"><a href="weighting-settings.html"><i class="fa fa-check"></i><b>31.3</b> What each weighting accepts</a></li>
+<li class="chapter" data-level="31.4" data-path="first-points.html"><a href="first-points.html"><i class="fa fa-check"></i><b>31.4</b> Where the first points are drawn</a>
+<ul>
+<li class="chapter" data-level="31.4.1" data-path="first-points.html"><a href="first-points.html#is-proposal"><i class="fa fa-check"></i><b>31.4.1</b> <code>proposal</code>: the importance proposal</a></li>
+<li class="chapter" data-level="31.4.2" data-path="first-points.html"><a href="first-points.html#is-mixture"><i class="fa fa-check"></i><b>31.4.2</b> <code>mixture</code>: several proposals at once</a></li>
+<li class="chapter" data-level="31.4.3" data-path="first-points.html"><a href="first-points.html#adaptive-is"><i class="fa fa-check"></i><b>31.4.3</b> <code>iterations</code> and <code>adapt</code>: adaptive importance sampling</a></li>
+<li class="chapter" data-level="31.4.4" data-path="first-points.html"><a href="first-points.html#initial-points"><i class="fa fa-check"></i><b>31.4.4</b> <code>initial_points</code>: a first generation from fewer points</a></li>
+</ul></li>
+<li class="chapter" data-level="31.5" data-path="smc-sequence.html"><a href="smc-sequence.html"><i class="fa fa-check"></i><b>31.5</b> The sequence of targets: <code>sequence</code></a>
+<ul>
+<li class="chapter" data-level="31.5.1" data-path="smc-sequence.html"><a href="smc-sequence.html#seq-annealing"><i class="fa fa-check"></i><b>31.5.1</b> <code>annealing</code>: raise the likelihood to a power</a></li>
+<li class="chapter" data-level="31.5.2" data-path="smc-sequence.html"><a href="smc-sequence.html#seq-parameter"><i class="fa fa-check"></i><b>31.5.2</b> <code>parameter</code>: change a parameter of the target</a></li>
+<li class="chapter" data-level="31.5.3" data-path="smc-sequence.html"><a href="smc-sequence.html#seq-data"><i class="fa fa-check"></i><b>31.5.3</b> <code>data</code>: bring in the observations gradually</a></li>
+<li class="chapter" data-level="31.5.4" data-path="smc-sequence.html"><a href="smc-sequence.html#smc2"><i class="fa fa-check"></i><b>31.5.4</b> SMC<span class="math inline">\(^2\)</span>: <code>data</code> with a filter</a></li>
+<li class="chapter" data-level="31.5.5" data-path="smc-sequence.html"><a href="smc-sequence.html#tsmc"><i class="fa fa-check"></i><b>31.5.5</b> <code>models</code>: go through a list of models</a></li>
+<li class="chapter" data-level="31.5.6" data-path="smc-sequence.html"><a href="smc-sequence.html#seq-level-set"><i class="fa fa-check"></i><b>31.5.6</b> <code>level_set</code>: optimise by raising a level</a></li>
+<li class="chapter" data-level="31.5.7" data-path="smc-sequence.html"><a href="smc-sequence.html#nested-sampling"><i class="fa fa-check"></i><b>31.5.7</b> <code>nested_sampling</code>: evidence from likelihood levels</a></li>
+<li class="chapter" data-level="31.5.8" data-path="smc-sequence.html"><a href="smc-sequence.html#pmc"><i class="fa fa-check"></i><b>31.5.8</b> <code>repeat</code>: population Monte Carlo</a></li>
+</ul></li>
+<li class="chapter" data-level="31.6" data-path="adaptive-target.html"><a href="adaptive-target.html"><i class="fa fa-check"></i><b>31.6</b> Choosing the next target: <code>target</code></a></li>
+<li class="chapter" data-level="31.7" data-path="smc-resampling.html"><a href="smc-resampling.html"><i class="fa fa-check"></i><b>31.7</b> Resampling</a>
+<ul>
+<li class="chapter" data-level="31.7.1" data-path="smc-resampling.html"><a href="smc-resampling.html#adaptive-resampling"><i class="fa fa-check"></i><b>31.7.1</b> <code>resampling</code>: when to resample</a></li>
+<li class="chapter" data-level="31.7.2" data-path="smc-resampling.html"><a href="smc-resampling.html#resampling-scheme"><i class="fa fa-check"></i><b>31.7.2</b> <code>resampling_scheme</code>: how to resample</a></li>
+<li class="chapter" data-level="31.7.3" data-path="smc-resampling.html"><a href="smc-resampling.html#moves-after-resampling"><i class="fa fa-check"></i><b>31.7.3</b> <code>move_only_after_resampling</code>: save moves</a></li>
+<li class="chapter" data-level="31.7.4" data-path="smc-resampling.html"><a href="smc-resampling.html#pareto-smoothing"><i class="fa fa-check"></i><b>31.7.4</b> <code>smoothing</code>: Pareto smoothing of the weights</a></li>
+</ul></li>
+<li class="chapter" data-level="31.8" data-path="smc-moves-stopping.html"><a href="smc-moves-stopping.html"><i class="fa fa-check"></i><b>31.8</b> Moves and stopping</a>
+<ul>
+<li class="chapter" data-level="31.8.1" data-path="smc-moves-stopping.html"><a href="smc-moves-stopping.html#smc-termination"><i class="fa fa-check"></i><b>31.8.1</b> <code>termination</code>: iterations of the moves, and an early stop</a></li>
+<li class="chapter" data-level="31.8.2" data-path="smc-moves-stopping.html"><a href="smc-moves-stopping.html#waste-free-smc"><i class="fa fa-check"></i><b>31.8.2</b> <code>waste_free_chains</code>: keep every state of the moves</a></li>
+</ul></li>
+<li class="chapter" data-level="31.9" data-path="smc-evidence.html"><a href="smc-evidence.html"><i class="fa fa-check"></i><b>31.9</b> The evidence</a>
+<ul>
+<li class="chapter" data-level="31.9.1" data-path="smc-evidence.html"><a href="smc-evidence.html#evidence-estimator"><i class="fa fa-check"></i><b>31.9.1</b> <code>estimator</code>: how the evidence is estimated</a></li>
+<li class="chapter" data-level="31.9.2" data-path="smc-evidence.html"><a href="smc-evidence.html#smc-rounds"><i class="fa fa-check"></i><b>31.9.2</b> <code>rounds</code>: an unbiased evidence from a tuned schedule</a></li>
+<li class="chapter" data-level="31.9.3" data-path="smc-evidence.html"><a href="smc-evidence.html#record-schedule"><i class="fa fa-check"></i><b>31.9.3</b> <code>record_schedule</code>: use one run’s schedule in another</a></li>
+<li class="chapter" data-level="31.9.4" data-path="smc-evidence.html"><a href="smc-evidence.html#evidence-variance"><i class="fa fa-check"></i><b>31.9.4</b> The variance of the evidence estimate from one run</a></li>
+</ul></li>
+<li class="chapter" data-level="31.10" data-path="smc-controlled.html"><a href="smc-controlled.html"><i class="fa fa-check"></i><b>31.10</b> <code>twisting</code>: improve the kernel from pilot runs</a></li>
+<li class="chapter" data-level="31.11" data-path="dc-smc.html"><a href="dc-smc.html"><i class="fa fa-check"></i><b>31.11</b> Divide and conquer: <code>tree</code></a>
+<ul>
+<li class="chapter" data-level="31.11.1" data-path="dc-smc.html"><a href="dc-smc.html#dc-tree"><i class="fa fa-check"></i><b>31.11.1</b> <code>dc_tree()</code>: look at a tree</a></li>
+</ul></li>
+<li class="chapter" data-level="31.12" data-path="run-settings.html"><a href="run-settings.html"><i class="fa fa-check"></i><b>31.12</b> Settings of the run</a></li>
+</ul></li>
+<li class="chapter" data-level="32" data-path="optimisers.html"><a href="optimisers.html"><i class="fa fa-check"></i><b>32</b> Optimisers</a>
+<ul>
+<li class="chapter" data-level="32.1" data-path="optimiser-objective.html"><a href="optimiser-objective.html"><i class="fa fa-check"></i><b>32.1</b> What an optimiser climbs</a>
+<ul>
+<li class="chapter" data-level="32.1.1" data-path="optimiser-objective.html"><a href="optimiser-objective.html#optimiser-arguments"><i class="fa fa-check"></i><b>32.1.1</b> Which optimiser takes which argument</a></li>
+<li class="chapter" data-level="32.1.2" data-path="optimiser-objective.html"><a href="optimiser-objective.html#optimiser-blocking"><i class="fa fa-check"></i><b>32.1.2</b> Refusing bad steps</a></li>
+</ul></li>
+<li class="chapter" data-level="32.2" data-path="local-optimisers.html"><a href="local-optimisers.html"><i class="fa fa-check"></i><b>32.2</b> Local optimisers</a>
+<ul>
+<li class="chapter" data-level="32.2.1" data-path="local-optimisers.html"><a href="local-optimisers.html#lbfgs"><i class="fa fa-check"></i><b>32.2.1</b> <code>lbfgs</code>: for exact models</a></li>
+<li class="chapter" data-level="32.2.2" data-path="local-optimisers.html"><a href="local-optimisers.html#newton"><i class="fa fa-check"></i><b>32.2.2</b> <code>newton</code>: with second derivatives</a></li>
+<li class="chapter" data-level="32.2.3" data-path="local-optimisers.html"><a href="local-optimisers.html#sgd"><i class="fa fa-check"></i><b>32.2.3</b> <code>sgd</code>: gradient ascent</a></li>
+<li class="chapter" data-level="32.2.4" data-path="local-optimisers.html"><a href="local-optimisers.html#adam"><i class="fa fa-check"></i><b>32.2.4</b> <code>adam</code>: a step for each parameter</a></li>
+</ul></li>
+<li class="chapter" data-level="32.3" data-path="global-search.html"><a href="global-search.html"><i class="fa fa-check"></i><b>32.3</b> Global search</a></li>
+<li class="chapter" data-level="32.4" data-path="latent-optimisers.html"><a href="latent-optimisers.html"><i class="fa fa-check"></i><b>32.4</b> Models with latent variables</a>
+<ul>
+<li class="chapter" data-level="32.4.1" data-path="latent-optimisers.html"><a href="latent-optimisers.html#saem"><i class="fa fa-check"></i><b>32.4.1</b> <code>saem</code>: stochastic approximation EM</a></li>
+<li class="chapter" data-level="32.4.2" data-path="latent-optimisers.html"><a href="latent-optimisers.html#pgd"><i class="fa fa-check"></i><b>32.4.2</b> <code>pgd</code>: particle gradient descent</a></li>
+<li class="chapter" data-level="32.4.3" data-path="latent-optimisers.html"><a href="latent-optimisers.html#latent-options"><i class="fa fa-check"></i><b>32.4.3</b> Options of both: objective, errors and stopping</a></li>
+<li class="chapter" data-level="32.4.4" data-path="latent-optimisers.html"><a href="latent-optimisers.html#latent-ratio"><i class="fa fa-check"></i><b>32.4.4</b> Finding the highest maximum: <code>weights = ratio</code></a></li>
+</ul></li>
+<li class="chapter" data-level="32.5" data-path="root-finding.html"><a href="root-finding.html"><i class="fa fa-check"></i><b>32.5</b> The root of a function</a>
+<ul>
+<li class="chapter" data-level="32.5.1" data-path="root-finding.html"><a href="root-finding.html#robbins-monro"><i class="fa fa-check"></i><b>32.5.1</b> <code>robbins_monro</code>: find where a function is zero</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="33" data-path="functions.html"><a href="functions.html"><i class="fa fa-check"></i><b>33</b> Functions in C++, R, Python and Julia</a>
+<ul>
+<li class="chapter" data-level="33.1" data-path="C.html"><a href="C.html"><i class="fa fa-check"></i><b>33.1</b> C++ functions</a>
+<ul>
+<li class="chapter" data-level="33.1.1" data-path="C.html"><a href="C.html#cpp-infinity"><i class="fa fa-check"></i><b>33.1.1</b> Infinity and <code>NaN</code></a></li>
+<li class="chapter" data-level="33.1.2" data-path="C.html"><a href="C.html#sharing-code-between-functions"><i class="fa fa-check"></i><b>33.1.2</b> Sharing code between functions</a></li>
+</ul></li>
+<li class="chapter" data-level="33.2" data-path="signatures.html"><a href="signatures.html"><i class="fa fa-check"></i><b>33.2</b> Signatures</a>
+<ul>
+<li class="chapter" data-level="33.2.1" data-path="signatures.html"><a href="signatures.html#data-priors-and-likelihoods"><i class="fa fa-check"></i><b>33.2.1</b> Data, priors and likelihoods</a></li>
+<li class="chapter" data-level="33.2.2" data-path="signatures.html"><a href="signatures.html#simulators"><i class="fa fa-check"></i><b>33.2.2</b> Simulators</a></li>
+<li class="chapter" data-level="33.2.3" data-path="signatures.html"><a href="signatures.html#proposals-and-moves"><i class="fa fa-check"></i><b>33.2.3</b> Proposals and moves</a></li>
+<li class="chapter" data-level="33.2.4" data-path="signatures.html"><a href="signatures.html#state-space-models"><i class="fa fa-check"></i><b>33.2.4</b> State-space models</a></li>
+<li class="chapter" data-level="33.2.5" data-path="signatures.html"><a href="signatures.html#likelihoods-that-cannot-be-evaluated"><i class="fa fa-check"></i><b>33.2.5</b> Likelihoods that cannot be evaluated</a></li>
+</ul></li>
+<li class="chapter" data-level="33.3" data-path="autodiff.html"><a href="autodiff.html"><i class="fa fa-check"></i><b>33.3</b> Gradients without deriving them</a></li>
+<li class="chapter" data-level="33.4" data-path="ilike-cpp-classes.html"><a href="ilike-cpp-classes.html"><i class="fa fa-check"></i><b>33.4</b> <code>Parameters</code> and <code>Data</code></a></li>
+<li class="chapter" data-level="33.5" data-path="ilike-cpp-functions.html"><a href="ilike-cpp-functions.html"><i class="fa fa-check"></i><b>33.5</b> C++ functions provided by ilike</a>
+<ul>
+<li class="chapter" data-level="33.5.1" data-path="ilike-cpp-functions.html"><a href="ilike-cpp-functions.html#distributions-of-one-variable"><i class="fa fa-check"></i><b>33.5.1</b> Distributions of one variable</a></li>
+<li class="chapter" data-level="33.5.2" data-path="ilike-cpp-functions.html"><a href="ilike-cpp-functions.html#multivariate-normal-distributions"><i class="fa fa-check"></i><b>33.5.2</b> Multivariate normal distributions</a></li>
+<li class="chapter" data-level="33.5.3" data-path="ilike-cpp-functions.html"><a href="ilike-cpp-functions.html#other-functions"><i class="fa fa-check"></i><b>33.5.3</b> Other functions</a></li>
+</ul></li>
+<li class="chapter" data-level="33.6" data-path="functions-other-languages.html"><a href="functions-other-languages.html"><i class="fa fa-check"></i><b>33.6</b> Functions in R, Python and Julia</a>
+<ul>
+<li class="chapter" data-level="33.6.1" data-path="functions-other-languages.html"><a href="functions-other-languages.html#calling-other-languages"><i class="fa fa-check"></i><b>33.6.1</b> How a function is called</a></li>
+<li class="chapter" data-level="33.6.2" data-path="functions-other-languages.html"><a href="functions-other-languages.html#r-packages"><i class="fa fa-check"></i><b>33.6.2</b> R packages</a></li>
+<li class="chapter" data-level="33.6.3" data-path="functions-other-languages.html"><a href="functions-other-languages.html#python"><i class="fa fa-check"></i><b>33.6.3</b> Python</a></li>
+<li class="chapter" data-level="33.6.4" data-path="functions-other-languages.html"><a href="functions-other-languages.html#julia"><i class="fa fa-check"></i><b>33.6.4</b> Julia</a></li>
+</ul></li>
+<li class="chapter" data-level="33.7" data-path="bridgestan.html"><a href="bridgestan.html"><i class="fa fa-check"></i><b>33.7</b> Calling a model compiled by BridgeStan</a></li>
+</ul></li>
+<li class="chapter" data-level="34" data-path="output.html"><a href="output.html"><i class="fa fa-check"></i><b>34</b> Results</a>
+<ul>
+<li class="chapter" data-level="34.1" data-path="output-formats.html"><a href="output-formats.html"><i class="fa fa-check"></i><b>34.1</b> The two formats</a></li>
+<li class="chapter" data-level="34.2" data-path="mcmc-output.html"><a href="mcmc-output.html"><i class="fa fa-check"></i><b>34.2</b> MCMC output</a>
+<ul>
+<li class="chapter" data-level="34.2.1" data-path="mcmc-output.html"><a href="mcmc-output.html#load-mcmc-output"><i class="fa fa-check"></i><b>34.2.1</b> <code>load_mcmc_output</code>: the draws of MCMC chains</a></li>
+<li class="chapter" data-level="34.2.2" data-path="mcmc-output.html"><a href="mcmc-output.html#burn-in"><i class="fa fa-check"></i><b>34.2.2</b> Burn-in</a></li>
+<li class="chapter" data-level="34.2.3" data-path="mcmc-output.html"><a href="mcmc-output.html#check-chains"><i class="fa fa-check"></i><b>34.2.3</b> Do the chains agree? R-hat</a></li>
+</ul></li>
+<li class="chapter" data-level="34.3" data-path="is-smc-output.html"><a href="is-smc-output.html"><i class="fa fa-check"></i><b>34.3</b> IS and SMC output</a>
+<ul>
+<li class="chapter" data-level="34.3.1" data-path="is-smc-output.html"><a href="is-smc-output.html#load-smc-output"><i class="fa fa-check"></i><b>34.3.1</b> <code>load_smc_output</code>: weighted points</a></li>
+</ul></li>
+<li class="chapter" data-level="34.4" data-path="kf-output.html"><a href="kf-output.html"><i class="fa fa-check"></i><b>34.4</b> Kalman filter output</a>
+<ul>
+<li class="chapter" data-level="34.4.1" data-path="kf-output.html"><a href="kf-output.html#load-kf-output"><i class="fa fa-check"></i><b>34.4.1</b> <code>load_kf_output</code>: the filter’s Gaussians</a></li>
+</ul></li>
+<li class="chapter" data-level="34.5" data-path="enk-output.html"><a href="enk-output.html"><i class="fa fa-check"></i><b>34.5</b> Ensemble Kalman output</a>
+<ul>
+<li class="chapter" data-level="34.5.1" data-path="enk-output.html"><a href="enk-output.html#load-enk-output"><i class="fa fa-check"></i><b>34.5.1</b> <code>load_enk_output</code>: ensembles</a></li>
+</ul></li>
+<li class="chapter" data-level="34.6" data-path="unbiased-output.html"><a href="unbiased-output.html"><i class="fa fa-check"></i><b>34.6</b> Unbiased MCMC output</a>
+<ul>
+<li class="chapter" data-level="34.6.1" data-path="unbiased-output.html"><a href="unbiased-output.html#load-unbiased-mcmc-output"><i class="fa fa-check"></i><b>34.6.1</b> <code>load_unbiased_mcmc_output</code>: the weighted states of the pairs</a></li>
+<li class="chapter" data-level="34.6.2" data-path="unbiased-output.html"><a href="unbiased-output.html#meeting-times"><i class="fa fa-check"></i><b>34.6.2</b> <code>meeting_times</code>: when the pairs met</a></li>
+</ul></li>
+<li class="chapter" data-level="34.7" data-path="nested-output.html"><a href="nested-output.html"><i class="fa fa-check"></i><b>34.7</b> Algorithms inside other algorithms</a></li>
+<li class="chapter" data-level="34.8" data-path="pivot-wider.html"><a href="pivot-wider.html"><i class="fa fa-check"></i><b>34.8</b> Changing the format</a>
+<ul>
+<li class="chapter" data-level="34.8.1" data-path="pivot-wider.html"><a href="pivot-wider.html#ilike-pivot"><i class="fa fa-check"></i><b>34.8.1</b> <code>ilike_pivot_wider</code> and <code>ilike_pivot_longer</code></a></li>
+</ul></li>
+<li class="chapter" data-level="34.9" data-path="plotting.html"><a href="plotting.html"><i class="fa fa-check"></i><b>34.9</b> Plotting</a>
+<ul>
+<li class="chapter" data-level="34.9.1" data-path="plotting.html"><a href="plotting.html#plotting-ggsmc"><i class="fa fa-check"></i><b>34.9.1</b> With ggsmc</a></li>
+<li class="chapter" data-level="34.9.2" data-path="plotting.html"><a href="plotting.html#plotting-ggmcmc"><i class="fa fa-check"></i><b>34.9.2</b> With ggmcmc</a></li>
+<li class="chapter" data-level="34.9.3" data-path="plotting.html"><a href="plotting.html#plotting-other"><i class="fa fa-check"></i><b>34.9.3</b> Other packages</a></li>
+</ul></li>
+<li class="chapter" data-level="34.10" data-path="diagnostics.html"><a href="diagnostics.html"><i class="fa fa-check"></i><b>34.10</b> Diagnostics of the moves</a>
+<ul>
+<li class="chapter" data-level="34.10.1" data-path="diagnostics.html"><a href="diagnostics.html#load-diagnostics"><i class="fa fa-check"></i><b>34.10.1</b> <code>load_mcmc_diagnostics</code> and <code>load_smc_diagnostics</code></a></li>
+</ul></li>
+<li class="chapter" data-level="34.11" data-path="adaptation-output.html"><a href="adaptation-output.html"><i class="fa fa-check"></i><b>34.11</b> Adaptation output</a>
+<ul>
+<li class="chapter" data-level="34.11.1" data-path="adaptation-output.html"><a href="adaptation-output.html#load-mcmc-adaptation"><i class="fa fa-check"></i><b>34.11.1</b> <code>load_mcmc_adaptation</code>: the tuned proposals</a></li>
+<li class="chapter" data-level="34.11.2" data-path="adaptation-output.html"><a href="adaptation-output.html#smc-tuning-output"><i class="fa fa-check"></i><b>34.11.2</b> <code>load_smc_tuning</code>: the tuning of the moves in SMC</a></li>
+<li class="chapter" data-level="34.11.3" data-path="adaptation-output.html"><a href="adaptation-output.html#inner-particles"><i class="fa fa-check"></i><b>34.11.3</b> <code>load_smc_inner_particles</code>: how many particles the filters had</a></li>
+</ul></li>
+<li class="chapter" data-level="34.12" data-path="skeletons.html"><a href="skeletons.html"><i class="fa fa-check"></i><b>34.12</b> Paths of piecewise-deterministic moves</a>
+<ul>
+<li class="chapter" data-level="34.12.1" data-path="skeletons.html"><a href="skeletons.html#load-skeleton"><i class="fa fa-check"></i><b>34.12.1</b> <code>load_mcmc_skeleton</code> and <code>load_smc_skeleton</code></a></li>
+<li class="chapter" data-level="34.12.2" data-path="skeletons.html"><a href="skeletons.html#skeleton-average"><i class="fa fa-check"></i><b>34.12.2</b> <code>skeleton_average</code>: averages along the path</a></li>
+</ul></li>
+<li class="chapter" data-level="34.13" data-path="signed-mean.html"><a href="signed-mean.html"><i class="fa fa-check"></i><b>34.13</b> Averages with signs</a>
+<ul>
+<li class="chapter" data-level="34.13.1" data-path="signed-mean.html"><a href="signed-mean.html#signed-mean-entry"><i class="fa fa-check"></i><b>34.13.1</b> <code>signed_mean</code>: when a likelihood estimate can be negative</a></li>
+</ul></li>
+<li class="chapter" data-level="34.14" data-path="zero-variance.html"><a href="zero-variance.html"><i class="fa fa-check"></i><b>34.14</b> Zero-variance estimates</a>
+<ul>
+<li class="chapter" data-level="34.14.1" data-path="zero-variance.html"><a href="zero-variance.html#zero-variance-entry"><i class="fa fa-check"></i><b>34.14.1</b> <code>zero_variance</code>: more precise means from gradients</a></li>
+</ul></li>
+<li class="chapter" data-level="34.15" data-path="reweight.html"><a href="reweight.html"><i class="fa fa-check"></i><b>34.15</b> Reusing a posterior sample</a>
+<ul>
+<li class="chapter" data-level="34.15.1" data-path="reweight.html"><a href="reweight.html#reweight-entry"><i class="fa fa-check"></i><b>34.15.1</b> <code>reweight</code>: a nearby posterior</a></li>
+<li class="chapter" data-level="34.15.2" data-path="reweight.html"><a href="reweight.html#leave-out"><i class="fa fa-check"></i><b>34.15.2</b> <code>leave_out</code>: predicting data not seen</a></li>
+</ul></li>
+<li class="chapter" data-level="34.16" data-path="nested-sampling-weights.html"><a href="nested-sampling-weights.html"><i class="fa fa-check"></i><b>34.16</b> The weighted sample of nested sampling</a>
+<ul>
+<li class="chapter" data-level="34.16.1" data-path="nested-sampling-weights.html"><a href="nested-sampling-weights.html#nested-sampling-weights-entry"><i class="fa fa-check"></i><b>34.16.1</b> <code>nested_sampling_weights</code></a></li>
+</ul></li>
+<li class="chapter" data-level="34.17" data-path="posterior-draws.html"><a href="posterior-draws.html"><i class="fa fa-check"></i><b>34.17</b> Draws, forecasts and decisions</a>
+<ul>
+<li class="chapter" data-level="34.17.1" data-path="posterior-draws.html"><a href="posterior-draws.html#smc-draws"><i class="fa fa-check"></i><b>34.17.1</b> <code>smc_draws</code>: draws with equal weights</a></li>
+<li class="chapter" data-level="34.17.2" data-path="posterior-draws.html"><a href="posterior-draws.html#simulate-forecast"><i class="fa fa-check"></i><b>34.17.2</b> <code>simulate_forecast</code>: draws of the next observation</a></li>
+<li class="chapter" data-level="34.17.3" data-path="posterior-draws.html"><a href="posterior-draws.html#thompson-sampling"><i class="fa fa-check"></i><b>34.17.3</b> <code>thompson_sampling</code>: choose an action</a></li>
+</ul></li>
+<li class="chapter" data-level="34.18" data-path="write-model.html"><a href="write-model.html"><i class="fa fa-check"></i><b>34.18</b> Writing a model as mathematics</a>
+<ul>
+<li class="chapter" data-level="34.18.1" data-path="write-model.html"><a href="write-model.html#write-model-entry"><i class="fa fa-check"></i><b>34.18.1</b> <code>write_model</code>: the equations of a file</a></li>
+</ul></li>
+<li class="chapter" data-level="34.19" data-path="write-algorithm.html"><a href="write-algorithm.html"><i class="fa fa-check"></i><b>34.19</b> Writing out the algorithm</a>
+<ul>
+<li class="chapter" data-level="34.19.1" data-path="write-algorithm.html"><a href="write-algorithm.html#write-algorithm-entry"><i class="fa fa-check"></i><b>34.19.1</b> <code>write_algorithm</code>: the steps of a run</a></li>
+</ul></li>
+<li class="chapter" data-level="34.20" data-path="output-detail.html"><a href="output-detail.html"><i class="fa fa-check"></i><b>34.20</b> The files</a>
+<ul>
+<li class="chapter" data-level="34.20.1" data-path="output-detail.html"><a href="output-detail.html#smc-output"><i class="fa fa-check"></i><b>34.20.1</b> SMC output</a></li>
+<li class="chapter" data-level="34.20.2" data-path="output-detail.html"><a href="output-detail.html#output-enk-files"><i class="fa fa-check"></i><b>34.20.2</b> Ensemble output</a></li>
+<li class="chapter" data-level="34.20.3" data-path="output-detail.html"><a href="output-detail.html#output-kf"><i class="fa fa-check"></i><b>34.20.3</b> Kalman filter output</a></li>
+<li class="chapter" data-level="34.20.4" data-path="output-detail.html"><a href="output-detail.html#output-factor-files"><i class="fa fa-check"></i><b>34.20.4</b> Output of the factors</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="35" data-path="tuning.html"><a href="tuning.html"><i class="fa fa-check"></i><b>35</b> Tuning and preparing</a>
+<ul>
+<li class="chapter" data-level="35.1" data-path="checking.html"><a href="checking.html"><i class="fa fa-check"></i><b>35.1</b> Checking a model</a>
+<ul>
+<li class="chapter" data-level="35.1.1" data-path="checking.html"><a href="checking.html#check-ilike-model"><i class="fa fa-check"></i><b>35.1.1</b> <code>check_ilike_model</code>: does it compile?</a></li>
+<li class="chapter" data-level="35.1.2" data-path="checking.html"><a href="checking.html#check-gradient"><i class="fa fa-check"></i><b>35.1.2</b> <code>check_gradient</code> and <code>check_hessian</code>: are the derivatives right?</a></li>
+</ul></li>
+<li class="chapter" data-level="35.2" data-path="estimate-variability.html"><a href="estimate-variability.html"><i class="fa fa-check"></i><b>35.2</b> The size of an estimated likelihood</a>
+<ul>
+<li class="chapter" data-level="35.2.1" data-path="estimate-variability.html"><a href="estimate-variability.html#estimate-variability-entry"><i class="fa fa-check"></i><b>35.2.1</b> <code>estimate_variability</code></a></li>
+</ul></li>
+<li class="chapter" data-level="35.3" data-path="earlier-run.html"><a href="earlier-run.html"><i class="fa fa-check"></i><b>35.3</b> Proposals from an earlier run</a>
+<ul>
+<li class="chapter" data-level="35.3.1" data-path="earlier-run.html"><a href="earlier-run.html#inference-fit-proposal"><i class="fa fa-check"></i><b>35.3.1</b> <code>fit_proposal</code>: a proposal fitted to another run</a></li>
+<li class="chapter" data-level="35.3.2" data-path="earlier-run.html"><a href="earlier-run.html#mixture-centres"><i class="fa fa-check"></i><b>35.3.2</b> <code>mixture_centres</code>: the states of chains as centres</a></li>
+</ul></li>
+<li class="chapter" data-level="35.4" data-path="choosing-rate.html"><a href="choosing-rate.html"><i class="fa fa-check"></i><b>35.4</b> The learning rate of a loss</a>
+<ul>
+<li class="chapter" data-level="35.4.1" data-path="choosing-rate.html"><a href="choosing-rate.html#calibrate-rate"><i class="fa fa-check"></i><b>35.4.1</b> <code>calibrate_rate</code>: by a rule</a></li>
+<li class="chapter" data-level="35.4.2" data-path="choosing-rate.html"><a href="choosing-rate.html#tune-rate"><i class="fa fa-check"></i><b>35.4.2</b> <code>tune_rate</code>: by prediction</a></li>
+</ul></li>
+<li class="chapter" data-level="35.5" data-path="active-subspaces.html"><a href="active-subspaces.html"><i class="fa fa-check"></i><b>35.5</b> Active subspaces</a>
+<ul>
+<li class="chapter" data-level="35.5.1" data-path="active-subspaces.html"><a href="active-subspaces.html#active-subspace-function"><i class="fa fa-check"></i><b>35.5.1</b> <code>active_subspace</code>: find the directions</a></li>
+<li class="chapter" data-level="35.5.2" data-path="active-subspaces.html"><a href="active-subspaces.html#reparameterise"><i class="fa fa-check"></i><b>35.5.2</b> <code>reparameterise</code>: a model in the new variables</a></li>
+<li class="chapter" data-level="35.5.3" data-path="active-subspaces.html"><a href="active-subspaces.html#integrate-inactive"><i class="fa fa-check"></i><b>35.5.3</b> Integrating the inactive variables out</a></li>
+<li class="chapter" data-level="35.5.4" data-path="active-subspaces.html"><a href="active-subspaces.html#integrate-points"><i class="fa fa-check"></i><b>35.5.4</b> The points as a variable of the model</a></li>
+<li class="chapter" data-level="35.5.5" data-path="active-subspaces.html"><a href="active-subspaces.html#reproject"><i class="fa fa-check"></i><b>35.5.5</b> <code>reproject</code>: directions that follow the particles</a></li>
+</ul></li>
+<li class="chapter" data-level="35.6" data-path="forward-backward.html"><a href="forward-backward.html"><i class="fa fa-check"></i><b>35.6</b> Hidden Markov models</a>
+<ul>
+<li class="chapter" data-level="35.6.1" data-path="forward-backward.html"><a href="forward-backward.html#forward-backward-entry"><i class="fa fa-check"></i><b>35.6.1</b> <code>forward_backward</code>: the states, given the parameters</a></li>
+</ul></li>
+<li class="chapter" data-level="35.7" data-path="spectra.html"><a href="spectra.html"><i class="fa fa-check"></i><b>35.7</b> Spectra</a>
+<ul>
+<li class="chapter" data-level="35.7.1" data-path="spectra.html"><a href="spectra.html#periodogram"><i class="fa fa-check"></i><b>35.7.1</b> <code>periodogram</code> and <code>fourier_frequencies</code>: prepare the data</a></li>
+<li class="chapter" data-level="35.7.2" data-path="spectra.html"><a href="spectra.html#spectral-densities"><i class="fa fa-check"></i><b>35.7.2</b> <code>ar_spectrum</code>, <code>arma_spectrum</code>, <code>sde_spectrum</code> and <code>lorentzian</code>: spectral densities</a></li>
+<li class="chapter" data-level="35.7.3" data-path="spectra.html"><a href="spectra.html#whittle-diagnostic"><i class="fa fa-check"></i><b>35.7.3</b> <code>whittle_diagnostic</code>: is the Whittle likelihood accurate?</a></li>
+<li class="chapter" data-level="35.7.4" data-path="spectra.html"><a href="spectra.html#time-frequency"><i class="fa fa-check"></i><b>35.7.4</b> <code>time_frequency</code>: a spectrum that changes with time</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="36" data-path="converters.html"><a href="converters.html"><i class="fa fa-check"></i><b>36</b> Models from Stan, PyMC and BUGS</a>
+<ul>
+<li class="chapter" data-level="36.1" data-path="converters-common.html"><a href="converters-common.html"><i class="fa fa-check"></i><b>36.1</b> What the converters have in common</a>
+<ul>
+<li class="chapter" data-level="36.1.1" data-path="converters-common.html"><a href="converters-common.html#converters-data"><i class="fa fa-check"></i><b>36.1.1</b> Large data</a></li>
+</ul></li>
+<li class="chapter" data-level="36.2" data-path="from-stan.html"><a href="from-stan.html"><i class="fa fa-check"></i><b>36.2</b> Models written in Stan</a>
+<ul>
+<li class="chapter" data-level="36.2.1" data-path="from-stan.html"><a href="from-stan.html#convert-stan-model"><i class="fa fa-check"></i><b>36.2.1</b> <code>convert_stan_model</code>: from a Stan program</a></li>
+<li class="chapter" data-level="36.2.2" data-path="from-stan.html"><a href="from-stan.html#what-is-translated"><i class="fa fa-check"></i><b>36.2.2</b> What is translated</a></li>
+<li class="chapter" data-level="36.2.3" data-path="from-stan.html"><a href="from-stan.html#constraints-on-parameters"><i class="fa fa-check"></i><b>36.2.3</b> Constraints on parameters</a></li>
+<li class="chapter" data-level="36.2.4" data-path="from-stan.html"><a href="from-stan.html#variables-assigned-in-parts"><i class="fa fa-check"></i><b>36.2.4</b> Variables assigned in parts</a></li>
+<li class="chapter" data-level="36.2.5" data-path="from-stan.html"><a href="from-stan.html#functions-matrices-and-differential-equations"><i class="fa fa-check"></i><b>36.2.5</b> Functions, matrices and differential equations</a></li>
+<li class="chapter" data-level="36.2.6" data-path="from-stan.html"><a href="from-stan.html#what-is-refused"><i class="fa fa-check"></i><b>36.2.6</b> What is refused</a></li>
+</ul></li>
+<li class="chapter" data-level="36.3" data-path="from-pymc.html"><a href="from-pymc.html"><i class="fa fa-check"></i><b>36.3</b> Models written in PyMC</a>
+<ul>
+<li class="chapter" data-level="36.3.1" data-path="from-pymc.html"><a href="from-pymc.html#convert-pymc-model"><i class="fa fa-check"></i><b>36.3.1</b> <code>convert_pymc_model</code>: from a PyMC model</a></li>
+<li class="chapter" data-level="36.3.2" data-path="from-pymc.html"><a href="from-pymc.html#what-is-translated-1"><i class="fa fa-check"></i><b>36.3.2</b> What is translated</a></li>
+<li class="chapter" data-level="36.3.3" data-path="from-pymc.html"><a href="from-pymc.html#what-looks-different-in-the-converted-file"><i class="fa fa-check"></i><b>36.3.3</b> What looks different in the converted file</a></li>
+<li class="chapter" data-level="36.3.4" data-path="from-pymc.html"><a href="from-pymc.html#what-is-refused-1"><i class="fa fa-check"></i><b>36.3.4</b> What is refused</a></li>
+</ul></li>
+<li class="chapter" data-level="36.4" data-path="from-bugs.html"><a href="from-bugs.html"><i class="fa fa-check"></i><b>36.4</b> Models written in BUGS, JAGS or NIMBLE</a>
+<ul>
+<li class="chapter" data-level="36.4.1" data-path="from-bugs.html"><a href="from-bugs.html#convert-bugs-model"><i class="fa fa-check"></i><b>36.4.1</b> <code>convert_bugs_model</code>: from the BUGS language</a></li>
+<li class="chapter" data-level="36.4.2" data-path="from-bugs.html"><a href="from-bugs.html#what-is-translated-2"><i class="fa fa-check"></i><b>36.4.2</b> What is translated</a></li>
+<li class="chapter" data-level="36.4.3" data-path="from-bugs.html"><a href="from-bugs.html#what-is-refused-2"><i class="fa fa-check"></i><b>36.4.3</b> What is refused</a></li>
+</ul></li>
+</ul></li>
+<li class="appendix"><span><b>Appendix</b></span></li>
+<li class="chapter" data-level="A" data-path="verified.html"><a href="verified.html"><i class="fa fa-check"></i><b>A</b> What has been verified</a>
+<ul>
+<li class="chapter" data-level="A.1" data-path="verified-algorithms.html"><a href="verified-algorithms.html"><i class="fa fa-check"></i><b>A.1</b> Algorithms with each kind of factor</a></li>
+<li class="chapter" data-level="A.2" data-path="verified-helpers.html"><a href="verified-helpers.html"><i class="fa fa-check"></i><b>A.2</b> Helper functions with each kind of factor</a></li>
+<li class="chapter" data-level="A.3" data-path="verified-moves.html"><a href="verified-moves.html"><i class="fa fa-check"></i><b>A.3</b> Moves with each kind of factor</a></li>
+<li class="chapter" data-level="A.4" data-path="verified-adaptation.html"><a href="verified-adaptation.html"><i class="fa fa-check"></i><b>A.4</b> Moves with each way of tuning</a></li>
+</ul></li>
+<li class="chapter" data-level="B" data-path="old-format.html"><a href="old-format.html"><i class="fa fa-check"></i><b>B</b> Files from earlier versions</a>
+<ul>
+<li class="chapter" data-level="B.1" data-path="old-format-blocks.html"><a href="old-format-blocks.html"><i class="fa fa-check"></i><b>B.1</b> The old format</a></li>
+<li class="chapter" data-level="B.2" data-path="converting.html"><a href="converting.html"><i class="fa fa-check"></i><b>B.2</b> Converting a file in the old format</a>
+<ul>
+<li class="chapter" data-level="B.2.1" data-path="converting.html"><a href="converting.html#convert-ilike-file"><i class="fa fa-check"></i><b>B.2.1</b> <code>convert_ilike_file</code>: from the old format to the language</a></li>
+<li class="chapter" data-level="B.2.2" data-path="converting.html"><a href="converting.html#blocks-to-statements"><i class="fa fa-check"></i><b>B.2.2</b> From blocks to statements</a></li>
+</ul></li>
+<li class="chapter" data-level="B.3" data-path="versions.html"><a href="versions.html"><i class="fa fa-check"></i><b>B.3</b> Versions of ilike</a>
+<ul>
+<li class="chapter" data-level="B.3.1" data-path="versions.html"><a href="versions.html#convert-ilike-version"><i class="fa fa-check"></i><b>B.3.1</b> <code>convert_ilike_version</code>: rewrite a file for another version</a></li>
+<li class="chapter" data-level="B.3.2" data-path="versions.html"><a href="versions.html#recommend-ilike-version"><i class="fa fa-check"></i><b>B.3.2</b> <code>recommend_ilike_version</code>: guess a file’s version</a></li>
+<li class="chapter" data-level="B.3.3" data-path="versions.html"><a href="versions.html#ilike-versions"><i class="fa fa-check"></i><b>B.3.3</b> <code>ilike_versions</code>: the versions and their dates</a></li>
+</ul></li>
+</ul></li>
+<li class="chapter" data-level="C" data-path="names.html"><a href="names.html"><i class="fa fa-check"></i><b>C</b> Index of names</a>
+<ul>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#symbols"><i class="fa fa-check"></i>Symbols</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#a"><i class="fa fa-check"></i>A</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#b"><i class="fa fa-check"></i>B</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#c"><i class="fa fa-check"></i>C</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#d"><i class="fa fa-check"></i>D</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#e"><i class="fa fa-check"></i>E</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#f"><i class="fa fa-check"></i>F</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#g"><i class="fa fa-check"></i>G</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#h"><i class="fa fa-check"></i>H</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#i"><i class="fa fa-check"></i>I</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#k"><i class="fa fa-check"></i>K</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#l"><i class="fa fa-check"></i>L</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#m"><i class="fa fa-check"></i>M</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#n"><i class="fa fa-check"></i>N</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#o"><i class="fa fa-check"></i>O</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#p"><i class="fa fa-check"></i>P</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#r"><i class="fa fa-check"></i>R</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#s"><i class="fa fa-check"></i>S</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#t"><i class="fa fa-check"></i>T</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#u"><i class="fa fa-check"></i>U</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#w"><i class="fa fa-check"></i>W</a></li>
+<li class="chapter" data-level="" data-path="names.html"><a href="names.html#z"><i class="fa fa-check"></i>Z</a></li>
+</ul></li>
+<li class="chapter" data-level="" data-path="references.html"><a href="references.html"><i class="fa fa-check"></i>References</a></li>
+<li class="divider"></li>
+<li><a href="https://github.com/rstudio/bookdown" target="blank">Published with bookdown</a></li>
+
+</ul>
+
+      </nav>
+    </div>
+
+    <div class="book-body">
+      <div class="body-inner">
+        <div class="book-header" role="navigation">
+          <h1>
+            <i class="fa fa-circle-o-notch fa-spin"></i><a href="./">ilike documentation</a>
+          </h1>
+        </div>
+
+        <div class="page-wrapper" tabindex="-1" role="main">
+          <div class="page-inner">
+
+            <section class="normal" id="section-">
+<div id="from-bugs" class="section level2 hasAnchor" number="36.4">
+<h2><span class="header-section-number">36.4</span> Models written in BUGS, JAGS or NIMBLE<a href="from-bugs.html#from-bugs" class="anchor-section" aria-label="Anchor link to header"></a></h2>
+<div id="convert-bugs-model" class="section level3 hasAnchor" number="36.4.1">
+<h3><span class="header-section-number">36.4.1</span> <code>convert_bugs_model</code>: from the BUGS language<a href="from-bugs.html#convert-bugs-model" class="anchor-section" aria-label="Anchor link to header"></a></h3>
+<p><strong>Syntax.</strong> <code>convert_bugs_model(model, data = list(), dialect = c("jags", "bugs", "nimble"), output = NULL, overwrite = FALSE, data_file = NULL)</code></p>
+<table>
+<colgroup>
+<col width="25%" />
+<col width="25%" />
+<col width="25%" />
+<col width="25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Name</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>model</code></td>
+<td>string, or R expression</td>
+<td>required</td>
+<td>a file, the code itself, or an expression such as <code>nimbleCode()</code> or <code>quote()</code> returns</td>
+</tr>
+<tr class="even">
+<td><code>data</code></td>
+<td>named list</td>
+<td><code>list()</code></td>
+<td>the data and the constants. Every variable that is not here is taken to be a parameter</td>
+</tr>
+<tr class="odd">
+<td><code>dialect</code></td>
+<td><code>"jags"</code>, <code>"bugs"</code> or <code>"nimble"</code></td>
+<td><code>"jags"</code></td>
+<td>whose distributions are meant. JAGS and BUGS are read in the same way</td>
+</tr>
+</tbody>
+</table>
+<p>The other arguments are in section <a href="converters-common.html#converters-common">36.1</a>.</p>
+<p><strong>Example.</strong></p>
+<div class="sourceCode" id="cb472"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb472-1"><a href="from-bugs.html#cb472-1" tabindex="-1"></a><span class="fu">convert_bugs_model</span>(<span class="st">&quot;regression.bug&quot;</span>, <span class="at">data =</span> <span class="fu">list</span>(<span class="at">N =</span> <span class="dv">4</span>, <span class="at">y =</span> y, <span class="at">x =</span> x), <span class="at">output =</span> <span class="st">&quot;regression.ilike&quot;</span>)</span>
+<span id="cb472-2"><a href="from-bugs.html#cb472-2" tabindex="-1"></a><span class="fu">convert_bugs_model</span>(code, <span class="at">data =</span> <span class="fu">c</span>(constants, data), <span class="at">dialect =</span> <span class="st">&quot;nimble&quot;</span>, <span class="at">output =</span> <span class="st">&quot;model.ilike&quot;</span>)</span></code></pre></div>
+</div>
+<div id="what-is-translated-2" class="section level3 hasAnchor" number="36.4.2">
+<h3><span class="header-section-number">36.4.2</span> What is translated<a href="from-bugs.html#what-is-translated-2" class="anchor-section" aria-label="Anchor link to header"></a></h3>
+<p>The distributions are those of BUGS, with its parameters:</p>
+<table>
+<colgroup>
+<col width="50%" />
+<col width="50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>BUGS</th>
+<th>ilike</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>dnorm(mu, tau)</code>, with a precision</td>
+<td><code>norm(mu, 1 / sqrt(tau))</code></td>
+</tr>
+<tr class="even">
+<td><code>dlnorm(mu, tau)</code></td>
+<td><code>lnorm(mu, 1 / sqrt(tau))</code></td>
+</tr>
+<tr class="odd">
+<td><code>dt(mu, tau, k)</code></td>
+<td><code>t(k, mu, 1 / sqrt(tau))</code></td>
+</tr>
+<tr class="even">
+<td><code>dgamma(a, b)</code>, <code>dbeta(a, b)</code>, <code>dunif(a, b)</code>, <code>dexp(r)</code>, <code>dchisqr(k)</code></td>
+<td><code>gamma(a, b)</code>, <code>beta(a, b)</code>, <code>unif(a, b)</code>, <code>exp(r)</code>, <code>chisq(k)</code></td>
+</tr>
+<tr class="odd">
+<td><code>dweib(v, lambda)</code></td>
+<td><code>weibull(v, pow(lambda, -1 / v))</code></td>
+</tr>
+<tr class="even">
+<td><code>ddexp(mu, tau)</code>, <code>dlogis(mu, tau)</code>, with a rate</td>
+<td><code>laplace(mu, 1 / tau)</code>, <code>logis(mu, 1 / tau)</code></td>
+</tr>
+<tr class="odd">
+<td><code>dpois(m)</code>, <code>dbern(p)</code>, <code>dbin(p, n)</code>, <code>dnegbin(p, r)</code></td>
+<td><code>pois(m)</code>, <code>bern(p)</code>, <code>binom(n, p)</code>, <code>negbinom(r, p)</code></td>
+</tr>
+<tr class="even">
+<td><code>dcat(p)</code>, <code>dmulti(p, n)</code>, <code>ddirch(a)</code></td>
+<td><code>categorical(p)</code>, <code>multinom(n, p)</code>, <code>dirichlet(a)</code></td>
+</tr>
+<tr class="odd">
+<td><code>dmnorm(mu, Omega)</code>, <code>dmt(mu, Omega, k)</code>, <code>dwish(R, k)</code></td>
+<td><code>mvnorm</code>, <code>mvt</code> and <code>wishart</code>, with the inverse of the matrix</td>
+</tr>
+</tbody>
+</table>
+<p>The last row needs matrices that are data. They are inverted when converting, into new data called <code>Omega_inverse</code>, since ilike takes covariances.</p>
+<p>With <code>dialect = "nimble"</code>, NIMBLE’s named forms are understood as well: <code>dnorm(mu, sd = s)</code>, <code>dnorm(mu, var = v)</code>, <code>dgamma(a, scale = b)</code>, <code>dweib(k, scale = s)</code>, <code>dmnorm(mu, cov = S)</code> and so on. Unnamed second arguments of <code>dweib</code>, <code>ddexp</code> and <code>dlogis</code> are then scales, as in NIMBLE.</p>
+<table>
+<colgroup>
+<col width="50%" />
+<col width="50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Other parts</th>
+<th>In the ilike file</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>mu &lt;- ...</code></td>
+<td>a deterministic node</td>
+</tr>
+<tr class="even">
+<td><code>logit(p[i]) &lt;- ...</code>, <code>log(lambda[i]) &lt;- ...</code></td>
+<td>the node, with the link inverted</td>
+</tr>
+<tr class="odd">
+<td><code>sum(x[1:K])</code>, <code>inprod(x[], b[])</code></td>
+<td>written out. The length must be known from the data</td>
+</tr>
+<tr class="even">
+<td>JAGS’s <code>ifelse</code>, comparisons and logical operators</td>
+<td><code>ifelse</code></td>
+</tr>
+<tr class="odd">
+<td><code>T(a, b)</code> or <code>I(a, b)</code>, after <code>dnorm</code></td>
+<td><code>tnorm</code></td>
+</tr>
+<tr class="even">
+<td><code>exp</code>, <code>log</code>, <code>sqrt</code>, <code>pow</code>, <code>abs</code>, <code>logit</code>, <code>ilogit</code>, <code>expit</code>, <code>sin</code>, <code>cos</code>, <code>tanh</code>, <code>min</code>, <code>max</code>, <code>equals</code>, <code>step</code></td>
+<td>the same functions</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div id="what-is-refused-2" class="section level3 hasAnchor" number="36.4.3">
+<h3><span class="header-section-number">36.4.3</span> What is refused<a href="from-bugs.html#what-is-refused-2" class="anchor-section" aria-label="Anchor link to header"></a></h3>
+<p>Missing values in the data; censoring (<code>dinterval</code>); truncation of distributions other than <code>dnorm</code>; precision matrices that are parameters; JAGS’s <code>data { }</code> block (transform the data in R first); data with more than two dimensions; and functions not listed above.</p>
+
+<!-- Generated by dev/inventory/book_tables.R of the package: do not edit. -->
+</div>
+</div>
+<!-- </div> -->
+
+
+
+            </section>
+
+          </div>
+        </div>
+      </div>
+<a href="from-pymc.html" class="navigation navigation-prev " aria-label="Previous page"><i class="fa fa-angle-left"></i></a>
+<a href="verified.html" class="navigation navigation-next " aria-label="Next page"><i class="fa fa-angle-right"></i></a>
+    </div>
+  </div>
+<script src="libs/gitbook-2.6.7/js/app.min.js"></script>
+<script src="libs/gitbook-2.6.7/js/clipboard.min.js"></script>
+<script src="libs/gitbook-2.6.7/js/plugin-search.js"></script>
+<script src="libs/gitbook-2.6.7/js/plugin-sharing.js"></script>
+<script src="libs/gitbook-2.6.7/js/plugin-fontsettings.js"></script>
+<script src="libs/gitbook-2.6.7/js/plugin-bookdown.js"></script>
+<script src="libs/gitbook-2.6.7/js/jquery.highlight.js"></script>
+<script src="libs/gitbook-2.6.7/js/plugin-clipboard.js"></script>
+<script>
+gitbook.require(["gitbook"], function(gitbook) {
+gitbook.start({
+  "sharing": {
+    "github": false,
+    "facebook": true,
+    "twitter": true,
+    "linkedin": false,
+    "weibo": false,
+    "instapaper": false,
+    "vk": false,
+    "whatsapp": false,
+    "all": ["facebook", "twitter", "linkedin", "weibo", "instapaper"]
+  },
+  "fontsettings": {
+    "theme": "white",
+    "family": "sans",
+    "size": 2
+  },
+  "edit": {
+    "link": "https://github.com/richardgeveritt/ilike_documentation/edit/master/converters.Rmd",
+    "text": "Edit"
+  },
+  "history": {
+    "link": null,
+    "text": null
+  },
+  "view": {
+    "link": null,
+    "text": null
+  },
+  "download": null,
+  "search": {
+    "engine": "fuse",
+    "options": null
+  },
+  "toc": {
+    "collapse": "subsection"
+  }
+});
+});
+</script>
+
+<!-- dynamically load mathjax for compatibility with self-contained -->
+<script>
+  (function () {
+    var script = document.createElement("script");
+    script.type = "text/javascript";
+    var src = "true";
+    if (src === "" || src === "true") src = "https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.9/latest.js?config=TeX-MML-AM_CHTML";
+    if (location.protocol !== "file:")
+      if (/^https?:/.test(src))
+        src = src.replace(/^https?:/, '');
+    script.src = src;
+    document.getElementsByTagName("head")[0].appendChild(script);
+  })();
+</script>
+</body>
+
+</html>

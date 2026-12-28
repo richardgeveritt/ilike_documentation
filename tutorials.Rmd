@@ -1,0 +1,1859 @@
+# (PART) Tutorials {-}
+
+# About the tutorials {#tutorials}
+
+Each tutorial asks a question, writes a model for it, runs an algorithm and reads the results. Each also shows one thing that can go wrong. The first eight are the core of ilike, and are best read in order. The others can be read when you need them.
+
+| Tutorial | Shows |
+|---|---|
+| \@ref(tutorial-regression) A regression | writing a model, adaptive random walks, checking convergence |
+| \@ref(tutorial-schools) Eight schools | gradients, NUTS, divergences, non-centred models |
+| \@ref(tutorial-smc) From MCMC to SMC | annealing, adaptive steps, the evidence |
+| \@ref(tutorial-is) Importance sampling | reusing a run as a proposal, checking weights |
+| \@ref(tutorial-tracking) Tracking an object | Kalman, particle and ensemble filters |
+| \@ref(tutorial-pmmh) Parameters of a state-space model | a filter inside MCMC |
+| \@ref(tutorial-simulator) A simulator without a likelihood | ABC and the synthetic likelihood |
+| \@ref(tutorial-evidence) Evidence and model comparison | what the evidence means, and five ways to estimate it |
+| \@ref(tutorial-discrete) Discrete unknowns | Gibbs moves, summing out |
+| \@ref(tutorial-rj) How many components? | reversible jump, averaged and annealed jumps |
+| \@ref(tutorial-field) A smooth trend in counts | latent Gaussian fields, INLA |
+| \@ref(tutorial-modes) Modes and maximum likelihood | optimisers, the Laplace approximation, SAEM |
+| \@ref(tutorial-ising) An unknown normalising constant | estimating a ratio of constants, or one over a constant |
+| \@ref(tutorial-big-data) Many observations | gradients from part of the data: stochastic gradient Langevin, and piecewise-deterministic moves, which stay exact |
+
+The code assumes that the file shown is saved in the working directory, and that you have called `library(ilike)`. The first line of each file is a comment with its name.
+
+# A regression {#tutorial-regression}
+
+*Six observations in three groups: how does $y$ change with $x$, allowing each group its own level?*
+
+## The model {#regression-model}
+
+$$
+y_i \sim \mathcal{N}(\alpha_{g_i} + b x_i,\ \sigma), \qquad \alpha_k \sim \mathcal{N}(0, 2), \quad b \sim \mathcal{N}(0, 1), \quad \sigma \sim \mathrm{LogNormal}(0, 0.5).
+$$
+
+Second arguments of normal distributions are standard deviations, throughout the book.
+
+```
+// regression.ilike
+data {
+  y = [1.2, 0.4, 2.2, 1.9, 3.1, 0.2]
+  x = [0.1, -0.5, 1.0, 0.7, 1.5, -1.0]
+  g = [1, 1, 2, 2, 3, 3]
+}
+
+model {
+  for (k in 1:3) alpha[k] ~ norm(0, 2)
+  b ~ norm(0, 1)
+  sigma ~ lnorm(0, 0.5)
+  for (i in 1:6) {
+    mu[i] <- alpha[g[i]] + b * x[i]
+    y[i] ~ norm(mu[i], sigma)
+  }
+}
+
+algorithm mcmc {
+  move m_alpha = metropolis(mvnorm_rw(alpha, diag(3), scale = 0.5), adapt = scaled_am(averaged))
+  move m_b = metropolis(norm_rw(b, 0.3))
+  move m_sigma = metropolis(norm_rw(sigma, 0.3))
+  termination = iterations(10000)
+}
+```
+
+There are two kinds of statement in the model. `~` gives a distribution. `<-` gives a name to a quantity computed from others: here the mean `mu[i]`. An index can itself be data, so `alpha[g[i]]` picks the level of observation $i$'s group.
+
+The algorithm has three moves, and each iteration makes all three. Each changes one parameter given the others. The first moves the three levels together and *adapts*: `scaled_am` learns the covariance of its steps from the chain.
+
+## Running it {#regression-run}
+
+One chain cannot tell you that it is lost. Run several, from different places:
+
+```{r, eval=FALSE}
+recipe = compile("regression.ilike")
+rhat = MCMC(recipe,
+            results_name = "regression",
+            number_of_chains = 4,
+            initial_values = list(list(alpha = c(0, 0, 0), b = 0, sigma = 1),
+                                  list(alpha = c(3, 3, 3), b = -1, sigma = 2),
+                                  list(alpha = c(-3, 0, 3), b = 1, sigma = 0.5),
+                                  list(alpha = c(3, 0, -3), b = 2, sigma = 1)),
+            check_chains = TRUE,
+            seed = 1)
+```
+
+With `check_chains = TRUE`, ilike compares the chains at the end and returns the $\hat{R}$ of each parameter. It is close to 1 when the chains agree. ilike warns if it is above 1.05.
+
+```{r, eval=FALSE}
+output = load_mcmc_output("regression")
+output = subset(output, Iteration > 1000)
+aggregate(Value ~ ParameterName + Dimension, output,
+          function(v) c(mean = mean(v), sd = sd(v)))
+```
+
+The second line removes the burn-in: the early iterations that still depend on the starting points, and on which the adaptation was still finding its feet.
+
+| Parameter | Mean | Standard deviation |
+|---|---|---|
+| `alpha[1]` | 0.96 | 0.47 |
+| `alpha[2]` | 1.09 | 0.54 |
+| `alpha[3]` | 1.30 | 0.48 |
+| `b` | 1.05 | 0.34 |
+| `sigma` | 0.65 | 0.31 |
+
+![The first 2000 values of `b` in each of the four chains.](figures/regression-trace.png)
+
+Look at a trace plot before any summary. You want chains that lie on top of each other and look like noise. A chain that drifts, or that stays at one value for long stretches, has not told you much yet.
+
+## What can go wrong {#regression-trouble}
+
+*The steps are the wrong size.* Change `norm_rw(b, 0.3)` to `norm_rw(b, 30)` and run again. Nearly every proposal is rejected, and the trace of `b` looks like a staircase. With `norm_rw(b, 0.001)` nearly every proposal is accepted, and the trace crawls. A high acceptance rate is not a sign of success. Adaptation avoids both:
+
+```
+move m_b = metropolis(norm_rw(b, 0.3), adapt = scaled_am())
+```
+
+**Where next.** Moves and their options: chapter \@ref(mcmc). Adaptation: chapter \@ref(adaptive-mcmc). The language: chapters \@ref(ilike-files) and \@ref(models).
+
+# Eight schools: gradients and hierarchical models {#tutorial-schools}
+
+*Eight schools ran a coaching programme, and each reported an estimated effect with its standard error. How different are the schools?*
+
+This is a well-known example [@gelman2013bayesian]. The effects range from $-3$ to 28, but the standard errors are between 9 and 18, so much of the variation may be noise.
+
+## The model {#schools-model}
+
+Each school $j$ has a true effect $\theta_j$, and the effects vary around a common mean:
+$$
+y_j \sim \mathcal{N}(\theta_j, s_j), \qquad \theta_j \sim \mathcal{N}(\mu, \tau), \qquad \mu \sim \mathcal{N}(0, 5), \qquad \tau \sim \mathrm{HalfCauchy}(5).
+$$
+
+The scale $\tau$ says how different the schools are. If it is small, all the effects are pulled towards $\mu$.
+
+Writing the model like this gives a difficult posterior. When $\tau$ is near 0 the $\theta_j$ must be very close to $\mu$, so the posterior narrows into a funnel. The cure is to write the same model in another way:
+$$
+\eta_j \sim \mathcal{N}(0, 1), \qquad \theta_j = \mu + \tau \eta_j.
+$$
+This is the **non-centred** form. The sampler moves $\eta_j$, whose scale is always 1.
+
+```
+// schools.ilike
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  s = [15, 10, 16, 11, 9, 11, 10, 18]
+}
+
+constants {
+  int J = 8
+  int n_iter = 6000
+  int n_warmup = 1000
+}
+
+model {
+  mu ~ norm(0, 5)
+  tau ~ halfcauchy(5)
+  for (j in 1:J) {
+    eta[j] ~ norm(0, 1)
+    theta[j] <- mu + tau * eta[j]
+    y[j] ~ norm(theta[j], s[j])
+  }
+}
+
+algorithm nuts {
+  move m = nuts([mu, tau, eta], step = 0.1,
+                adapt = dual_averaging(until = iterations(n_warmup), mass = diagonal))
+  termination = iterations(n_iter)
+}
+```
+
+The No-U-Turn sampler uses the gradient of the log posterior to make long moves through all ten parameters at once. You did not have to write the gradient: ilike works it out from the statements. Nor did you have to say that $\tau$ is positive. By default the move works with $\log\tau$ and makes the correction for the change of variable.
+
+During the first 1000 iterations the step size and the scale of each parameter are adapted. After that they are fixed.
+
+## Running it {#schools-run}
+
+```{r, eval=FALSE}
+recipe = compile("schools.ilike")
+MCMC(recipe, results_name = "schools",
+     initial_values = list(list(mu = 0, tau = 1, eta = rep(0, 8))), seed = 1)
+
+output = subset(load_mcmc_output("schools"), Iteration > 1000)
+```
+
+The output has `mu`, `tau` and `eta`, but not `theta`, which is computed from them. To get the effects, use one column for each element:
+
+```{r, eval=FALSE}
+wide = load_mcmc_output("schools", wide = TRUE)
+wide = subset(wide, Iteration > 1000)
+theta_1 = wide$mu_1 + wide$tau_1 * wide$eta_1
+```
+
+The posterior means of the effects, beside what the schools reported:
+
+| School | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Reported | 28 | 8 | $-3$ | 7 | $-1$ | 1 | 18 | 12 |
+| Estimated | 6.2 | 4.9 | 4.1 | 4.8 | 3.6 | 4.1 | 6.3 | 5.0 |
+
+The first school's effect falls from 28 to about 6: it borrows strength from the others. The posterior median of $\tau$ is 2.6, with 90% of its probability between 0.2 and 9.6. Values near 0 are quite possible, so the data are compatible with no difference between the schools.
+
+## What can go wrong {#schools-trouble}
+
+Write the model in its first, *centred* form, in a second file:
+
+```
+// schools_centred.ilike
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  s = [15, 10, 16, 11, 9, 11, 10, 18]
+}
+
+model {
+  mu ~ norm(0, 5)
+  tau ~ halfcauchy(5)
+  for (j in 1:8) {
+    theta[j] ~ norm(mu, tau)
+    y[j] ~ norm(theta[j], s[j])
+  }
+}
+
+algorithm nuts {
+  move m = nuts([mu, tau, theta], step = 0.1,
+                adapt = dual_averaging(until = iterations(1000), mass = diagonal))
+  termination = iterations(6000)
+}
+```
+
+```{r, eval=FALSE}
+MCMC(compile("schools_centred.ilike"), results_name = "schools_centred",
+     initial_values = list(list(mu = 0, tau = 1, theta = rep(0, 8))), seed = 1)
+```
+
+ilike warns about **divergences**, 104 in this run. A divergence is a path that the sampler could not follow because the posterior curves too sharply for its step size. They happen in the narrow part of the funnel, which the chain then visits too little, so small values of $\tau$ are under-represented. This chain gives the event $\tau < 1$ a probability of 0.08. The non-centred model gives 0.21.
+
+```{r, eval=FALSE}
+diagnostics = load_mcmc_diagnostics("schools_centred")
+sum(diagnostics$divergent[diagnostics$Iteration > 1000])
+```
+
+Do not just run for longer. A smaller step (`dual_averaging(..., target = 0.95)`) helps a little, and the non-centred form removes the problem. The opposite can happen when each group has a lot of data: then the centred form is the better one.
+
+**Where next.** `nuts`: section \@ref(nuts). Working on other scales: section \@ref(move-transforms). Integrating the effects out: section \@ref(integrate-conjugate).
+
+# From MCMC to SMC {#tutorial-smc}
+
+*The same schools, by a population of particles that starts from the prior.*
+
+## The model {#smc-model}
+
+To have an exact answer to compare with, we fix $\tau = 5$. Then everything is Gaussian.
+
+```
+// schools_smc.ilike
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  s = [15, 10, 16, 11, 9, 11, 10, 18]
+}
+
+constants {
+  int J = 8
+  real tau = 5
+}
+
+model {
+  mu ~ norm(0, 10)
+  for (j in 1:J) {
+    theta[j] ~ norm(mu, tau)
+    y[j] ~ norm(theta[j], s[j])
+  }
+}
+
+algorithm mcmc {
+  move m1 = metropolis(norm_rw(mu, 3))
+  move m2 = metropolis(mvnorm_rw(theta, diag(8), scale = 4))
+  termination = iterations(100000)
+}
+
+algorithm smc {
+  move m1 = metropolis(norm_rw(mu, 3), smc_adapt = gaussian(2.38))
+  move m2 = metropolis(mvnorm_rw(theta, diag(8)), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  resampling = ess(0.5)
+  particles = 1000
+}
+
+algorithm is {
+  importance_points = 10000
+}
+```
+
+The last section is for the next tutorial.
+
+## Converting an MCMC section into an SMC section {#smc-from-mcmc}
+
+The two sections use the same moves. The SMC section adds:
+
+| Setting | Meaning |
+|---|---|
+| `sequence = annealing(power, [0, 1])` | raise the likelihood to a power that goes from 0 (the prior) to 1 (the posterior) |
+| `target = cess(0.9)` | choose each next power so that the weights become only a little uneven |
+| `resampling = ess(0.5)` | resample when the effective sample size falls below half the particles |
+| `smc_adapt = gaussian(2.38)` | set the size and shape of the steps from the particles |
+| `termination = iterations(5)` | how many times to move each particle at each step (not the length of the run) |
+| `particles = 1000` | the size of the population |
+
+## Running it {#smc-run}
+
+```{r, eval=FALSE}
+recipe = compile("schools_smc.ilike")
+log_evidence = SMC(recipe, algorithm = "smc", results_name = "smc", seed = 1)
+as.numeric(log_evidence)
+```
+
+No starting values are needed: the particles are drawn from the prior. The function returns the log of the evidence. The exact value here is $-31.14$. Ten runs with different seeds gave an average of $-31.15$, with a standard deviation of 0.04.
+
+```{r, eval=FALSE}
+output = load_smc_output("smc")
+unique(output$TargetParameters)                       # the powers that were chosen
+final = subset(output, Target == max(Target) & ParameterName == "mu")
+sum(exp(final$LogWeight) * final$Value)               # the posterior mean of mu
+```
+
+The exact posterior mean of $\mu$ is 6.53, with standard deviation 4.10. Note that the draws are **weighted**: `LogWeight` is the log of each particle's normalised weight. Forgetting the weights is the most common mistake with SMC output.
+
+![The density of $\mu$ at the first power, one in the middle, and the last, which is the posterior.](figures/smc-powers.png)
+
+Look at the powers. They start with short steps, because at first a small increase in the power changes the target a lot, and the steps then grow. You could write such a sequence by hand, but it is easier to let the sampler find it.
+
+## What can go wrong {#smc-trouble}
+
+*The moves are too weak.* Resampling makes copies. If the moves do not separate them, the population has far fewer distinct particles than it seems, and the evidence varies a lot between runs, though each run on its own looks fine. Try `termination = iterations(1)` with several seeds, and compare the spread of the estimates with that for 5 and for 20 iterations.
+
+So always run SMC more than once when you report an evidence.
+
+**Where next.** Settings of SMC: chapter \@ref(smc). What the evidence is for: the tutorial in section \@ref(tutorial-evidence).
+
+# Importance sampling, and reusing a run {#tutorial-is}
+
+*Can the MCMC run we already have give us the evidence?*
+
+Importance sampling draws independent points from a proposal and weights them. With the prior as the proposal it needs only the number of points. We use the file of the previous tutorial, and its section `is`.
+
+```{r, eval=FALSE}
+recipe = compile("schools_smc.ilike")
+from_prior = IS(recipe, algorithm = "is", results_name = "is_prior", seed = 1)
+```
+
+Now make a proposal from an MCMC run. `fit_proposal()` fits a heavy-tailed distribution (a multivariate t) to the draws, and mixes in a little of the prior for safety:
+
+```{r, eval=FALSE}
+MCMC(recipe, algorithm = "mcmc", results_name = "mcmc",
+     initial_values = list(list(mu = 0, theta = rep(0, 8))), seed = 1)
+q = fit_proposal("mcmc", burn_in = 10000)
+from_fit = IS(recipe, algorithm = "is", results_name = "is_fit", proposal = q, seed = 1)
+```
+
+Both functions return an estimate of the log evidence, whose exact value is $-31.14$. To judge them, look at the weights:
+
+```{r, eval=FALSE}
+summary_of = function(folder)
+  unique(load_smc_output(folder)[, c("NormalisingConstant", "ISESS", "ParetoK")])
+rbind(summary_of("is_prior"), summary_of("is_fit"))
+```
+
+- `NormalisingConstant` is the *log* of the evidence, in spite of its name.
+- `ISESS` is the effective sample size: how many equally weighted points the weighted points are worth.
+- `ParetoK` is the $\hat{k}$ diagnostic [@vehtari2024pareto], which looks at the largest weights. Below 0.5 is good. Above 0.7 the results should not be trusted, even if the effective sample size looks healthy.
+
+| Proposal | Log evidence | `ISESS`, of 10,000 | `ParetoK` |
+|---|---|---|---|
+| the prior | $-31.148$ | 2212 | 0.08 |
+| fitted to the MCMC run | $-31.133$ | 7116 | $-0.17$ |
+
+Both are good, and the fitted proposal is worth about three times as many points.
+
+The prior works here because the data are weak. Its effective sample size falls quickly as the number of parameters or the amount of data grows.
+
+## What can go wrong {#is-trouble}
+
+*The proposal is narrower than the posterior.* If the MCMC run missed part of the posterior, so will the proposal. The few points that land in the missing part get enormous weights, or none land there at all and nothing looks wrong. This is why `fit_proposal()` uses heavy tails and some of the prior: keep them (`df = 5`, `prior_weight = 0.1`) unless you have a reason.
+
+**Where next.** `IS`: section \@ref(inference-is). `fit_proposal`: section \@ref(inference-fit-proposal). Mixtures and adaptive proposals: section \@ref(is-proposal).
+
+# Tracking an object {#tutorial-tracking}
+
+*We measure an object's position at twenty times, with noise. Where was it, and how fast was it moving?*
+
+## The model {#filtering_cv}
+
+The hidden state $x_t$ holds the position and the velocity. The velocity changes at random, and the position follows it:
+$$
+x_t \sim \mathcal{N}(A x_{t-1}, Q), \qquad A = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix}, \qquad Q = \begin{pmatrix} 1/3 & 1/2 \\ 1/2 & 1 \end{pmatrix}, \qquad y_t \sim \mathcal{N}(x_{t,1}, 1).
+$$
+
+```
+// tracking.ilike
+data {
+  y = r::get_data()
+}
+
+model {
+  x ~ mvnorm([0, 0], [[100, 0], [0, 100]])
+  transition x = linear_gaussian(matrix = [[1, 1], [0, 1]], covariance = [[1/3, 1/2], [1/2, 1]])
+  factor obs = linear_gaussian(data = y, state = x, matrix = [[1, 0]], covariance = 1)
+  time = ssm(index = i, first_index = 0, last_index = 19, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+r {
+get_data = function()
+{
+  utils::data("constant_velocity_y", package = "ilike", envir = environment())
+  constant_velocity_y[1:20]
+}
+}
+
+algorithm kf { }
+
+algorithm bootstrap {
+  particles = 1000
+}
+
+algorithm enkf {
+  ensemble_members = 1000
+  shifter = stochastic()
+}
+```
+
+Three statements describe a state-space model. `x ~ ...` is the distribution of the state at the first time. `transition` is how it changes. The factor `obs` is how it is observed. The `time` line says that there are 20 observations, one time unit apart. Note that `linear_gaussian` takes *covariances*, unlike `norm`.
+
+## Three filters {#tracking-run}
+
+```{r, eval=FALSE}
+recipe = compile("tracking.ilike")
+exact = KF(recipe, algorithm = "kf", results_name = "kf")
+particle = PF(recipe, algorithm = "bootstrap", results_name = "pf", seed = 1)
+ensemble = EnKF(recipe, algorithm = "enkf", results_name = "enkf", seed = 1)
+c(exact = exact, particle = particle, ensemble = ensemble)
+```
+
+Each returns the log likelihood. The Kalman filter's is exact, since the model is linear and Gaussian. The others are estimates. This run gave $-43.58$ (Kalman), $-43.45$ (particle) and $-43.70$ (ensemble).
+
+The particle filter's output has one *target* for each time:
+
+```{r, eval=FALSE}
+pf = subset(load_smc_output("pf"), Dimension == 1)
+position = sapply(split(pf, pf$Target),
+                  function(o) sum(exp(o$LogWeight) * o$Value))
+```
+
+![The filtered position with a 95% interval, the true position, and the measurements (points).](figures/tracking.png)
+
+These are the **filtered** positions: each uses the observations up to its own time and none after it.
+
+## What can go wrong {#tracking-trouble}
+
+*The particles miss the observation.* The filter above moves each particle by the model alone, without looking at the next observation. This is the *bootstrap* filter. If the observations are precise, most particles land in the wrong place, and a few carry all the weight. Follow the effective sample size through time:
+
+```{r, eval=FALSE}
+unique(load_smc_output("pf")[, c("Target", "ISESS")])
+```
+
+Then change the observation's variance from 1 to 0.001 and look again. A better way to move the particles is to look at the next observation first. For this model the best such proposal is known: the distribution of $x_t$ given both $x_{t-1}$ and $y_t$. Section \@ref(transition-proposal) shows how to write it. More particles are the crude alternative.
+
+**Where next.** State-space models: chapter \@ref(ssm). The filters: sections \@ref(inference-kf), \@ref(inference-pf) and \@ref(inference-enkf).
+
+# Parameters of a state-space model {#tutorial-pmmh}
+
+*How strongly does today's state depend on yesterday's?*
+
+## Two files {#pmmh-model}
+
+The state follows $x_t \sim \mathcal{N}(a x_{t-1}, \sqrt{0.5})$ with $a$ unknown, and $y_t \sim \mathcal{N}(x_t, 1)$. The likelihood of $a$ is an integral over all the hidden states. A particle filter estimates it without bias, so it can be used inside MCMC (section \@ref(estimated-likelihoods)).
+
+The state-space model goes in a file of its own:
+
+```
+// ar1.ilike
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(a, 0.5)
+  factor obs = linear_gaussian(y, x, 1, 1)
+  time = ssm(index = i, first_index = 0, last_index = 99, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+```
+
+It uses `a` and `y` without saying what they are. They come from the file that imports it:
+
+```
+// ar1_parameters.ilike
+import "ar1.ilike" as inner
+
+data {
+  y = r::simulate_y()
+}
+
+constants {
+  int n = 100
+}
+
+model {
+  a ~ unif(0, 1)
+  factor filter = pf(inner, particles = n, path = x)
+}
+
+r {
+simulate_y = function()
+{
+  set.seed(1)
+  x = rnorm(1)
+  for (t in 2:100) x[t] = rnorm(1, 0.8 * x[t - 1], sqrt(0.5))
+  rnorm(100, x, 1)
+}
+}
+
+algorithm mcmc {
+  move a_step = metropolis(norm_rw(a, 0.3))
+  move x_step = sample_path(x, path = backward)
+  termination = iterations(5000)
+}
+```
+
+The data are simulated with $a = 0.8$. The factor `filter` is a whole particle filter, run again at each new value of $a$. The second move, `sample_path`, draws a path of the hidden states from the filter that has just been run, so that we get the states as well as the parameter.
+
+## Running it {#pmmh-run}
+
+```{r, eval=FALSE}
+recipe = compile("ar1_parameters.ilike")
+MCMC(recipe, results_name = "ar1", initial_values = list(list(a = 0.5)), seed = 1)
+output = subset(load_mcmc_output("ar1"), Iteration > 500)
+a = subset(output, ParameterName == "a")$Value
+c(mean(a), sd(a))
+```
+
+The exact posterior mean of $a$ is 0.669 and its standard deviation is 0.108. (We can know the exact values because this model is linear and Gaussian. In practice, use `kf(inner)` for such a model and save the noise.)
+
+## How many particles? {#pmmh-particles}
+
+With few particles the estimate is noisy. If the chain accepts a value whose likelihood was overestimated by luck, it finds it hard to leave, and the trace shows long flat stretches. With too many, each iteration is slow for no gain. Measure the noise at a plausible value:
+
+```{r, eval=FALSE}
+estimate_variability(recipe, parameters = list(a = 0.7), constants = list(n = 20),
+                     seed = 1)[c("sd", "scale")]
+```
+
+`sd` is the standard deviation of the log of the estimate. About 1.2 is right. `scale` says by how much to multiply the number of particles to get there: here about 4, so we use 100 particles and not 20. A value below 1 means that you could use fewer. ilike warns when a few of the estimates are much larger than the rest, because the measurement is then itself uncertain.
+
+## What can go wrong {#pmmh-trouble}
+
+*The chain sticks.* Set `n` to 10, for which `sd` is about 3, and look at the trace:
+
+```{r, eval=FALSE}
+MCMC(recipe, results_name = "sticky", constants = list(n = 10),
+     initial_values = list(list(a = 0.5)), seed = 1)
+```
+
+In this run the chain moved in only 4% of iterations, and once stayed in the same place for 622. With 100 particles it moved in 26%. Both gave a posterior mean of 0.68, but do not count on that.
+
+Before adding particles, try making the noise the same on both sides of each comparison:
+
+```
+factor filter = pf(inner, particles = n, correlated = crank_nicolson(sd = 0.2))
+```
+
+The filter's random numbers now change only a little from one iteration to the next, so most of the noise cancels. For long series this can allow far fewer particles.
+
+**Where next.** Likelihoods estimated by algorithms: section \@ref(algorithmic-likelihood). Moves on the states: section \@ref(conditional-smc).
+
+# A simulator without a likelihood {#tutorial-simulator}
+
+*We can simulate data from the model, but cannot compute how likely the observed data are.*
+
+## Comparing simulations with data {#simulator-idea}
+
+Approximate Bayesian computation (ABC) asks how often data simulated at $\theta$ come close to the observed data. It needs a **simulator**, a few **summary statistics** to compare, and a **tolerance** $\epsilon$ that says what counts as close. The posterior it gives is approximate. It improves as $\epsilon$ falls, if the summaries keep the information in the data.
+
+We start with a model whose answer is known: $y_i \sim \mathcal{N}(\theta, 1)$ with $\theta \sim \mathcal{N}(0, 3)$. We pretend that we can only simulate it.
+
+```
+// simulator.ilike
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  theta ~ norm(0, 3)
+  factor sim = sbi(euclidean_uniform_abc(number_of_points = 50, tolerance_variable = epsilon,
+                                         tolerance = 0.5),
+                   simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)
+}
+
+cpp {
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(5);
+  for (arma::uword i = 0; i < 5; ++i)
+    y[i] = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+
+Data summaries(const Data &data)
+{
+  arma::colvec s(1);
+  s[0] = arma::mean(arma::vectorise(data["y"]));
+  return Data("y", s);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(10000)
+}
+
+algorithm abc_smc {
+  move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))
+  termination = iterations(5)                 // MCMC iterations at each step
+  sequence = parameter(epsilon, [Inf, 0.05])  // tolerances, from Inf (the prior) to 0.05
+  target = cess(0.5)                          // choose the next tolerance
+  termination = stable(0.01, 3)               // stop when the tolerance stops falling
+  particles = 1000
+}
+```
+
+The simulator is a small C++ function. If you have not written C++ before, copy this one and change the middle. Section \@ref(functions) explains the few things you need, and simulators can also be written in R or Python, more slowly.
+
+The factor `sim` runs the simulator 50 times at each value of $\theta$, and is the fraction of simulations whose summary is within the tolerance.
+
+## Two ways to run it {#simulator-run}
+
+```{r, eval=FALSE}
+recipe = compile("simulator.ilike")
+MCMC(recipe, algorithm = "mcmc", results_name = "abc_mcmc",
+     initial_values = list(list(theta = 1)), seed = 1)
+SMC(recipe, algorithm = "abc_smc", results_name = "abc_smc", seed = 1)
+```
+
+MCMC works at one tolerance, 0.5, which we had to choose, and must start where some simulations are accepted. SMC starts with no tolerance at all, so that every simulation is accepted, and lowers it step by step.
+
+The exact posterior has mean 0.880 and standard deviation 0.442. The mean of the data is a perfect summary for this model, so the ABC posterior gets close to it as $\epsilon$ falls. At $\epsilon = 0.5$ it is a little too wide.
+
+![The two ABC posteriors and the exact one.](figures/simulator-abc.png)
+
+## The synthetic likelihood {#simulator-sl}
+
+If the summaries are roughly Gaussian, we can use the simulations differently: estimate the mean and covariance of the summaries at $\theta$, and take the Gaussian density of the observed summaries [@wood2010statistical]. There is no tolerance to choose. Replace the factor by
+
+```
+factor sim = sbi(sl(20), simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)
+```
+
+and keep the `mcmc` section. The `abc_smc` section does not apply, because there is no `epsilon`.
+
+## A real simulator: predators and prey {#mcmc-lv}
+
+The stochastic Lotka-Volterra model describes prey that breed, are eaten and feed predators, which die. Each event happens at random, at rates $\theta_1 X$, $\theta_2 X Y$ and $\theta_3 Y$. It is easy to simulate, and its likelihood is not available. The file [`lv_model.ilike`](https://github.com/richardgeveritt/ilike_documentation/blob/master/examples/lv_model.ilike), among this book's examples, has 16 observations of both species, uses $\log(1 + X_t)$ and $\log(1 + Y_t)$ as summaries, and gives $\log\theta$ a uniform prior on $(-6, 2)^3$.
+
+```{r, eval=FALSE}
+recipe = compile("lv_model.ilike")
+settings = list(number_of_simulations = 10, tolerance = 0.5,
+                proposal_covariance = 0.01 * diag(3))
+MCMC(recipe, algorithm = "abc_mcmc", results_name = "lv_mcmc", constants = settings,
+     initial_values = list(list(log_theta = log(c(1, 0.005, 0.6)))), seed = 1)
+```
+
+A smaller tolerance gives a better approximation and a chain that moves less often. Compare 1 with 0.5.
+
+![ABC posterior densities of the three rates at two tolerances (chains of 50,000 iterations, the first 5000 left out).](figures/lv-mcmc.png)
+
+### ABC-SMC for the same model {#abc-smc-lv}
+
+The section `abc_smc` in the same file has `sequence = parameter(epsilon, [Inf, 0.5])` and `target = cess(0.9)`:
+
+```{r, eval=FALSE}
+SMC(recipe, algorithm = "abc_smc", results_name = "lv_smc",
+    constants = settings[c("number_of_simulations", "proposal_covariance")],
+    number_of_particles = 1000, seed = 1)
+```
+
+No starting value was needed. Each particle keeps its simulations, so trying a new tolerance costs nothing. The tolerances fall quickly at first, then more slowly.
+
+![The tolerances chosen by ABC-SMC, on a log scale.](figures/lv-smc-tolerances.png)
+
+At the last tolerance, 0.5, it gives the same posterior as the long MCMC run at that tolerance:
+
+![ABC posterior densities of the rates at tolerance 0.5, by the two methods.](figures/lv-smc.png)
+
+## What can go wrong {#simulator-trouble}
+
+*Poor summaries.* Replace the mean in `simulator.ilike` by the first observation alone, `s[0] = data["y"][0]`. Everything still runs, and the posterior is too wide: it is the posterior given that one observation. No diagnostic of the algorithm will tell you. Test your summaries by simulating data at known parameters and checking that you recover them.
+
+**Where next.** All the ways to use a simulator: section \@ref(sbi). Tolerance sequences: section \@ref(smc-sequence).
+
+# Evidence and model comparison {#tutorial-evidence}
+
+*Do the eight schools differ at all? What does it mean for data to favour one model over another?*
+
+## What the evidence is {#evidence-meaning}
+
+The evidence of a model is the probability it gave to the data before seeing them:
+$$
+Z = p(y) = \int p(\theta) f(y \mid \theta)\, d\theta.
+$$
+
+For two models, the ratio $Z_1/Z_2$ is the **Bayes factor**. If both were equally believable beforehand, it is the ratio of their probabilities afterwards. With several models and prior probabilities $p_k$, model $k$ has posterior probability
+$$
+\frac{p_k Z_k}{\sum_j p_j Z_j}.
+$$
+
+The evidence averages over the *prior*, not the posterior. So a model is judged on everything it thought possible, and a model that spreads its bets widely gives little to any one outcome. This is why a complex model does not win automatically.
+
+It also means that **the prior matters a great deal, even when it hardly affects the posterior.** Take the five observations of the last tutorial, $y_i \sim \mathcal{N}(\theta, 1)$, and compare "$\theta = 0$" with "$\theta$ is unknown". The exact log evidences are:
+
+| Model | Log evidence | Bayes factor against $\theta = 0$ |
+|---|---|---|
+| $\theta = 0$ | $-7.39$ | 1 |
+| $\theta \sim \mathcal{N}(0, 3)$ | $-7.32$ | 1.07 |
+| $\theta \sim \mathcal{N}(0, 30)$ | $-9.57$ | 0.11 |
+| $\theta \sim \mathcal{N}(0, 300)$ | $-11.87$ | 0.01 |
+
+The posterior of $\theta$ is almost the same in the last three rows. The conclusion goes from "no preference" to "strong support for $\theta = 0$", only because the prior became vaguer. Never compare models with a prior that you chose to be "uninformative", and never with an improper one.
+
+## Two models for the schools {#evidence-models}
+
+Integrate each school's effect out by hand, so that $y_j \sim \mathcal{N}\left(\mu, \sqrt{s_j^2 + \tau^2}\right)$. Then $\tau = 0$ says that all the schools share one effect, and $\tau = 5$ that they differ moderately. One file serves for both:
+
+```
+// schools_evidence.ilike
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  s = [15, 10, 16, 11, 9, 11, 10, 18]
+}
+
+constants {
+  real tau = 5
+}
+
+model {
+  mu ~ norm(0, 10)
+  for (j in 1:8) y[j] ~ norm(mu, sqrt(s[j]^2 + tau^2))
+}
+
+algorithm smc {
+  move m = metropolis(norm_rw(mu, 5), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 1000
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 8))
+  termination = iterations(20000)
+}
+
+algorithm is {
+  importance_points = 10000
+}
+
+algorithm path {
+  move m = metropolis(norm_rw(mu, 8))
+  sequence = annealing(power, [0, 1], factors = [y])
+  termination = iterations(5000)
+}
+```
+
+The exact log evidences:
+
+| $\tau$ | 0 | 5 | 10 | 20 | 40 |
+|---|---|---|---|---|---|
+| Log evidence | $-30.90$ | $-31.14$ | $-31.87$ | $-33.98$ | $-37.77$ |
+
+The data very slightly prefer no difference, by a Bayes factor of 1.27 over $\tau = 5$. That is no evidence worth the name. They do speak against large differences.
+
+## Five ways to estimate it {#evidence-methods}
+
+```{r, eval=FALSE}
+recipe = compile("schools_evidence.ilike")
+start = list(mu = 0)
+
+# 1. Importance sampling from the prior
+IS(recipe, algorithm = "is", seed = 1)
+
+# 2. Annealed SMC
+SMC(recipe, algorithm = "smc", seed = 1)
+
+# 3. The Laplace approximation, then corrected by importance sampling
+fit = Laplace(recipe, algorithm = "mcmc", initial_values = start, correct = TRUE)
+c(fit$log_evidence, fit$importance_log_evidence)
+
+# 4. Bridge sampling, from an MCMC run
+bridge_sampling(recipe, algorithm = "mcmc", initial_values = list(start), seed = 1)
+
+# 5. Path sampling: MCMC at each of a grid of powers
+path_sampling(recipe, algorithm = "path", method = "mcmc", initial_values = list(start), seed = 1)
+```
+
+Ten runs of each, with different seeds. The exact value is $-31.1422$:
+
+| Method | Average | Standard deviation | Seconds for each run |
+|---|---|---|---|
+| Importance sampling from the prior | $-31.141$ | 0.010 | less than 0.01 |
+| Annealed SMC, 1000 particles | $-31.138$ | 0.028 | 0.02 |
+| Laplace, corrected | $-31.142$ | less than 0.0001 | 0.01 |
+| Bridge sampling | $-31.143$ | 0.0004 | 0.5 |
+| Path sampling | $-31.139$ | 0.011 | 1.3 |
+
+The times are rough, from one computer with other work to do. Read them as orders of magnitude.
+
+The model is Gaussian in $\mu$, so the Laplace approximation is exact here. That is the best case for it, and no guide to other models.
+
+| Method | Good for | Watch for |
+|---|---|---|
+| Importance sampling from the prior | a few parameters and weak data | an effective sample size near 1 |
+| Annealed SMC | most models, including several modes | weak moves; run it several times |
+| Laplace | a smooth posterior with one mode | skewed posteriors, and no warning without `correct = TRUE` |
+| Bridge sampling | when you have a good MCMC run already | modes the chain has missed; it refuses estimated likelihoods |
+| Path sampling | a check by a different route | chains that have not converged at some powers |
+
+For this model with one parameter all of them work. In harder problems they fail in different ways, so two methods that agree are worth much more than one method run twice.
+
+## Is the difference real? {#evidence-noise}
+
+An estimate of the evidence has Monte Carlo error, and the comparison inherits it. Repeat the run:
+
+```{r, eval=FALSE}
+shared = compile("schools_evidence.ilike", constants = list(tau = 0))
+differ = compile("schools_evidence.ilike", constants = list(tau = 5))
+runs = function(model)
+  sapply(1:10, function(seed) as.numeric(SMC(model, algorithm = "smc", seed = seed)))
+z0 = runs(shared)
+z5 = runs(differ)
+c(difference = mean(z0) - mean(z5),
+  standard_error = sqrt(var(z0) / 10 + var(z5) / 10))
+```
+
+The constant is given to `compile()`, because model statements use it. Here the difference is 0.243, with a standard error of 0.012, and the exact value is 0.239. If the difference is not large compared with its standard error, you have learnt about your algorithm and not about the schools. Use more particles, or more moves. The standard deviation of the log evidence should be well below any difference that would change your mind. If it is more than about 1, the run has not worked.
+
+The first and second kinds of uncertainty are separate. Here the numerical error can be made tiny, and the Bayes factor is still 1.27: the *data* cannot decide.
+
+## An estimate that looks fine and is wrong {#evidence-trouble}
+
+Estimates of the evidence tend to be too *low* when they fail, and to give no sign of it. Suppose that we use importance sampling from the prior, with 100 points, and the prior is $\mathcal{N}(0, 1000)$ instead of $\mathcal{N}(0, 10)$. The likelihood is only a few units wide, so in most runs one point, or none, lands where it matters. Most estimates are far below the truth, and once in a while one is far above it. On average they are right, which is no comfort. A few runs that agree with each other prove nothing.
+
+The signs to look for are an effective sample size near 1 and a large `ParetoK`. The same happens to SMC and bridge sampling when a mode has been missed: every diagnostic is good, for the part of the posterior that was found.
+
+## Comparing predictions instead {#evidence-prediction}
+
+Sometimes the question is not "which model is true?" but "which predicts best?". Then compare how well each predicts observations left out of the fit. `leave_out()` does this for each observation from one posterior run, by reweighting:
+
+```{r, eval=FALSE}
+predict_left_out = function(model, folder)
+{
+  MCMC(model, algorithm = "mcmc", results_name = folder, initial_values = list(start), seed = 1)
+  leave_out(folder, model, factor = "y", burn_in = 1000)
+}
+c(shared = predict_left_out(shared, "mcmc_shared")$elpd,
+  differ = predict_left_out(differ, "mcmc_differ")$elpd)
+```
+
+The larger sum of log predictive densities is the better. The exact values are $-30.45$ for $\tau = 0$ and $-30.71$ for $\tau = 5$. The `unreliable` part of the result names observations whose reweighting failed, for which the model should be run again without them.
+
+This measure is much less sensitive to a vague prior, because each prediction uses the posterior given all the other data. It answers a different question, and with eight observations it is itself very uncertain. Decide which question you are asking before you look at either number.
+
+**Where next.** `SMC`: section \@ref(inference-smc). `bridge_sampling` and `path_sampling`: sections \@ref(inference-bridge-sampling) and \@ref(inference-path-sampling). Many related models in one run: section \@ref(tsmc) and the galaxy case study (section \@ref(gallery-galaxy)).
+
+# Discrete unknowns {#tutorial-discrete}
+
+*When did the rate of events change? Which group does each point belong to?*
+
+## A change point {#discrete-change-point}
+
+The number of events in each of 20 years is Poisson, with one rate up to an unknown year $k$ and another afterwards.
+
+```
+// change_point.ilike
+data {
+  y = [4, 5, 4, 1, 3, 4, 6, 3, 4, 5, 1, 0, 2, 1, 1, 0, 1, 2, 0, 1]
+}
+
+model {
+  k ~ categorical(rep(0.05, 20))
+  early ~ gamma(2, 1)
+  late ~ gamma(2, 1)
+  for (i in 1:20) y[i] ~ pois(ifelse(i <= k, early, late))
+}
+
+algorithm mcmc {
+  move a = gibbs(k)
+  move b = metropolis(norm_rw(early, 0.7))
+  move c = metropolis(norm_rw(late, 0.5))
+  termination = iterations(10000)
+}
+```
+
+`ifelse(condition, a, b)` chooses a rate for each year. `gibbs(k)` computes the probability of each of the 20 values of $k$ given the two rates, and draws from it. It has nothing to tune, and is never rejected.
+
+```{r, eval=FALSE}
+recipe = compile("change_point.ilike")
+MCMC(recipe, results_name = "change",
+     initial_values = list(list(k = 10, early = 2, late = 2)), seed = 1)
+output = subset(load_mcmc_output("change"), Iteration > 1000)
+k = subset(output, ParameterName == "k")$Value
+round(table(k) / length(k), 3)
+```
+
+The exact probability that the last year with the first rate is year 10 is 0.711, and for year 11 it is 0.196. The rates have posterior means 3.64 and 1.02.
+
+## Summing the discrete variables out {#discrete-sum}
+
+Now a mixture. Each point comes from one of three normal distributions with known weights and unknown means. The allocation `z[i]` says which.
+
+```
+// mixture.ilike
+data {
+  y = [-1.4, 0.2, 2.3, -0.8, 1.9, 0.6]
+  w = [0.2, 0.5, 0.3]
+}
+
+model {
+  for (k in 1:3) mu[k] ~ norm(0, 3)
+  for (i in 1:6) z[i] ~ categorical(w)
+  for (i in 1:6) y[i] ~ norm(mu[z[i]], 1)
+  integrate z with enumeration
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 0.3))
+  move s = sample_path(z)
+  termination = iterations(10000)
+}
+```
+
+We could use `gibbs` on each `z[i]`. Instead, `integrate z with enumeration` adds up the three possibilities for each point. The move on `mu` then sees the exact likelihood of the mixture, with no allocations to hold it back. `sample_path(z)` draws the allocations afterwards, given the current means, in case we want them. Since `mu` is now the only parameter, a gradient-based move such as `nuts(mu, ...)` would also work.
+
+If a discrete variable can be summed out, it is nearly always worth doing.
+
+## What can go wrong {#discrete-trouble}
+
+*Labels switch.* With equal weights, exchanging two components would leave the posterior unchanged. A chain that explores properly then gives every component the same posterior mean, which describes none of them. Even with the unequal weights here, components can change places. Report quantities that do not depend on the labels, such as the density of a new observation, or whether two points belong together, or sort the means at each iteration.
+
+**Where next.** `gibbs`: section \@ref(gibbs). Enumeration: section \@ref(integrate-enumeration). An unknown number of components: section \@ref(tutorial-rj). Clusterings with an unknown number of clusters: section \@ref(two-clusters).
+
+# How many components? Reversible jump {#tutorial-rj}
+
+*The velocities of 82 galaxies fall into groups. How many groups are there?*
+
+## The model {#rj-model}
+
+The data are the velocities, in thousands of kilometres a second. We fit a mixture of $k$ normal distributions, where $k$ itself is unknown [@richardson1997bayesian]. Each component has a weight, a mean and a precision, so the number of parameters changes with $k$.
+
+In ilike the number of components is a `categorical` parameter, and the loops of the priors run up to it:
+
+```
+// galaxy_rj.ilike
+data {
+  y = [9.172, 9.35, 9.483, 9.558, 9.775, 10.227, 10.406, 16.084, 16.17,
+       18.419, 18.552, 18.6, 18.927, 19.052, 19.07, 19.33, 19.343, 19.349,
+       19.44, 19.473, 19.529, 19.541, 19.547, 19.663, 19.846, 19.856, 19.863,
+       19.914, 19.918, 19.973, 19.989, 20.166, 20.175, 20.179, 20.196, 20.215,
+       20.221, 20.415, 20.629, 20.795, 20.821, 20.846, 20.875, 20.986, 21.137,
+       21.492, 21.701, 21.814, 21.921, 21.96, 22.185, 22.209, 22.242, 22.249,
+       22.314, 22.374, 22.495, 22.746, 22.747, 22.888, 22.914, 23.206, 23.241,
+       23.263, 23.484, 23.538, 23.542, 23.666, 23.706, 23.711, 24.129, 24.285,
+       24.289, 24.366, 24.717, 24.99, 25.633, 26.69, 26.995, 32.065, 32.789,
+       34.279]
+}
+
+constants {
+  int n = 82
+}
+
+model {
+  k ~ categorical(rep(1/6, 6))
+  for (j in 1:k) g[j] ~ gamma(1, 1)
+  for (j in 1:k) mu[j] ~ norm(20.828, 25.107)
+  for (j in 1:k) tau[j] ~ gamma(2, 12.6072)
+  // the log likelihood, up to a constant: component j has weight g[j] / sum(g)
+  for (i in 1:n) factor lik += log(sum(j in 1:6, ifelse(j <= k, g[j] * sqrt(tau[j]) * exp(-0.5 * tau[j] * pow(y[i] - mu[j], 2)), 0)))
+  factor lik += -n * log(sum(j in 1:6, ifelse(j <= k, g[j], 0)))
+}
+
+algorithm mcmc {
+  for (j in 1:6) move a = metropolis(norm_rw(g[j], 0.5), transform = auto)
+  for (j in 1:6) move b = metropolis(norm_rw(mu[j], 1))
+  for (j in 1:6) move c = metropolis(norm_rw(tau[j], 0.5), transform = auto)
+  move jump = birth_death(k, [g, mu, tau])
+  termination = iterations(50000)
+}
+```
+
+The weights are $g_j / \sum_i g_i$ with independent $g_j \sim \mathrm{Gamma}(1, 1)$. This is the same as a uniform prior on the weights, and a component can be added without touching the others.
+
+## Jumping between models {#rj-idea}
+
+The moves `a`, `b` and `c` change the parameters of the present components. They cannot change $k$. For that we need a move between spaces of different dimension: **reversible jump** MCMC [@green1995reversible].
+
+To go from $k$ to $k + 1$ components, the move draws some extra random numbers $u$ from a density $q$, and turns the old parameters $\theta$ and $u$ into the new parameters $\theta'$ by an invertible map. The numbers of parameters match, and so the two models can be compared. The move is accepted with probability $\min(1, r)$, with
+$$
+r = \frac{\pi(k + 1, \theta')}{\pi(k, \theta)\, q(u)} \times (\text{the probabilities of choosing each jump}) \times \left|\frac{\partial \theta'}{\partial(\theta, u)}\right|.
+$$
+The jump back does the reverse, with one over the ratio.
+
+`birth_death` is the simplest case. A birth draws a new component from its prior, and a death removes one at random. The map only puts numbers in their places, so there is no derivative to work out.
+
+## Running it {#rj-run}
+
+```{r, eval=FALSE}
+recipe = compile("galaxy_rj.ilike")
+start = list(k = 3, g = rep(1, 6), mu = c(10, 21, 33, 20, 20, 20), tau = rep(0.5, 6))
+MCMC(recipe, results_name = "rj", initial_values = list(start), seed = 1)
+output = subset(load_mcmc_output("rj"), Iteration > 5000)
+k = subset(output, ParameterName == "k")$Value
+round(table(k) / length(k), 2)
+mean(diff(k) != 0)
+```
+
+The starting values must have room for the largest $k$, here 6. Components that are not in the model are `NA` in the output.
+
+The posterior probabilities of 3, 4, 5 and 6 components are close to 0.50, 0.31, 0.14 and 0.05, and a run of this length finds them to within about 0.02. One or two components have almost no probability. The last line gives the share of iterations in which $k$ changed, about 0.12.
+
+These can be checked. Separate SMC runs at each $k$ gave the evidences in section \@ref(gallery-galaxy), and with equal prior probabilities they lead to the same numbers. As section \@ref(evidence-meaning) warned, the answer depends on the priors of the components, so do not read too much into it.
+
+## Better jumps {#rj-better}
+
+Jumps are often rejected. A new component drawn from its prior seldom lands where the data want it, and the old components have had no chance to make room. There are three remedies.
+
+**Try several: `points`.** Draw $N$ possible births and use the *average* of their acceptance ratios:
+
+```
+move jump = birth_death(k, [g, mu, tau], points = 10)
+```
+
+A plain average would give the wrong posterior. As for the exchange algorithm in section \@ref(ising-less-noise), it needs the asymmetric rule of @andrieu2018utility and @andrieu2021mhaar. Half the time, the move draws $N$ jumps from the present state, accepts with their average ratio, and picks one of them in proportion to its ratio. The other half, it makes one jump and draws $N - 1$ jumps *back*, and accepts with one over their average. The authors call this reversible multiple jump. It is exact for every $N$.
+
+**Go gradually: `bridges`.** Put $K$ intermediate targets between the two models, and let ordinary moves adjust all the components at each one before the decision is made [@karagiannis2013annealed]:
+
+```
+move jump = birth_death(k, [g, mu, tau], bridges = 5, kernel = [a, b, c])
+```
+
+`kernel` names the moves to use. As $K$ grows, the move behaves more and more like one that knows the evidence of the two models.
+
+**Do both.** `points` and `bridges` can be used together, which averages over $N$ annealed jumps. The annealed jumps are not resampled along the way.
+
+**What they gain here.**
+
+| | $k$ changed | Cost of an iteration, against the plain move |
+|---|---|---|
+| plain | 0.12 | 1 |
+| `points = 10` | 0.17 | 2 |
+| `bridges = 5` | 0.15 | 20 |
+
+The costs are rough.
+
+For this small problem the plain move is hard to beat: the others jump more often, but not by enough to pay for themselves. They are worth trying when the plain move hardly ever jumps, as with many parameters in each component, or priors much wider than the posterior.
+
+## A jump of your own: split and merge {#rj-split}
+
+Instead of adding a component from nowhere, split one into two that together have the same weight, mean and variance [@richardson1997bayesian]. Such a jump uses what the chain has already learnt. You write three functions in C++: one that draws the extra random numbers, one for their log density, and the map. There is also a fourth, for the log of its derivative. `rj` does the rest.
+
+The file `tsmc_galaxy.ilike` in the package has these functions for this model. A second file can add an algorithm that uses them:
+
+```
+// split_moves.ilike
+algorithm split {
+  for (j in 1:6) move a = metropolis(norm_rw(g[j], 0.5), transform = auto)
+  for (j in 1:6) move b = metropolis(norm_rw(mu[j], 1))
+  for (j in 1:6) move c = metropolis(norm_rw(tau[j], 0.5), transform = auto)
+  move jump = rj(k, [g, mu, tau], auxiliary = cpp::split_draw,
+                 log_auxiliary = cpp::split_log, map = cpp::split_map,
+                 log_jacobian = cpp::split_jacobian, points = 10)
+  termination = iterations(20000)
+}
+```
+
+```{r, eval=FALSE}
+galaxy = system.file("extdata", "tsmc_galaxy.ilike", package = "ilike")
+recipe = compile(c(galaxy, "split_moves.ilike"))
+MCMC(recipe, algorithm = "split", results_name = "split", initial_values = list(start), seed = 1)
+output = subset(load_mcmc_output("split"), Iteration > 2000)
+k = subset(output, ParameterName == "k")$Value
+round(table(k) / length(k), 2)
+```
+
+The probabilities agree with those above. The averaging helps this jump more: without it $k$ changes in 0.07 of the iterations, and with `points = 10` in 0.14.
+
+## What can go wrong {#rj-trouble}
+
+*The chain never leaves its first model.* If $k$ hardly changes, its table of probabilities means nothing. Always look at a trace of $k$, and start chains from both a small and a large value.
+
+*The derivative is wrong.* With `rj`, ilike checks that the jump back undoes the jump. It cannot check `log_jacobian`. Test it on a model whose probabilities you know, or compare with `birth_death`.
+
+*The components have no names.* The labels of a mixture can change places (section \@ref(discrete-trouble)), and here a birth can go in at any position. Do not average `mu[1]` over the output. Report the density of a new observation, or look at one value of $k$ and sort the means.
+
+**Where next.** `birth_death` and `rj`: section \@ref(reversible-jump). The same question answered by SMC in one run: section \@ref(gallery-galaxy).
+
+# A smooth trend in counts {#tutorial-field}
+
+*Thirty weeks of counts: how does the underlying rate change?*
+
+## The model {#field-model}
+
+The log of the rate is a level plus a smooth curve. The curve $x$ is a random walk with small steps of size $s$: each week's value is close to the week before.
+
+```
+// trend.ilike
+constants {
+  int n = 30
+}
+
+data {
+  y = [2, 1, 0, 3, 1, 2, 4, 3, 5, 4, 6, 4, 7, 5, 6, 4, 5, 3, 4, 2, 3, 1, 2, 2, 0, 1, 1, 0, 2, 1]
+}
+
+model {
+  s ~ gamma(2, 10)
+  mu ~ norm(0, 2)
+  x ~ rw1(s, n, constraint = exact)
+  for (i in 1:n) y[i] ~ pois(exp(mu + x[i]))
+  integrate x with laplace()
+}
+
+algorithm mcmc {
+  move m = metropolis_hastings(hmc([s, mu], step = 0.05, steps = 10))
+  move p = sample_path(x)
+  termination = iterations(2000)
+}
+```
+
+There are 32 unknowns, but only two that are not part of the curve. `integrate x with laplace()` removes the curve: at each value of $s$ and $\mu$ it finds the most likely curve and fits a Gaussian around it. `constraint = exact` makes the curve sum to zero, so that it cannot be confused with the level.
+
+## Without sampling: INLA {#field-inla}
+
+With only two parameters left, there is no need for MCMC. `INLA()` evaluates their posterior at a set of well-chosen points and combines the results [@rue2009approximate]:
+
+```{r, eval=FALSE}
+recipe = compile("trend.ilike")
+fit = INLA(recipe, initial_values = list(s = 0.2, mu = 0),
+           theta_derivatives = "differences", check = 1000)
+fit$theta_summary
+head(fit$latent)
+fit$log_evidence
+```
+
+`fit$latent` has the mean, standard deviation and quantiles of the curve in each week. With `draws = 4000`, `INLA()` also returns joint draws of the parameters and the curve in `fit$draws`. From these we can plot the rate itself, $\exp(\mu + x_i)$:
+
+![The counts (points), and the mean and 95% interval of the rate in each week.](figures/trend.png)
+
+## Checking the approximation {#field-check}
+
+The Laplace approximation is exact for Gaussian data. These are counts, some of them zero. `check = 1000` draws 1000 curves at each point and compares the approximation with the exact density:
+
+```{r, eval=FALSE}
+fit$check
+```
+
+Look at the effective sample sizes, which should be a good part of 1000, and at the difference between the two values of the log likelihood, which should be small or at least the same at every point. If not, use the corrected results in `fit$check_latent`, or sample.
+
+The `mcmc` section is a second check. It uses the same approximation for the curve, but samples the two parameters instead of using a set of points:
+
+```{r, eval=FALSE}
+MCMC(recipe, results_name = "trend", initial_values = list(list(s = 0.2, mu = 0)), seed = 1)
+```
+
+## What can go wrong {#field-trouble}
+
+*The prior on the scale decides the answer.* With few data, the smoothness of the curve comes largely from the prior on $s$. Try `s ~ gamma(2, 1)`, which allows much larger steps, and compare the curves. If they differ in ways that matter to you, say so when you report the result.
+
+**Where next.** `INLA`: section \@ref(inference-inla). `integrate ... with laplace()`: section \@ref(integrate-laplace). Priors for trends and maps: section \@ref(structured-priors).
+
+# Modes and maximum likelihood {#tutorial-modes}
+
+*Sometimes the best value is enough.*
+
+## A mode, and a Gaussian around it {#modes-laplace}
+
+```
+// mode.ilike
+data {
+  y = [1.2, 0.4, 2.1, 1.7, 0.9, 1.4, 0.2, 1.1]
+}
+
+model {
+  theta ~ norm(0, 10)
+  s ~ gamma(2, 1)
+  for (j in 1:8) y[j] ~ norm(theta, s)
+}
+
+algorithm posterior_mode {
+  move m = lbfgs([theta, s], transform = [log(s)])
+  termination = converged(gradient = 1e-8, max_iterations = 100)
+}
+
+algorithm likelihood {
+  move m = lbfgs([theta, s], factors = [y], transform = [log(s)])
+  termination = converged(gradient = 1e-8, max_iterations = 100)
+}
+```
+
+`transform = [log(s)]` makes the optimiser work with $\log s$, so that it can never step to a negative scale. The answer is still given for $s$.
+
+```{r, eval=FALSE}
+recipe = compile("mode.ilike")
+start = list(list(theta = 0, s = 1))
+maximise(recipe, algorithm = "posterior_mode", initial_values = start)$optimum
+maximise(recipe, algorithm = "likelihood", initial_values = start)$optimum
+```
+
+The second section names only the factor of the data, so it leaves the priors out and gives the maximum likelihood estimate. Here that is the sample mean, 1.125, and the sample standard deviation with divisor 8, which is 0.591.
+
+`Laplace()` finds the mode and fits a Gaussian there:
+
+```{r, eval=FALSE}
+fit = Laplace(recipe, algorithm = "posterior_mode", initial_values = list(theta = 0, s = 1),
+              correct = TRUE)
+fit$mode
+sqrt(diag(fit$covariance))
+```
+
+It works with $\log s$ rather than $s$, whose posterior is skewed. With `correct = TRUE` it also draws from the Gaussian and weights the draws, which gives the evidence (`fit$importance_log_evidence`) and a check on the approximation.
+
+## Maximum likelihood with latent variables: SAEM {#modes-saem}
+
+In a mixture with unknown allocations, the likelihood to maximise is itself a sum over the allocations. SAEM [@delyon1999convergence] alternates between sampling them and improving the parameters. The file `lang_saem.ilike` in the package has a mixture of two normals with 60 observations. Its algorithm is
+
+```
+algorithm fit {
+  for (i in 1:60) move m = gibbs(z[i])
+  move t = saem([mu, p], iterations = 200, burnin = 40)
+  particles = 20
+}
+```
+
+```{r, eval=FALSE}
+recipe = compile(system.file("extdata", "lang_saem.ilike", package = "ilike"))
+fit = maximise(recipe, algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)))
+fit$average
+fit$standard_errors
+```
+
+The average over the later steps is steadier than the last step, so report `average`. The result is a posterior mode. Add `objective = likelihood` to `saem` for the maximum likelihood estimate.
+
+## What can go wrong {#modes-trouble}
+
+*There is more than one maximum.* An optimiser climbs the nearest hill. In the mixture, starting with `mu = c(3, -2)` finds the same solution with the labels exchanged, and other models have maxima that are truly different. Start from several places and compare `objective`. For a harder problem use an SMC section whose power goes on beyond 1, which concentrates the particles on the highest point: section \@ref(optimisers).
+
+**Where next.** Optimisers: chapter \@ref(optimisers). `maximise` and `Laplace`: sections \@ref(inference-maximise) and \@ref(inference-laplace).
+
+# An unknown normalising constant {#tutorial-ising}
+
+*Neighbouring sites tend to agree. How strongly?*
+
+## The model {#ising-model}
+
+An Ising field gives each site of a grid a spin $\sigma_i$, which is $-1$ or $1$, with
+$$
+p(x \mid \beta) = \frac{\gamma(x \mid \beta)}{Z(\beta)}, \qquad \gamma(x \mid \beta) = \exp\left(\beta \sum_{i \sim j} \sigma_i \sigma_j\right),
+$$
+where the sum is over neighbouring pairs. If $\beta$ is large, neighbours agree. The constant $Z(\beta)$ is a sum over every possible field. For a grid of 3 by 3 that is 512 fields. For 20 by 20 it is more than $10^{120}$.
+
+The constant depends on $\beta$, so it cannot be left out. For the field below, the exact posterior mean of $\beta$ is 0.361. Leaving $Z(\beta)$ out would give 0.769.
+
+## Two ways to deal with the constant {#ising-idea}
+
+We cannot compute $Z(\beta)$, but we can *simulate* fields at any $\beta$, and simulations can estimate what we need. There are two main methods, and they estimate different things.
+
+**Estimate the ratio: the exchange algorithm** [@murray2006mcmc]. A Metropolis-Hastings step from $\beta$ to $\beta^*$ needs only the ratio $Z(\beta)/Z(\beta^*)$. Draw a field $u$ at the proposed value $\beta^*$. Then
+$$
+\frac{\gamma(u \mid \beta)}{\gamma(u \mid \beta^*)} \quad\text{has mean}\quad \frac{Z(\beta)}{Z(\beta^*)}.
+$$
+A new ratio is estimated at each step, and thrown away afterwards.
+
+**Estimate one over the constant: a single auxiliary variable (SAV)** [@moller2006efficient]. Fix a value $\hat\beta$. Draw a field $u$ at $\beta$. Then
+$$
+\frac{\gamma(u \mid \hat\beta)}{\gamma(u \mid \beta)} \quad\text{has mean}\quad \frac{Z(\hat\beta)}{Z(\beta)},
+$$
+which is $1/Z(\beta)$ up to a constant. This gives an unbiased estimate of the likelihood itself, and the estimate is kept with $\beta$.
+
+Both give the exact posterior, as long as the fields are drawn exactly. The difference is where you can use them. The first is a rule for one MCMC move. The second is a likelihood estimate, so it can be used wherever a likelihood can: in MCMC, importance sampling and SMC.
+
+## Estimating the ratio: `exchange` {#ising-run}
+
+```
+// ising.ilike
+data {
+  x = [1, 1, 0,
+       1, 1, 1,
+       0, 1, 1]
+  // the neighbours of each site, padded with 0, and how many it has
+  nb = [[2, 4, 0, 0], [1, 3, 5, 0], [2, 6, 0, 0],
+        [1, 5, 7, 0], [2, 4, 6, 8], [3, 5, 9, 0],
+        [4, 8, 0, 0], [5, 7, 9, 0], [6, 8, 0, 0]]
+  nn = [2, 3, 2, 3, 4, 3, 2, 3, 2]
+}
+
+model {
+  beta ~ unif(0, 1)
+  x ~ ising(beta, nb, nn)
+}
+
+algorithm mcmc {
+  move b = exchange(norm_rw(beta, 1), transform = auto)
+  termination = iterations(20000)
+}
+```
+
+In the file a site is 0 or 1, and the spin is $2x_i - 1$. The model says nothing about the constant: the move deals with it.
+
+```{r, eval=FALSE}
+recipe = compile("ising.ilike")
+MCMC(recipe, results_name = "ising", initial_values = list(list(beta = 0.3)), seed = 1)
+beta = subset(load_mcmc_output("ising"), Iteration > 1000)$Value
+c(mean(beta), sd(beta))
+```
+
+The exact standard deviation is 0.212. One small field says little about $\beta$.
+
+## Estimating one over the constant: `sav` {#ising-sav}
+
+Here the estimate belongs to the model, and the moves are ordinary ones. The same file serves for MCMC and for SMC:
+
+```
+// ising_sav.ilike
+data {
+  x = [1, 1, 0,
+       1, 1, 1,
+       0, 1, 1]
+  nb = [[2, 4, 0, 0], [1, 3, 5, 0], [2, 6, 0, 0],
+        [1, 5, 7, 0], [2, 4, 6, 8], [3, 5, 9, 0],
+        [4, 8, 0, 0], [5, 7, 9, 0], [6, 8, 0, 0]]
+  nn = [2, 3, 2, 3, 4, 3, 2, 3, 2]
+}
+
+model {
+  beta ~ unif(0, 1)
+  x ~ ising(beta, nb, nn, normaliser = sav(points = 5, at = 0.3, normalise = smc()))
+}
+
+algorithm mcmc {
+  move b = metropolis(norm_rw(beta, 1), transform = auto)
+  termination = iterations(20000)
+}
+
+algorithm smc {
+  move b = metropolis(norm_rw(beta, 1), transform = auto, smc_adapt = gaussian(2.38))
+  termination = iterations(1)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  resampling = ess(0.5)
+  particles = 1000
+}
+```
+
+`at` is $\hat\beta$. Put it near the middle of the posterior: the further $\beta$ is from it, the noisier the estimate. `normalise = smc()` estimates the remaining constant $Z(\hat\beta)$ once, before the run. The posterior does not need it, but the evidence does.
+
+```{r, eval=FALSE}
+recipe = compile("ising_sav.ilike")
+MCMC(recipe, algorithm = "mcmc", results_name = "ising_sav",
+     initial_values = list(list(beta = 0.3)), seed = 1)
+beta = subset(load_mcmc_output("ising_sav"), Iteration > 1000)$Value
+c(mean(beta), sd(beta))
+
+SMC(recipe, algorithm = "smc", results_name = "ising_smc", seed = 1)
+```
+
+`SMC` returns the log evidence. The exact value is $-6.160$, and five runs with different seeds gave between $-6.158$ and $-6.136$.
+
+An SMC sampler has to weight its particles, and for that it needs an estimate of the likelihood at each one. So for SMC use `sav`.
+
+## Less noisy estimates {#ising-less-noise}
+
+A noisy estimate means more rejections. Both methods can be improved in the same two ways, and the two can be combined.
+
+**Annealing.** When $\beta$ and $\beta^*$ (or $\hat\beta$) are far apart, a field drawn at one is unusual at the other. So move the field gradually between them, through intermediate values, and multiply the ratios along the way. This is annealed importance sampling, proposed for the exchange algorithm by @murray2006mcmc and just as valid for `sav`. Write `bridges = K` for $K$ intermediate values.
+
+**Several draws.** Average the estimates from $M$ fields: `points = M`.
+
+- For `sav` this is simple. An average of unbiased estimates of $1/Z(\beta)$ is an unbiased estimate of $1/Z(\beta)$, so nothing else changes.
+- For `exchange` it is not. Putting the average into the acceptance probability gives the *wrong* posterior, because the reverse step would use a different average. It needs an asymmetric rule [@andrieu2018utility; @andrieu2021mhaar]. With probability one half, draw $M$ fields at $\beta^*$ and accept with the average ratio. Otherwise, draw one field at $\beta^*$ and $M - 1$ at the current $\beta$, estimate the ratio of the *reverse* step, and accept with one over it. This is exact, and is what `points` does.
+
+**Both.** Average over $M$ annealed fields. The asymmetric rule covers this case too.
+
+**Both, with resampling.** The $M$ annealed fields could also be resampled along the way, which turns annealed importance sampling into an SMC sampler for the constant. For `sav` this is again simple, because SMC estimates of normalising constants are unbiased: add `resampling = ess(0.5)`. For `exchange` the draws are no longer independent, and the reverse step then needs a *conditional* SMC sampler. @andrieu2018utility give an exact method of this kind in an appendix. They prove it for models with latent variables, and say that it carries over to this case. ilike does not have it.
+
+| | `exchange(...)` | `sav(...)` |
+|---|---|---|
+| Annealing | `bridges = 5` | `bridges = 5` |
+| Several draws | `points = 5` | `points = 5` |
+| Both | `points = 5, bridges = 5` | `points = 5, bridges = 5` |
+| Both, with resampling | not available | `points = 5, bridges = 5, resampling = ess(0.5)` |
+
+For the field above, with the same proposal, the proportion of proposals accepted was:
+
+| | `exchange` | `sav`, `at = 0.3` |
+|---|---|---|
+| One draw | 0.65 | 0.53 |
+| `bridges = 5` | 0.70 | 0.65 |
+| `points = 5` | 0.69 | 0.63 |
+| Both | 0.71 | 0.70 |
+
+With one draw and `at = 0.9`, `sav` accepted only 0.19. The choice of $\hat\beta$ is the weak point of the method, and `exchange` has no such choice to make. This field is very small. For larger fields the estimates are noisier, and annealing matters much more.
+
+## Estimating the constant, and taking its reciprocal {#ising-reciprocal}
+
+An obvious alternative is to estimate $Z(\beta)$ itself, by SMC from a field of independent sites, and to divide by the estimate:
+
+```
+x ~ ising(beta, nb, nn, normaliser = estimate(smc(particles = 20, steps = 5)))
+```
+
+This needs no draws at $\beta$, which is its strength. But one over an unbiased estimate of $Z$ is *not* an unbiased estimate of $1/Z$, so the posterior is biased. With a very poor estimate, `smc(particles = 2, steps = 2)`, the posterior mean came out at 0.73, twice the exact value. With the line above it was 0.373.
+
+There are two remedies. Use more particles and steps, until the answer stops changing. Or correct the bias, with `debias`:
+
+```
+x ~ ising(beta, nb, nn, normaliser = estimate(smc(particles = 20, steps = 5),
+                                              debias = block_poisson()))
+```
+
+This makes the target exact again, by a random number of correction terms [@lyne2015russian; @yang2022correlated]. The price is more work, and estimates that can be negative: summaries must then take the signs into account, with `signed_mean()` (section \@ref(debias)).
+
+## Other methods {#ising-others}
+
+| Method | What it does | Section |
+|---|---|---|
+| `likelihood = abc(...)` or `sl(...)` | compares the field's sufficient statistic with simulated ones, and never uses the density. Approximate | \@ref(field-abc) |
+| `exchange(..., noisy = true)` | puts the plain average into the acceptance probability. Simpler, but approximate [@alquier2016noisy] | \@ref(exchange) |
+| `gradient = estimate(...)` | estimates the gradient of $\log Z(\beta)$. For gradient-based proposals inside `exchange`, or for unadjusted Langevin moves | \@ref(field-gradient) |
+| `sav(at = adaptive, path = nodes())` | in SMC, reuses the fields drawn at earlier steps | \@ref(sav-nodes) |
+
+## What can go wrong {#ising-trouble}
+
+*The field freezes.* When $\beta$ is large, nearly all the sites agree, and simulating a field exactly takes much longer. A prior that allows very large values of $\beta$ can make a run seem to hang. Give $\beta$ a prior with a sensible upper limit.
+
+*The draws are not exact.* For other fields, or when exact simulation is too slow, `simulate = sweeps(50)` runs a chain on the field instead. Every method on this page that draws fields at $\beta$ is then approximate. Check that doubling the number of sweeps does not change the answer.
+
+**Where next.** Unnormalised distributions of your own, and the full list of settings: section \@ref(unnormalised). `exchange`: section \@ref(exchange).
+
+# Many observations {#tutorial-big-data}
+
+*Can we use a small part of the data at each step?*
+
+## The idea {#big-data-idea}
+
+With a million observations, each evaluation of the likelihood is a million terms. The gradient can be *estimated* from a random subset of $m$ terms, scaled up. Two kinds of method use such estimates:
+
+- **Stochastic gradient Langevin dynamics** [@welling2011bayesian] follows the estimated gradient in small steps. It has no accept step, since that would need all the data, so it is *approximate*.
+- **Piecewise-deterministic moves** (PDMPs), such as the zig-zag [@bierkens2019zig] and the bouncy particle sampler [@bouchard2018bouncy], move along straight lines and use the gradient only to decide when to turn. They stay *exact* when the gradient is estimated, even from a single observation. This is their great strength.
+
+The first example is small enough to check: 1000 normal observations with an unknown mean.
+
+```
+// big_data.ilike
+constants {
+  int n = 1000
+  int m = 50
+  int n_iter = 20000
+}
+
+data {
+  y = r::simulate_y(n)
+}
+
+model {
+  theta ~ norm(0, 10)
+  for (i in 1:n) y[i] ~ norm(theta, 1)
+}
+
+r {
+simulate_y = function(n) { set.seed(1); rnorm(n, 0.3, 1) }
+}
+
+algorithm find {
+  move f = sgd(theta, rate = 0.0005, decay = 0.6, subsample = m)
+  termination = iterations(2000)
+}
+
+algorithm sgld {
+  move s = unadjusted(langevin(theta, [[0.001]], 0.1, subsample = m),
+                      adapt = [control_variate(centre = start), precondition(until = iterations(1000))])
+  termination = iterations(n_iter)
+}
+
+algorithm zigzag {
+  move z = zig_zag(theta, time = 0.1, t_max = 0.02, subsample = 1,
+                   adapt = control_variate(centre = start))
+  termination = iterations(n_iter)
+}
+
+algorithm mala {
+  move s = metropolis_hastings(langevin(theta, [[0.001]], 0.5), adapt = precondition(until = iterations(1000)))
+  termination = iterations(n_iter)
+}
+```
+
+## Stochastic gradient Langevin: two steps {#big-data-run}
+
+First climb to the mode, also with subsets. Then sample from there:
+
+```{r, eval=FALSE}
+recipe = compile("big_data.ilike")
+top = maximise(recipe, algorithm = "find", initial_values = list(list(theta = 5)))
+MCMC(recipe, algorithm = "sgld", results_name = "sgld", initial_values = top$average, seed = 1)
+MCMC(recipe, algorithm = "mala", results_name = "mala", initial_values = top$average, seed = 1)
+```
+
+Starting at the mode is not only to save time. `control_variate(centre = start)` computes the full gradient once, at the starting point, and then uses subsets only for the *difference* from it. Near the mode that difference is small, so the noise is small.
+
+## Checking the bias {#big-data-check}
+
+`mala` is exact, but uses all the data in each iteration. Compare the posterior standard deviations:
+
+```{r, eval=FALSE}
+spread = function(folder) sd(subset(load_mcmc_output(folder), Iteration > 1000)$Value)
+c(sgld = spread("sgld"), mala = spread("mala"))
+```
+
+The exact value is $1/\sqrt{1000.01} = 0.0316$. On a real problem, make this comparison on a part of the data small enough for the exact method.
+
+*Without control variates the posterior is too wide.* Remove `control_variate(centre = start)` and compare again. The noise in the gradient is added to the noise that the method needs, and the draws spread out too far. Nothing warns you: the trace looks healthy. A smaller step reduces the bias and slows the chain.
+
+## Staying exact: piecewise-deterministic moves {#big-data-pdmp}
+
+A zig-zag path moves in a straight line, at a constant speed. At random times, called *events*, it changes direction. Events happen at a rate that depends on the gradient along the path: none while the density is rising, and more and more often as it falls.
+
+Why can the gradient be estimated without spoiling the answer? Event times are found by **thinning**. Find a bound $\Lambda$ on the rate. Propose events at the rate $\Lambda$, and accept each one with probability $\lambda / \Lambda$, where $\lambda$ is the true rate at that point. Now compute the rate from an unbiased estimate of the gradient, made from one observation drawn afresh each time. The path turns somewhat more often than it would with the full gradient, but its distribution is still *exactly* the posterior, as long as the estimated rate never exceeds $\Lambda$ [@bierkens2019zig; @fearnhead2018piecewise]. There is no equally simple way to use such estimates in an accept step.
+
+The section `zigzag` of the file reads *one* observation at each proposed event:
+
+```{r, eval=FALSE}
+MCMC(recipe, algorithm = "zigzag", results_name = "zigzag", initial_values = top$average, seed = 1)
+spread("zigzag")
+bad = load_mcmc_diagnostics("zigzag")
+bad[bad$bound_violations > 0, ]
+```
+
+The standard deviation is right, with nothing to correct and no step size to make smaller. ilike warns that the rate passed its bound a few times. The diagnostics show that this was in the first iteration only, before the centre of the control variate was set. We discard that iteration, so it does no harm. Violations later in a run would matter: the path would no longer be exact.
+
+By default ilike finds the bound numerically (`bound = automatic`), which can miss a peak. For a guarantee, work out a bound and give it as a function.
+
+## A hundred thousand observations, or a million {#big-data-scaling}
+
+The file `lang_pdmp_subsample.ilike` in the package is a logistic regression with 100,000 observations and three coefficients. It has an exact bound, `rate_bound`. The idea is general. An observation's gradient changes slowly as $\beta$ moves away from the centre $\hat\beta$: for logistic regression, by at most $\frac14 |x_i^\top(\beta - \hat\beta)|\,|x_i|$. So with control variates, the rate is at most what the full gradient at the centre gives, plus something that grows in proportion to the distance from the centre. That is a straight line in time, which is easy to simulate from.
+
+We add an algorithm in a second file:
+
+```
+// long_path.ilike
+algorithm long {
+  move m = bps(b, time = 1, t_max = 0.005, refresh = 100, subsample = 1,
+               bound = user(cpp::rate_bound), adapt = control_variate(centre = start),
+               skeleton = true)
+  termination = iterations(100)
+}
+```
+
+```{r, eval=FALSE}
+regression = system.file("extdata", "lang_pdmp_subsample.ilike", package = "ilike")
+recipe = compile(c(regression, "long_path.ilike"))
+top = maximise(recipe, algorithm = "find", initial_values = list(list(b = c(0, 0, 0))))
+MCMC(recipe, algorithm = "long", results_name = "long", initial_values = top$average, seed = 1)
+path = load_mcmc_skeleton("long")
+skeleton_average(path, by = character(0))
+sum(load_mcmc_diagnostics("long")$bound_violations)
+```
+
+`maximise()` warns that it has no second derivatives for this model, so it gives no standard errors. Only the position of the mode is needed here.
+
+There are no violations, so the path is exact. Two settings deserve attention:
+
+- **A long `time` and few iterations.** ilike evaluates the whole likelihood once at the end of each iteration, to record it. With long paths this hardly matters.
+- **`skeleton = true`** keeps the corners of the path. `skeleton_average()` then averages over the *whole* path, not only its 100 end points.
+
+How does the cost grow with the number of observations $n$? The table compares this run with `nuts`, which reads all the data at every step (the section `full` of the same file). For other values of $n$, `time`, `t_max` and `1 / refresh` were changed in proportion to $1/\sqrt{n}$, as the width of the posterior changes.
+
+| Observations | Effective draws a second, `bps` | Effective draws a second, `nuts` |
+|---|---|---|
+| 10,000 | 3100 | 550 |
+| 100,000 | 1500 | 40 |
+| 1,000,000 | 450 | 3 |
+
+The rates are rough: single runs, on one computer with other work to do. The pattern is what matters.
+
+With `nuts`, ten times the data costs at least ten times the work. With `bps` it costs two or three times as much here, and most of that is the reading of all the data that remains: once to find the mode's gradient, and once in each iteration. The path itself used about 600 observations for each effective draw with $n = 10{,}000$, and about 1700 with $n = 1{,}000{,}000$. @bierkens2019zig call this *super-efficient* sampling: after a first pass through the data, the cost of an independent draw need not grow with $n$.
+
+## Which one? {#big-data-choice}
+
+| | Stochastic gradient Langevin | PDMPs with `subsample` | `nuts` or `mala` with all the data |
+|---|---|---|---|
+| Exact | no | yes, if the bound holds | yes |
+| Cost of a step grows with $n$ | no | no | yes |
+| You must supply | a small step size | a bound, for a guarantee | nothing |
+| Many parameters | yes | harder: bounds become loose | yes |
+
+PDMPs are the first thing to try when there are many more observations than parameters, the posterior has one mode, and a bound on each observation's gradient can be worked out. Langevin dynamics is easier to set up for large models, such as neural networks, where some bias is acceptable. If all the data can be read a few thousand times, use `nuts`.
+
+## What can go wrong {#big-data-trouble}
+
+*The centre is far from the posterior.* Both methods rely on control variates, and these work only near their centre. If the search for the mode has not finished, the Langevin draws are too spread out, and a PDMP proposes so many events that it seems to stand still. With several modes, no single centre will do.
+
+*The bound is wrong.* A PDMP whose rate passes its bound is no longer exact. ilike counts how often it happens and warns, but it can check only the points that it visits. Look at `bound_violations`, and test a bound of your own on a small part of the data, against `nuts`.
+
+*The path is too short.* The paths are exact, but successive ones are still correlated. If `time` is short compared with the width of the posterior, an iteration hardly moves.
+
+**Where next.** `zig_zag`, `bps`, `boomerang` and their bounds: section \@ref(pdmp). Averages along a path: section \@ref(skeletons). Gradients from part of the data: section \@ref(minibatches). A method that measures the noise as it goes: section \@ref(adaptive-langevin).
+
+# A gallery of case studies {#examples}
+
+These are longer, and assume that you know the basics. The files are among this book's examples, or come with the package.
+
+## Split–merge on two clusters {#two-clusters}
+
+Single-site Gibbs updates of the allocations of a mixture move one point at a time, and so can stay in a state that only a coordinated move of many points would leave [@jain2004split]. Here are $n = 200$ points in ten dimensions, in two clusters of 100 whose centres are 3 apart: $y_{id} \mid z_i, \mu \sim \mathcal{N}(\mu_{z_i d}, 1)$ with $\mu_{kd} \sim \mathcal{N}(0, 10^2)$ and a Dirichlet process prior with concentration 1 on the partition (section \@ref(integrate-conjugate)). The means, `mu[k, d]`, are integrated out in closed form, each dimension separately.
+
+```{r, echo=FALSE, comment=""}
+show_file("two_clusters.ilike")
+```
+
+Each algorithm is run from every point in one cluster. For example, for Gibbs:
+
+```{r, eval=FALSE}
+library(ilike)
+recipe = compile("two_clusters.ilike")
+MCMC(recipe, algorithm = "gibbs", results_name = "gibbs", initial_values = list(list(z = matrix(1, 200, 1))), seed = 1)
+```
+
+```{r, include=FALSE}
+tc = example_output("two_clusters.rds")
+tc$Sampler = factor(tc$Algorithm, levels = c("gibbs", "split_merge", "annealed"),
+                    labels = c("Gibbs (sweeps)", "split-merge", "annealed split-merge"))
+tc_first = function(a, s) { d = subset(tc, Algorithm == a & Seed == s & Start == "one"); f = which(d$Clusters >= 2)[1]; if (is.na(f)) paste("none in", nrow(d)) else as.character(f) }
+tc_seconds = function(a) 1000*mean(tapply(tc$Seconds[tc$Algorithm == a & tc$Start == "one"], tc$Seed[tc$Algorithm == a & tc$Start == "one"], mean))/300
+tc_truth = subset(tc, Algorithm == "gibbs" & Start == "truth")
+```
+
+Leaving the single cluster one point at a time means first making a cluster of one point, and that costs more than any single point gains: its own mean is drawn from the wide prior in each of the ten dimensions, and the prior on the partition makes a new cluster unlikely. The split as a whole gains a great deal. So `r nrow(subset(tc, Algorithm == "gibbs" & Start == "one"))` Gibbs sweeps (`r format(200*nrow(subset(tc, Algorithm == "gibbs" & Start == "one")), big.mark = ",", scientific = FALSE)` single-site updates) never leave the single cluster, while started from the true allocation Gibbs keeps two clusters (in `r sum(tc_truth$Clusters == 2)` of its `r nrow(tc_truth)` sweeps): two clusters is what the posterior favours. The split–merge move (section \@ref(conditional-smc)) proposes the split of a whole cluster at once. With the basic sequence of targets a split is still rare: the second anchor joins the first's cluster or starts a new one before any other point has entered, when the data of two points say little against the prior's preference for fewer clusters, so most particles take the merge before the points that would favour the split enter. The annealed sequence gives the anchors equal probabilities and brings in their own terms gradually as the other points enter, and splits at once, or within a few moves:
+
+```{r two-clusters-trace, fig.cap="The number of clusters at each iteration (seed 1), from every point in one cluster. An iteration of Gibbs is a sweep of 200 single-site updates; one of split-merge is one move.", fig.height=3}
+ggplot(subset(tc, Seed == 1 & Start == "one" & Iteration <= 300), aes(x = Iteration, y = Clusters)) +
+  geom_step() +
+  scale_y_continuous(breaks = 1:5) +
+  facet_wrap(~Sampler) +
+  xlab("iteration") + ylab("number of clusters")
+```
+
+Over five seeds, the first iteration with two clusters was:
+
+| seed | split-merge | annealed split-merge |
+|---|---|---|
+| 1 | `r tc_first("split_merge", 1)` | `r tc_first("annealed", 1)` |
+| 2 | `r tc_first("split_merge", 2)` | `r tc_first("annealed", 2)` |
+| 3 | `r tc_first("split_merge", 3)` | `r tc_first("annealed", 3)` |
+| 4 | `r tc_first("split_merge", 4)` | `r tc_first("annealed", 4)` |
+| 5 | `r tc_first("split_merge", 5)` | `r tc_first("annealed", 5)` |
+
+A move took about `r round(tc_seconds("split_merge"))` ms with the basic sequence and `r round(tc_seconds("annealed"))` ms with the annealed one, and a Gibbs sweep about `r round(tc$Seconds[tc$Algorithm == "gibbs" & tc$Start == "one"][1], 1)` ms (rough times, from one computer). In practice the moves are combined: `gibbs(z[i])` sweeps refine the allocation of single points, which split–merge does slowly, and split–merge moves whole clusters.
+
+## Generalised Bayes and predictively oriented posteriors {#gallery-generalised-bayes}
+
+Bayes' theorem assumes that the model is right. What if it is not? This case study fits one wrong model in three ways:
+
+- the **Bayes** posterior, $\pi(\mu) \prod_i p(y_i \mid \mu)$;
+- a **generalised** (or Gibbs) posterior, $\pi(\mu) \exp\{-w L(\mu)\}$, in which a loss $L$ takes the place of the log likelihood [@bissiri2016general];
+- a **predictively oriented** (PrO) posterior, which scores the predictions of the whole posterior rather than those of each value of $\mu$ [@mclatchie2025predictively].
+
+The model says that 40 observations come from $\mathcal{N}(\mu, 1)$. In fact 34 come from $\mathcal{N}(0, 1)$ and 6 from $\mathcal{N}(6, 1)$.
+
+**Bayes.**
+
+```
+// wrong_bayes.ilike
+data {
+  y = [-1.1, 2, 0.1, 0.3, 1.8, -0.4, -0.2, 4.3, 5.2, 0.9, -0.1, 5.1, 0.7, -2.5,
+       5.4, 2.1, 2, 5.4, 5.8, -0.6, 0, -2.3, 0.4, 0.5, 1.6, -0.1, -1, 0.3, 0,
+       -0.9, 0.4, 0.2, 1, 0.7, -1.2, 0.8, -0.3, 1, 1.6, 1.1]
+}
+
+constants {
+  int n = 40
+}
+
+model {
+  mu ~ norm(0, 5)
+  for (i in 1:n) y[i] ~ norm(mu, 1)
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 0.4))
+  termination = iterations(20000)
+}
+```
+
+**Generalised Bayes.** The loss is up to you. Here it is the energy score, which compares each observation with simulations from the model [@pacchiardi2024generalized]. It needs a simulator and no likelihood, and one extreme observation can pull on it only so hard. Losses can also be written directly, such as `loss(abs(y[i] - mu))` for a median (section \@ref(generalised-bayes)).
+
+```
+// wrong_generalised.ilike
+data {
+  y = [-1.1, 2, 0.1, 0.3, 1.8, -0.4, -0.2, 4.3, 5.2, 0.9, -0.1, 5.1, 0.7, -2.5,
+       5.4, 2.1, 2, 5.4, 5.8, -0.6, 0, -2.3, 0.4, 0.5, 1.6, -0.1, -1, 0.3, 0,
+       -0.9, 0.4, 0.2, 1, 0.7, -1.2, 0.8, -0.3, 1, 1.6, 1.1]
+}
+
+constants {
+  real w = 1
+}
+
+model {
+  mu ~ norm(0, 5)
+  factor score = sbi(energy_score(100), simulate = cpp::simulate_y, data = y, rate = w)
+}
+
+cpp {
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(1);
+  y(0) = rnorm(rng, parameters["mu"][0], 1.0);
+  return Data("y", y);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 0.4))
+  termination = iterations(20000)
+}
+```
+
+The *learning rate* $w$ sets how strongly the data count. A loss has no natural scale, so $w$ is a real choice, and it changes the width of the posterior. `calibrate_rate` offers several rules (section \@ref(choosing-rate)). `"information"` matches the width to how much the best value of $\mu$ would vary between data sets:
+
+```{r, eval=FALSE}
+y = c(-1.1, 2, 0.1, 0.3, 1.8, -0.4, -0.2, 4.3, 5.2, 0.9, -0.1, 5.1, 0.7, -2.5,
+      5.4, 2.1, 2, 5.4, 5.8, -0.6, 0, -2.3, 0.4, 0.5, 1.6, -0.1, -1, 0.3, 0,
+      -0.9, 0.4, 0.2, 1, 0.7, -1.2, 0.8, -0.3, 1, 1.6, 1.1)
+rate = calibrate_rate("wrong_generalised.ilike", "score", method = "information",
+                      data = list(y = y), step = 0.05)$rate
+rate
+```
+
+It gives about 0.53. Another rule, `"reference"`, which matches the scale of the Bayes posterior, gives about 2.4. The two disagree because the model is wrong. Say which rule you used.
+
+**A PrO posterior.** This keeps ten copies of $\mu$, and scores the *mixture* of the ten predictions. Add one line to the first model, and move the copies one at a time:
+
+```
+// wrong_pro.ilike
+data {
+  y = [-1.1, 2, 0.1, 0.3, 1.8, -0.4, -0.2, 4.3, 5.2, 0.9, -0.1, 5.1, 0.7, -2.5,
+       5.4, 2.1, 2, 5.4, 5.8, -0.6, 0, -2.3, 0.4, 0.5, 1.6, -0.1, -1, 0.3, 0,
+       -0.9, 0.4, 0.2, 1, 0.7, -1.2, 0.8, -0.3, 1, 1.6, 1.1]
+}
+
+constants {
+  int n = 40
+}
+
+model {
+  mu ~ norm(0, 5)
+  for (i in 1:n) y[i] ~ norm(mu, 1)
+  factor f = pro(y, copies = 10)
+}
+
+algorithm mcmc {
+  for (j in 1:10) move m = metropolis(norm_rw(mu[j], 1))
+  termination = iterations(20000)
+}
+```
+
+**Comparing them.** Pool the ten copies, and score each posterior's predictions on new data from the true distribution:
+
+```{r, eval=FALSE}
+fit = function(name, start, ...)
+{
+  recipe = compile(paste0(name, ".ilike"), ...)
+  MCMC(recipe, results_name = name, initial_values = list(list(mu = start)), seed = 1)
+  subset(load_mcmc_output(name), Iteration > 2000)$Value
+}
+draws = list(bayes = fit("wrong_bayes", 0),
+             generalised = fit("wrong_generalised", 0, constants = list(w = rate)),
+             pro = fit("wrong_pro", rep(0, 10)))
+set.seed(1)
+new = c(rnorm(1700, 0, 1), rnorm(300, 6, 1))
+log_score = function(mu) { mu = sample(mu, 2000); mean(sapply(new, function(z) log(mean(dnorm(z, mu, 1))))) }
+sapply(draws, function(mu) c(mean = mean(mu), sd = sd(mu), above_3 = mean(mu > 3), log_score = log_score(mu)))
+```
+
+| Posterior | Mean of $\mu$ | Standard deviation | Share above 3 | Mean log score of new data |
+|---|---|---|---|---|
+| Bayes | 0.99 | 0.16 | 0 | $-3.70$ |
+| generalised, energy score | 0.63 | 0.25 | 0 | $-3.64$ |
+| PrO | 1.05 | 1.92 | 0.16 | $-1.96$ |
+
+*Bayes* settles between the two groups, at the mean of the data, which describes neither. It is also sure of it. More data would make it surer still.
+
+*The generalised posterior* is pulled less by the small group and is less sure of itself. But it too settles on a single value as data accumulate. It is the right tool when you want a value of $\mu$ that means something in spite of a few odd observations. It cannot make a single normal predict two groups, and its log score is hardly better.
+
+*The PrO posterior* does not settle. It puts about 16% of its copies near the second group, close to the true 15%, because that predicts best. The best possible log score here is about $-1.88$. It is the right tool when you care about predictions and suspect the model. It is the wrong one if you want to know "the" value of $\mu$: its spread measures how the model fails, not how uncertain you are.
+
+If the model were right, the Bayes and PrO posteriors would make similar predictions. So a PrO posterior that is much wider than the Bayes posterior is itself a warning about the model.
+
+**Where next.** Losses: section \@ref(generalised-bayes). Scoring rules for simulators: section \@ref(scoring-rules). `pro`: section \@ref(pro-posteriors). Learning rates: section \@ref(choosing-rate).
+
+## The galaxy data again, by SMC over models {#gallery-galaxy}
+
+Section \@ref(tutorial-rj) asked how many normal components a mixture for the velocities of 82 galaxies needs, and answered by reversible jump. SMC can answer it too. The file `tsmc_galaxy.ilike` in the package fits the mixtures with $k = 1, \ldots, 6$ components, each with its own weight, mean and precision, *in one run*.
+
+The run moves from one model to the next. At each step it splits a component of each particle's mixture into two [@richardson1997bayesian], weights the particles for the larger model, and moves them by MCMC [@everitt2016sequential]. The weights give the evidence of each model:
+
+```{r, eval=FALSE}
+recipe = compile(system.file("extdata", "tsmc_galaxy.ilike", package = "ilike"))
+result = SMC(recipe, results_name = "galaxy", seed = 1)
+attr(result, "models")
+```
+
+For reference, separate runs of annealed SMC at each $k$ gave these log evidences:
+
+| $k$ | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Log evidence | $-246.80$ | $-233.54$ | $-228.03$ | $-228.50$ | $-229.32$ | $-230.28$ |
+
+One or two components are ruled out. Three to six are not very different, and their order depends on the priors, as section \@ref(evidence-meaning) warned.
+
+Two choices in the file are worth copying. The weights are written as $g_j / \sum_i g_i$ with independent $g_j \sim \mathrm{Gamma}(1, 1)$. This is the same as a uniform prior on the weights, and lets a component be added without touching the others. And the sequence uses `routes = marginal`: a mixture with $k + 1$ components could have come from splitting any of several components, and the weight sums over all of them. It takes longer and gives much steadier estimates. Section \@ref(tsmc) has the details.
+
+## A neuron's spectrum {#gallery-whittle}
+
+The FitzHugh-Nagumo model describes the voltage of a neuron by two differential equations, driven here by noise. Close to its resting state it behaves almost linearly, and the spectrum of the voltage then has a formula. The Whittle likelihood compares this formula with the spectrum of the data, which avoids filtering altogether: the cost of an evaluation hardly depends on the hidden states.
+
+The file `lang_whittle_fitzhugh_nagumo.ilike` in the package fits 1000 simulated voltages. It is a good example of three practical matters:
+
+- *Choosing the parameters.* The input current is replaced by the voltage at rest, which the data show directly. The current is then computed from it. The posterior is much easier to explore.
+- *What the data cannot say.* The spectrum depends on three of the parameters only through two numbers. One of them must be fixed, or the posterior is a ridge that no algorithm can explore well.
+- *Checking the approximation.* `whittle_diagnostic()` measures the error of the Whittle likelihood at a parameter value.
+
+The linear approximation holds only while the noise is small. With larger noise, use a filter on the full equations (section \@ref(sde)).
+
+## Short parallel chains without burn-in bias {#gallery-unbiased}
+
+An MCMC estimate is biased by its starting point, and the bias goes away only as the chain gets longer. So many short chains are not a substitute for a long one. **Unbiased MCMC** [@jacob2020unbiased] changes this. It runs chains in *pairs*, made so that after a random time the two chains meet and stay together. The differences between them before they meet correct the bias exactly. Each pair gives an unbiased estimate, and you can average as many pairs as you have processors.
+
+The file `lang_unbiased_mcmc.ilike` in the package has the posterior of a normal mean, $\mathcal{N}(0.880, 0.442)$:
+
+```
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.5))
+  estimator = unbiased(burn_in = 50, length = 500, lag = 50)
+  pairs = 100
+}
+```
+
+```{r, eval=FALSE}
+recipe = compile(system.file("extdata", "lang_unbiased_mcmc.ilike", package = "ilike"))
+unbiased_MCMC(recipe, algorithm = "unbiased", results_name = "u", seed = 1)
+output = load_unbiased_mcmc_output("u")
+unbiased_estimate(output, "mu")
+meeting_times(output)
+coupling_bounds("u")
+```
+
+The estimate comes with a standard error that needs no thought about autocorrelation, since the pairs are independent. The meeting times say how quickly the chain forgets its start, and `coupling_bounds()` turns them into a bound on the distance from the posterior at each iteration. This is useful for deciding on a burn-in even if you then run ordinary MCMC. Section \@ref(inference-unbiased-mcmc) says how to choose `burn_in`, `length` and `lag`.

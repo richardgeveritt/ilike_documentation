@@ -1,0 +1,1086 @@
+# Results {#output}
+
+Every algorithm function returns something short, such as the log evidence, and writes the draws to a folder. This chapter describes how to load that folder into R, what its columns mean, how to plot and check the draws, and the functions that compute something more from them. Anyone who has run an algorithm needs the first four sections; the rest is for looking things up.
+
+**You ran this. Load it with this. Plot it with this.** The folder is the `results_name` that you gave, here `"run"`. Without a `results_name`, most functions write nothing.
+
+| You ran | Load it with | Plot it with |
+|---|---|---|
+| `MCMC` | `load_mcmc_output("run")` | ggsmc with `mcmc = TRUE`, or ggmcmc |
+| `IS`, `SMC`, `SMC_with_MCMC`, `SMC_marginal`, `continue_SMC` | `load_smc_output("run")` | ggsmc |
+| `PF` | `load_smc_output("run")` | ggsmc: `plot_genealogy` |
+| `EnKF`, `IENKI` | `load_enk_output("run")` | ggsmc |
+| `KF` | `load_kf_output("run")` | your own plot of the means and standard deviations |
+| `MFDS` | `load_enk_output("run")` | ggsmc |
+| `MFDS(..., correct = TRUE)` | `load_smc_output("run/corrected")` for the corrected draws | ggsmc |
+| `MFDS` on a hierarchical model | `load_mcmc_output("run")` | as for `MCMC` |
+| `Laplace` | `load_smc_output("run")` | ggsmc |
+| `unbiased_MCMC` | `load_unbiased_mcmc_output("run")` | a histogram of the pairs' estimates or meeting times |
+| `maximise`, `find_root` | the path is in the value returned, as `path` | `path` against `Iteration` |
+| `INLA`, `path_sampling`, `bridge_sampling` | everything is in the value returned | |
+| any of these with an algorithm inside a factor, such as `pf(inner)` | `load_smc_output("run", nesting_level = 1, factor = k)` (section \@ref(nested-output)) | ggsmc |
+
+**The functions of this chapter.**
+
+| Function | One line |
+|---|---|
+| `load_mcmc_output` | the draws of MCMC chains (section \@ref(mcmc-output)) |
+| `load_smc_output` | the weighted points of IS, SMC and particle filters, and of inner algorithms (section \@ref(is-smc-output)) |
+| `load_enk_output` | the ensembles of ensemble Kalman methods (section \@ref(enk-output)) |
+| `load_kf_output` | the means and standard deviations of a Kalman filter (section \@ref(kf-output)) |
+| `load_unbiased_mcmc_output`, `meeting_times` | the weighted states of coupled chains, and when they met (section \@ref(unbiased-output)) |
+| `ilike_pivot_wider`, `ilike_pivot_longer` | one row for each point, or one for each number (section \@ref(pivot-wider)) |
+| `load_mcmc_diagnostics`, `load_smc_diagnostics` | what the moves record about themselves (section \@ref(diagnostics)) |
+| `load_mcmc_adaptation`, `load_smc_tuning` | the tuned settings of the moves (sections \@ref(adaptation-output) and \@ref(smc-tuning-output)) |
+| `load_smc_inner_particles` | the sizes of the filters in SMC$^2$ (section \@ref(inner-particles)) |
+| `load_mcmc_skeleton`, `load_smc_skeleton`, `skeleton_average` | the paths of `zig_zag` and `bps`, and averages along them (section \@ref(skeletons)) |
+| `signed_mean` | averages when a likelihood estimate can be negative (section \@ref(signed-mean)) |
+| `zero_variance` | more precise posterior means, from gradients (section \@ref(zero-variance)) |
+| `reweight` | reuse a sample for a nearby posterior (section \@ref(reweight)) |
+| `leave_out` | how well a model predicts data it has not seen (section \@ref(leave-out)) |
+| `nested_sampling_weights` | the posterior sample of nested sampling (section \@ref(nested-sampling-weights)) |
+| `smc_draws`, `simulate_forecast`, `thompson_sampling` | draws with equal weights, forecasts, and choosing actions (section \@ref(posterior-draws)) |
+| `write_model`, `write_algorithm` | the model, or the run, as mathematics (sections \@ref(write-model) and \@ref(write-algorithm)) |
+
+Functions that turn a run into something for the *next* run, such as `fit_proposal`, are in chapter \@ref(tuning).
+
+## The two formats {#output-formats}
+
+The loading functions give a data frame in one of two formats.
+
+| Format | One row for each | The values are in | Get it with |
+|---|---|---|---|
+| long | number: each element of each variable at each point | the columns `ParameterName`, `Dimension`, `Value` | the default |
+| wide | point: an iteration, or a particle | one column for each element, named `theta_1`, `theta_2` | `wide = TRUE` |
+
+The long format is what ggsmc and the functions of this chapter take. The wide format loads much faster when the output is large, and is easier to compute with: `colMeans`, `cor` and `pairs` work on its columns.
+
+The elements of a matrix are numbered column by column, as R stores a matrix, so `matrix(values, nrow)` rebuilds it. A variable with one element is `theta_1` in the wide format.
+
+Two things are done for you when loading:
+
+- In a model with a varying number of parameters (section \@ref(reversible-jump)), entries that are not in the model at a point are `NA`.
+- In a model with `reparameterise` (section \@ref(active-subspaces)), the original variable is computed from the new ones and added.
+
+## MCMC output {#mcmc-output}
+
+```r
+MCMC("line.ilike", results_name = "line", number_of_chains = 4, seed = 1)
+draws = load_mcmc_output("line")
+aggregate(Value ~ ParameterName + Dimension, draws, mean)
+```
+
+### `load_mcmc_output`: the draws of MCMC chains {#load-mcmc-output}
+
+**Kind.** An R function.
+
+**Syntax.** `load_mcmc_output(results_directory, ggmcmc = NULL, ilike.output = NULL, wide = FALSE)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `ggmcmc` | `TRUE` or `FALSE` | `FALSE`; `TRUE` if `ilike.output = FALSE` | give the format that the package ggmcmc needs |
+| `ilike.output` | `TRUE` or `FALSE` | the opposite of `ggmcmc` | give the format that ggsmc and ilike.output need |
+| `wide` | `TRUE` or `FALSE` | `FALSE` | one row for each iteration |
+
+**Output.** A data frame. Its attributes `burn_in` and `thin` hold the run's settings. The columns are:
+
+| Column | Meaning |
+|---|---|
+| `ExternalIndex` | always 1 here; used for inner algorithms (section \@ref(nested-output)) |
+| `Time` | the time that the run took, in seconds |
+| `Iteration` | the stored iteration, counted 1, 2, ... in each chain |
+| `Chain` | the number of the chain |
+| `Sign` | only if a likelihood estimate can be negative: the sign of the estimate at this point (section \@ref(signed-mean)) |
+| `ParameterName`, `Dimension`, `Value` | the variable, its element, and the value |
+
+With `ggmcmc = TRUE`, the last three are replaced by `Parameter` (such as `theta_1`) and `value`.
+
+**Refuses.** `ggmcmc` and `ilike.output` both `TRUE`; `wide = TRUE` with `ggmcmc = TRUE`. For `MFDS` on a hierarchical model, the ggmcmc format.
+
+**Advice.** `Iteration` counts *stored* iterations. With `burn_in = B` and `thin = m` in the run, stored iteration $i$ is iteration $B + mi$ of the chain. Chains stopped by `termination = converged(...)` may have different lengths.
+
+### Burn-in {#burn-in}
+
+The first iterations of a chain depend on where it started, so they are usually left out. By default ilike stores every iteration and leaves the choice to you. There are three ways to do it:
+
+| When you know the number | Do this |
+|---|---|
+| after looking at the run | `subset(draws, Iteration > 1000)` |
+| before the run | `MCMC(..., burn_in = 1000)`, or `burn_in = 1000` in the algorithm section: these iterations are run but not stored |
+| in the functions below that read a chain | their argument `burn_in`, which counts stored iterations |
+
+Do not leave out the same iterations twice. If the moves adapt, leave out at least the iterations before the adaptation stops (section \@ref(adaptation-until)).
+
+### Do the chains agree? R-hat {#check-chains}
+
+Run several chains from different places, and compare them. `MCMC(..., check_chains = TRUE)`, or `check_chains = true` in the algorithm section, does this when the run ends:
+
+```r
+rhat = MCMC("line.ilike", results_name = "line", number_of_chains = 4, check_chains = TRUE, seed = 1)
+rhat      # one number for each element of each parameter
+```
+
+For each element it computes **R-hat**, which compares the spread between the chains with the spread within them. It is near 1 when they agree. A value above 1.05 gives a warning: the chains have not settled to the same distribution, so run them for longer or use moves that mix better.
+
+The version used is rank-normalised and split: the values are replaced by their ranks, and each chain is cut in two. It also compares the chains' spreads, not only their centres. Only the second half of each chain is used, so a warm-up in the first half does no harm. With one chain, its two parts are compared, which shows only whether it is still drifting.
+
+`check_chains` needs a `results_name` and at least 40 stored iterations in each chain. R-hat cannot show a mode that every chain has missed, so start the chains far apart.
+
+## IS and SMC output {#is-smc-output}
+
+```r
+SMC("schools.ilike", results_name = "schools", number_of_particles = 1000, seed = 1)
+points = load_smc_output("schools")
+last = subset(points, Target == max(Target))            # the posterior
+mu = subset(last, ParameterName == "mu")
+sum(exp(mu$LogWeight) * mu$Value)                       # its posterior mean
+```
+
+An SMC run has a sequence of targets, and its results hold the particles of each one. **Only the last target is the posterior.** Always choose a target, and always use the weights.
+
+### `load_smc_output`: weighted points {#load-smc-output}
+
+**Kind.** An R function, for the results of `IS`, `SMC`, `SMC_with_MCMC`, `SMC_marginal`, `continue_SMC`, `PF` and `Laplace`, and for algorithms inside another.
+
+**Syntax.** `load_smc_output(results_directory)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `wide` | `TRUE` or `FALSE` | `FALSE` | one row for each point |
+| `which.targets` | whole numbers | all | load only these targets, numbered as in the column `Target` |
+| `nesting_level` | 0 or 1 | 0 | 1 loads the output of an algorithm inside a factor (section \@ref(nested-output)) |
+| `factor` | whole number | 1 | with `nesting_level = 1`: which factor, by its position in the model |
+| `as.mcmc` | `TRUE` or `FALSE` | `FALSE` | the results are those of `MCMC`: columns `Chain` and `Iteration` in place of targets and weights. Needed with `nesting_level = 1` for an algorithm inside `MCMC` |
+| `as.enk` | `TRUE` or `FALSE` | `FALSE` | the results are an ensemble's; `load_enk_output` sets it. Not needed with `nesting_level = 1`, where it is found from the files |
+| `ggsmc` | `TRUE` or `FALSE` | `TRUE` | give the format that ggsmc needs. With `nesting_level = 0`, `as.mcmc = TRUE` needs `FALSE` here |
+| `ilike.output` | `TRUE` or `FALSE` | `TRUE` | give the format that ilike.output needs |
+| `ggmcmc` | `TRUE` or `FALSE` | `FALSE` | give the format that ggmcmc needs: with `as.mcmc = TRUE`, `ggsmc = FALSE` and `ilike.output = FALSE` |
+| `directory_prefix` | text | `"ilike"` | the first part of the name of the folder inside `results_directory`: `"ilike"` reads `ilike_smc` |
+| `external_log_weights` | numbers | 0 | the log weights of the outer points, when you read an inner algorithm's folder yourself. With `nesting_level = 1` they are found for you |
+| `external_target_parameters` | text | `""` | the text for the column `ExternalTargetParameters` when the outer algorithm has no targets of its own (`MCMC`) |
+
+With `ggsmc`, `ilike.output` and `ggmcmc` all `FALSE`, the result is in the wide format.
+
+**Output.** A data frame with these columns. The rows are in order of target, then particle.
+
+| Column | Meaning |
+|---|---|
+| `ExternalIndex` | the outer point that an inner run belongs to; 1 otherwise |
+| `Target` | the number of the target, from 1. In a filter this is the time step. For `IS` it is 1 |
+| `Sign` | only if a likelihood estimate can be negative: its sign (section \@ref(signed-mean)) |
+| `Time` | the time taken up to this target, in seconds |
+| `NormalisingConstant` | the estimate of the *logarithm* of the target's normalising constant. At the last target this is the log evidence |
+| `ISESS` | the effective sample size of the weights at this target |
+| `ParetoK` | the Pareto $\hat k$ of the weights (below) |
+| `TargetParameters` | what defines the target, as text, such as the power of the likelihood |
+| `SubspaceK_s`, `SubspaceESS_s` | only with `subspace s = ...` in the algorithm: the number of active directions at this target, and the median effective sample size, as a fraction, behind the choice (`NA` unless `k = ess(...)`; section \@ref(smc-subspace)) |
+| `Iteration` | 1: each particle is stored as its moves left it |
+| `Particle` | the number of the particle |
+| `AncestorIndex` | the particle of the previous target that this one came from |
+| `LogWeight` | the log of the particle's weight. The weights of the particles of one target sum to 1 |
+| `FilteringLogWeight` | only for a particle filter with a look-ahead: the log weights for the filtering distribution. Use these, not `LogWeight`, for the state at a time before the last |
+| `ParameterName`, `Dimension`, `Value` | the variable, its element, and the value |
+
+**Refuses.** Targets that are not in the results. `ggmcmc = TRUE` without the three settings beside it. `as.mcmc` with `as.enk`. `nesting_level = 2`.
+
+**Advice.** *Weights and the long format.* A weight belongs to a particle, and the long format repeats it on each of the particle's rows. So choose one element before summing weights, as in the example.
+
+*Waste-free SMC.* With `waste_free_chains`, every state of a chain is a particle of its own, with its own weight.
+
+*Is the sample good?* Look at two columns at each target. An `ISESS` that is a small part of the number of particles means that few of them carry the weight. A `ParetoK` above 0.7 means that the weights have such a heavy tail that the estimates cannot be trusted, even if `ISESS` looks adequate; below 0.5 they are well behaved [@vehtari2024pareto]. $\hat k$ is the shape of a generalised Pareto distribution fitted to the largest weights. It is `-Inf` when the largest weights are all equal. With `smoothing = pareto` (section \@ref(pareto-smoothing)) it is that of the weights before smoothing.
+
+*A missing target.* With `write_to_file_at_each_iteration = FALSE`, only the last targets are written, as many as `smc_iterations_to_store` says (2 by default).
+
+**See also.** `smc_draws`, for draws with equal weights.
+
+## Kalman filter output {#kf-output}
+
+### `load_kf_output`: the filter's Gaussians {#load-kf-output}
+
+**Kind.** An R function, for the results of `KF`.
+
+**Syntax.** `load_kf_output(results_directory)`
+
+**Output.** A data frame with a row for each element of the state at each time:
+
+- `Target`, the number of the time, and `TargetParameters`, the values of the time variables there;
+- `ParameterName` and `Dimension`, the element of the state;
+- `Mean` and `SD`, of the filtering distribution, which is Gaussian;
+- `PredictedMean` and `PredictedSD`, given the data before this time only;
+- `NormalisingConstant`, the log marginal likelihood of the data up to this time.
+
+The attribute `covariances` is a list with the filtering covariance matrix of the whole state at each time.
+
+## Ensemble Kalman output {#enk-output}
+
+### `load_enk_output`: ensembles {#load-enk-output}
+
+**Kind.** An R function, for the results of `EnKF`, `IENKI` and `MFDS`.
+
+**Syntax.** `load_enk_output(results_directory)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `wide` | `TRUE` or `FALSE` | `FALSE` | one row for each member |
+| `nesting_level`, `factor` | whole number | 0, 1 | as for `load_smc_output` |
+| `external_log_weights`, `external_target_parameters` | | 0, `""` | as for `load_smc_output` |
+| `ggsmc` | `TRUE` or `FALSE` | `TRUE` | kept to match `load_smc_output`; it changes nothing here |
+
+**Output.** The columns of `load_smc_output`, with these differences. Each member of the ensemble is called a particle.
+
+| Column | In ensemble output |
+|---|---|
+| `ExternalIndex`, `Time`, `TargetParameters`, `Iteration`, `Particle`, `ParameterName`, `Dimension`, `Value` | as for SMC |
+| `Target` | the time step of a filter, or the step of an inversion |
+| `NormalisingConstant` | the log of the estimated normalising constant. For `MFDS` it is not an estimate of the evidence |
+| `ISESS` | the effective sample size of the step, as in @iglesias2018bayesian |
+| `LogWeight`, `AncestorIndex`, `ParetoK` | not there: every member counts equally, and none is resampled |
+
+**Example.**
+
+```r
+EnKF("tracking.ilike", results_name = "enkf", number_of_ensemble_members = 200, seed = 1)
+members = load_enk_output("enkf", wide = TRUE)
+aggregate(x_1 ~ Target, members, mean)     # the mean of the state at each time
+```
+
+**Advice.** `EnKF(..., smoother = TRUE)` returns the smoothed members as the attribute `smoothed` of its value; they are not in the folder.
+
+## Unbiased MCMC output {#unbiased-output}
+
+`unbiased_MCMC` (section \@ref(inference-unbiased-mcmc)) runs pairs of chains, called $X$ and $Y$. Its results are weighted states, and some weights are negative.
+
+### `load_unbiased_mcmc_output`: the weighted states of the pairs {#load-unbiased-mcmc-output}
+
+**Kind.** An R function.
+
+**Syntax.** `load_unbiased_mcmc_output(results_directory, nonzero = TRUE, capped = "refuse")`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `nonzero` | `TRUE` or `FALSE` | `TRUE` | leave out the states whose weight is 0, such as those of the burn-in. `coupling_bounds` needs `FALSE` for its Wasserstein bounds |
+| `capped` | `"refuse"` or `"truncate"` | `"refuse"` | what to do if some pairs had not met by the `cap` of the run: stop, or treat them as met there, with a warning that the estimate is then biased |
+
+**Output.** A data frame:
+
+| Column | Meaning |
+|---|---|
+| `Pair` | the number of the pair |
+| `Chain` | `"X"` or `"Y"` |
+| `Time` | the iteration of the chain, from 0, its starting state |
+| `Weight` | the state's weight. The weights of a pair sum to 1, and those that correct the bias may be negative |
+| `ParameterName`, `Dimension`, `Value` | as for MCMC |
+
+The attributes are `burn_in`, `length`, `lag`, `cap`, `meeting_times` (`NA` for a pair stopped at the cap), `truncated` (whether such pairs were used) and `nonzero`. After a run with a budget, only the pairs that count are loaded, and there are also `worker`, `cost`, `workers` and `budget`.
+
+**Example.**
+
+```r
+unbiased_MCMC("model.ilike", results_name = "pairs", pairs = 100, burn_in = 50, length = 500, lag = 50, seed = 1)
+states = load_unbiased_mcmc_output("pairs")
+unbiased_estimate(states, "mu")
+```
+
+**Advice.** For one pair, the sum of `Weight` times $h(\text{Value})$ is an unbiased estimate of the posterior mean of $h$. `unbiased_estimate` makes these sums, their mean and its standard error (section \@ref(inference-unbiased-mcmc)), so you rarely need the weights yourself. Never treat the rows as ordinary draws.
+
+### `meeting_times`: when the pairs met {#meeting-times}
+
+**Kind.** An R function.
+
+**Syntax.** `meeting_times(output)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | text or data frame | required | the folder of the results, or the output of `load_unbiased_mcmc_output` |
+
+**Output.** A data frame with one row for each pair: `Pair`, `MeetingTime` (`NA` if stopped at the cap), `Met`, and `Cost`, the number of steps of one chain that the pair needed, where a step of both chains together counts as two. The attributes are `burn_in`, `length`, `lag` and `cap`. After a run with a budget there is also `Worker`, and, when you give the folder, `Round` and `Kept`.
+
+**Example.** `hist(meeting_times("pairs")$MeetingTime)`
+
+**Advice.** Use the meeting times to choose `burn_in` and `length`: a burn-in that is a large quantile of `MeetingTime` minus the lag is a good start.
+
+## Algorithms inside other algorithms {#nested-output}
+
+A factor may be estimated by an algorithm of its own: a particle filter (`pf`), an ensemble Kalman filter (`enkf`), or importance sampling or SMC (`integrate`). Each outer point, such as an iteration of the chain, then has an inner run, and `load_smc_output` can load these runs.
+
+```r
+MCMC("pmmh.ilike", results_name = "pmmh", initial_values = list(list(a = 0.5)), seed = 1)
+states = load_smc_output("pmmh", nesting_level = 1, factor = 2, as.mcmc = TRUE)
+```
+
+**The arguments.**
+
+| Argument | Give it |
+|---|---|
+| `nesting_level = 1` | always |
+| `factor = k` | the position of the factor among the factors of the model, from 1, in the order they are written. A model with one prior and one `pf(...)` has the filter as factor 2 |
+| `as.mcmc = TRUE` | when the outer algorithm was `MCMC`. The inner particles still have weights |
+| `wide`, `which.targets` | as you like; they apply to the inner run |
+
+The kind of the inner algorithm is found from the files, so the same call works for all of them.
+
+**What must be stored.** The outer run needs a `results_name` and `write_factor_output = TRUE`, which is the default except in `unbiased_MCMC`. How much of each inner run is kept is set where the factor is written:
+
+| Factor | Option | Stored by default |
+|---|---|---|
+| `pf(inner, ...)` | `iterations_to_store = n`: the last `n` times | 1: the final particles |
+| `kf(inner)`, `enkf(inner, ...)` | `iterations_to_store = n` | 0: nothing in `MCMC` and `IS`. In SMC$^2$, the filter at each target |
+| `integrate u with is(...)` or `smc(...)` | `keep = true` | give `keep = true`; with `smc` it then stores every inner target |
+
+**More columns.** The rows are the points of the inner runs, with the columns of `load_smc_output`. These columns say where a row belongs:
+
+| Column | Meaning |
+|---|---|
+| `ExternalIndex` | the outer point: the row of `load_mcmc_output(..., wide = TRUE)`, or of one target of `load_smc_output(..., wide = TRUE)` |
+| `ExternalTarget` | the target of the outer algorithm |
+| `ExternalTargetParameters` | what defines that target |
+| `ExternalIteration`, `ExternalParticle` | the outer point's `Iteration` and `Particle`, when the outer algorithm is IS or SMC |
+| `Target` | the target, or the time, of the inner run |
+| `LogWeight` | the log weight of the outer point plus that of the inner point within its run |
+
+So the rows are a weighted sample from the joint posterior of the parameters and the latent variables. Under IS and SMC the weights of one outer target and one inner target sum to 1. Under MCMC each outer iteration has weight 1, so divide by their number:
+
+```r
+x = subset(states, ParameterName == "x" & Dimension == 1 & Target == max(Target))
+sum(exp(x$LogWeight) * x$Value) / length(unique(x$ExternalIndex))      # the mean of the final state
+```
+
+**A Kalman filter inside.** `kf(inner)` has no particles. Each outer point has one row for each element, whose value is the *mean* of the state, and extra columns with its covariance. In the wide format these are `Covariance_x_1_x_1`, `Covariance_x_1_x_2` and so on; in the long format each element's row has its row of the matrix, in `Covariance_x_1`, `Covariance_x_2` and so on. These rows are not draws. The variance of the state in the joint posterior is the weighted mean of the covariances plus the weighted variance of the means.
+
+**An ensemble inside.** The members count equally within a run, and `ISESS` and `ParetoK` are `NA`.
+
+**Inner runs of different lengths.** An inner SMC that chooses its own targets may take a different number at each outer point. `Target` counts each run's own, so a run's final sample is at the largest `Target` *of its* `ExternalIndex`, not at the largest of all.
+
+**Refuses.** `nesting_level = 2`: an algorithm inside an algorithm inside an algorithm. A factor with no stored runs ("No nested output for factor ..."): check its number and the table above. A run made with `write_factor_output = FALSE`.
+
+**Advice.** Inner runs can fill a disk: a chain of 10,000 iterations with 500 particles each stores five million states. If you want only one path or one draw for each iteration, use `sample_path` (section \@ref(sample-path)), which puts it in the chain. If you do not want the inner runs at all, set `write_factor_output = FALSE`.
+
+## Changing the format {#pivot-wider}
+
+### `ilike_pivot_wider` and `ilike_pivot_longer` {#ilike-pivot}
+
+Change output that is already loaded from one format to the other.
+
+**Kind.** R functions.
+
+**Syntax.** `ilike_pivot_wider(output, variables = NULL)` and `ilike_pivot_longer(output)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | data frame | required | the output of a loading function: long for `wider`, wide for `longer` |
+| `variables` | names | all | `ilike_pivot_wider` only: the variables to keep |
+
+**Refuses.** `ilike_pivot_longer` stops at a column that is neither one of the standard index columns nor named like `theta_1`. That includes the covariance columns of a Kalman filter: load those results in the long format instead.
+
+**Example.**
+
+```r
+draws = load_mcmc_output("line")
+wide = ilike_pivot_wider(draws, variables = "beta")
+pairs(wide[c("beta_1", "beta_2")])
+```
+
+**Advice.** If you want the wide format from the start, load with `wide = TRUE`, which is much faster.
+
+## Plotting {#plotting}
+
+### With ggsmc {#plotting-ggsmc}
+
+[ggsmc](https://cran.r-project.org/package=ggsmc) [@ggsmc] takes the long format, uses the weights, and returns ggplot2 figures.
+
+| Function | It draws |
+|---|---|
+| `plot_histogram`, `plot_density` | the distribution of one element |
+| `plot_scatter` | two elements against each other |
+| `plot_time_series` | the value against `Dimension`, for a variable whose elements are a series in time |
+| `plot_genealogy` | the particles of each target, joined to their ancestors |
+| `animate_histogram`, `animate_density`, `animate_scatter`, `animate_time_series`, `animate_reveal_time_series` | the same, as an animation |
+
+```r
+library(ggsmc)
+draws = load_mcmc_output("line")
+plot_histogram(draws, parameter = "beta", dimension = 1, mcmc = TRUE)
+plot_scatter(draws, x_parameter = "beta", x_dimension = 1, y_parameter = "beta", y_dimension = 2, mcmc = TRUE)
+
+points = load_smc_output("schools")
+plot_density(points, parameter = "mu", target = max(points$Target))
+plot_genealogy(points, parameter = "mu", dimension = 1)
+```
+
+- **For MCMC, give `mcmc = TRUE`.** Without it, ggsmc expects targets and particles, and is likely to stop with an error.
+- **For SMC, give `target`.** Without it, `plot_histogram`, `plot_density` and `plot_scatter` put the points of every target in one picture, with the starting points as well.
+- `plot_time_series` makes sense only if the elements are in time order. For the state of a filter, whose times are the *targets*, use `plot_genealogy`.
+
+To try these without running anything, use the MCMC output that comes with ilike: `data(toy_model_rwm_ilike)`, and `data(toy_model_rwm_ggmcmc)` for the next section. The variable is `theta`, with two elements. The [vignette of ggsmc](https://cran.r-project.org/web/packages/ggsmc/vignettes/Visualising.html) has examples for particle filters.
+
+### With ggmcmc {#plotting-ggmcmc}
+
+[ggmcmc](https://cran.r-project.org/package=ggmcmc) [@ggmcmc] draws trace plots, running means, autocorrelations and other checks of a chain.
+
+```r
+library(ggmcmc)
+draws = load_mcmc_output("line", ggmcmc = TRUE)
+ggs_traceplot(draws)
+ggs_autocorrelation(draws)
+```
+
+The run's burn-in and thinning are passed on in the attributes that ggmcmc reads.
+
+### Other packages {#plotting-other}
+
+The package ilike.output computes statistics from the long format. For a package that wants a matrix with one row for each iteration, load with `wide = TRUE` and keep the columns of values:
+
+```r
+one_chain = subset(load_mcmc_output("line", wide = TRUE), Chain == 1)
+values = as.matrix(one_chain[grepl("_[0-9]+$", names(one_chain))])
+```
+
+## Diagnostics of the moves {#diagnostics}
+
+Some moves record numbers about themselves at each iteration. `load_mcmc_diagnostics` and `load_smc_diagnostics` read them.
+
+| Move | Columns | Look for |
+|---|---|---|
+| `nuts` | `tree_depth`, `leapfrog_steps`, `divergent`, `accept_stat` | divergences after the warm-up; a `tree_depth` often at `max_depth` (section \@ref(nuts)) |
+| `metropolis_hastings(hmc(...))` | `leapfrog_steps`, `accept_stat`, `energy_error`, `divergent` | divergences (section \@ref(hmc)) |
+| `zig_zag`, `bps`, `boomerang`, `local_bps` | `events`, `gradient_evaluations`, `bound_violations`, `t_max` | `bound_violations` above 0: the move was not exact there (section \@ref(pdmp)) |
+| a move with `screen = [...]` | `stages_passed` | 0 is a proposal stopped at the first stage; one more for each stage passed, up to the number of screens plus one, which is an accepted proposal (section \@ref(delayed-acceptance)) |
+| a move with `bernoulli_factory` factors, or `accept = portkey(...)` | `factory_loops` | a long tail means that the bounds are loose (section \@ref(bernoulli-factory)) |
+| `unadjusted(adaptive_langevin(...))`, `unadjusted(sghmc(...))` | `xi`, `temperature`; also `noise` when the noise of the gradient is estimated | a `temperature` near 1 means that the step is small enough (section \@ref(adaptive-langevin)) |
+| `unadjusted(langevin(..., zero_variance = true))` | `gradient_norm` | |
+| the optimisers `sgd`, `adam`, `newton`, `lbfgs` | `gradient_norm`, `rate`; with a line search `gradient_norm`, `step`, `halvings`, `stalled`. `newton` adds `curvature_min`, `curvature_max`; some settings add `blocked` | a `gradient_norm` that falls towards 0 (section \@ref(optimisers)) |
+
+Other moves record nothing. To see how often such a move is accepted, look at how often its variable changes from one iteration to the next.
+
+With several moves in the algorithm, each name has the number of the move in front: `move1.divergent`, `move2.stages_passed`. The numbers are the moves' places in the sweep.
+
+A path **diverged** if the error in its energy passed 1000, a sign that the step was too large for the shape of the posterior there. `MCMC` warns about divergences after the warm-up, and SMC about those in the moves of its last target. Earlier ones in SMC are common and do no harm.
+
+### `load_mcmc_diagnostics` and `load_smc_diagnostics` {#load-diagnostics}
+
+**Kind.** R functions.
+
+**Syntax.** `load_mcmc_diagnostics(results_directory, target = NULL)` and `load_smc_diagnostics(results_directory, target = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `target` | whole number, or several for SMC | MCMC: the last, which holds the chains. SMC: every target that has diagnostics | the target to read |
+
+**Output.** For MCMC, one row for each stored iteration: `Chain`, `Iteration`, then the columns of the table. For SMC, one row for each particle at each target: `Target`, `Particle`, `Iteration`, then the columns. In SMC they describe the last step of the particle's moves at that target.
+
+**Refuses.** Results without diagnostics. The message speaks of `hmc` and `nuts`, but any move of the table will do.
+
+**Example.**
+
+```r
+d = load_mcmc_diagnostics("schools")
+mean(d$divergent[d$Iteration > 1000])
+table(d$tree_depth)
+```
+
+**Advice.** With `thin`, the diagnostics are those of the stored iterations, while the warning counts all of them. To see where paths diverge, plot the draws of the same iterations in another colour: the rows match those of `load_mcmc_output(..., wide = TRUE)`.
+
+## Adaptation output {#adaptation-output}
+
+### `load_mcmc_adaptation`: the tuned proposals {#load-mcmc-adaptation}
+
+Reads what the adaptive moves of chapter \@ref(adaptive-mcmc) have learnt.
+
+**Kind.** An R function, for the results of `MCMC`.
+
+**Syntax.** `load_mcmc_adaptation(results_directory, target = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `target` | whole number | the last, which holds the chains | the stored target to read |
+
+**Output.** A list of two data frames:
+
+| Element | Columns | Holds |
+|---|---|---|
+| `trace` | `Chain`, `Iteration`, `Parameter`, `Value` | the scales, and the running estimate of the target's mean, at each stored iteration |
+| `final` | `Chain`, `Parameter`, `Value` | all the adapted values at the end of each chain, with the learnt covariance (its upper triangle) and any principal directions |
+
+`Parameter` is made of the variable and the quantity:
+
+| Name | Quantity |
+|---|---|
+| `theta.scale` | the scale of the proposal. With `score_fit`, the square of the step |
+| `theta.mean[1]` | the running mean |
+| `theta.covariance[1,2]` | the learnt covariance |
+| `theta.component_scale[2]` | the scale of one element |
+| `theta.direction_scale[1]`, `theta.eigenvalue[1]`, `theta.direction[2,1]` | the scale of a principal direction, its eigenvalue, and the elements of the direction |
+| `theta.step`, `theta.step_average` | with `dual_averaging`: the step, and its average |
+| `sd[1]` | a named setting of a proposal |
+
+With several moves, `move2.` and so on comes first. With averaging (section \@ref(averaging)), the values are the averages, which the proposal uses.
+
+**Refuses.** Results without an adaptive move.
+
+**Example.** Has the scale settled?
+
+```r
+a = load_mcmc_adaptation("line")
+library(ggplot2)
+ggplot(subset(a$trace, Parameter == "theta.scale"), aes(Iteration, Value, colour = factor(Chain))) +
+  geom_line() + scale_y_log10()
+```
+
+**Advice.** Lines that are still climbing or falling at the end mean that the adaptation needs longer. When moves are chosen at random (`weights`), a move has nothing to record before it is first used, and its values are `NaN` until then.
+
+### `load_smc_tuning`: the tuning of the moves in SMC {#smc-tuning-output}
+
+With `smc_adapt = esjd(...)`, `pretune(...)` or `choose` (section \@ref(esjd)), each particle moves with settings of its own. This function reads a summary of them at each step.
+
+**Kind.** An R function, for the results of `SMC` with moves.
+
+**Syntax.** `load_smc_tuning(results_directory)`, with the folder of the results as its only argument
+
+**Output.** One row for each step and tuner:
+
+| Column | Meaning |
+|---|---|
+| `step` | the number of the step: 1 for the first time the particles were moved |
+| `tuner` | its number, when several moves or proposals are tuned |
+| `variable` | the variable that is moved |
+| `scale.mean`, `scale.sd`, `scale.q10`, `scale.q50`, `scale.q90` | the mean, standard deviation and quantiles of the setting over the particles. The first part is the name of the setting: `scale`, `step`, `steps`, ... |
+| `step_max`, `steps_max` | with `pretune`: the largest values that the next trial moves will try |
+| `kernel1.share`, `kernel2.share` | with `choose`: the share of the particles that use each proposal |
+
+A column that a tuner does not have is `NA`.
+
+**Refuses.** Results in which no move was tuned this way.
+
+### `load_smc_inner_particles`: how many particles the filters had {#inner-particles}
+
+In SMC$^2$, `pf(inner, increase = exchange(...))` gives the filters more particles when too few proposals are accepted (section \@ref(smc-sequence)). This function says when that happened. It works for `enkf(inner, increase = exchange(...))` too.
+
+**Kind.** An R function.
+
+**Syntax.** `load_smc_inner_particles(results_directory)`, with the folder of the results as its only argument
+
+**Output.** One row for each step that moved the particles, and each such filter: `step`; `factor`, the number of the factor in the model; `acceptance_rate`, the share of the particles that the moves changed; `particles_before` and `particles_after`, which are equal if nothing was changed.
+
+**Refuses.** Results without a filter with `exchange`.
+
+## Paths of piecewise-deterministic moves {#skeletons}
+
+The moves `zig_zag` and `bps` (section \@ref(pdmp)) follow straight lines between random turns. With `skeleton = true` they record the turns, called the **skeleton** of the path. Averages along the whole path use more information than averages of its end points.
+
+### `load_mcmc_skeleton` and `load_smc_skeleton` {#load-skeleton}
+
+**Kind.** R functions.
+
+**Syntax.** `load_mcmc_skeleton(results_directory, variable = NULL)` and `load_smc_skeleton(results_directory, variable = NULL, target = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `variable` | text | the first recorded | the variable whose path to read |
+| `target` | whole numbers | every target that has one | SMC only: the targets to read |
+
+**Output.** One row for each corner of the path:
+
+| Column | Meaning |
+|---|---|
+| `Chain`; or `Target` and `Particle` | whose path it is |
+| `Iteration` | the stored iteration |
+| `Time` | the time of the process, counted over all the runs of the move |
+| `Kind` | `"start"`, `"event"` or `"end"` |
+| `x1`, `x2`, ... | the position |
+| `v1`, `v2`, ... | the velocity after the corner |
+| `LogWeight` | SMC only, and only where the particles had different weights while they moved: the log weight, which `skeleton_average` uses |
+| `lower1`, `upper1`, ... | only for a move with a `transform`: the limits that give the scale of each element |
+
+With a `transform`, the path is straight on the transformed scale, and `x1` and `v1` are on that scale: the log of the distance from a finite limit, the logit between two limits, or the element itself if it has none.
+
+**Refuses.** Results without a skeleton, or a variable that has none.
+
+### `skeleton_average`: averages along the path {#skeleton-average}
+
+**Kind.** An R function.
+
+**Syntax.** `skeleton_average(skeleton, f = NULL, by = NULL, nodes = 5)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `skeleton` | data frame | required | the output of one of the functions above |
+| `f` | function | none | a function of the position, a vector, that returns one or more numbers. Without it: the mean and standard deviation of each element |
+| `by` | names of columns | `"Chain"` for MCMC, `"Target"` for SMC | average separately within these groups. `character(0)` pools everything |
+| `nodes` | whole number, 1 or more | 5 | the number of points at which `f` is evaluated on each straight piece |
+
+**Output.** Without `f`, a row for each group and element: `Dimension`, `Mean`, `SD` and `Time`, the total time averaged over. These are exact for the recorded path, or by quadrature when the move has a `transform`; either way they are on the model's scale, as is the position that `f` sees. With `f`, a row for each group and number returned: `Value` (its position), `Average` and `Time`. The averages of `f` are by quadrature, exact for polynomials of degree up to $2 \times$ `nodes` $- 1$.
+
+**Example.**
+
+```r
+path = load_mcmc_skeleton("run", "theta")
+skeleton_average(subset(path, Iteration > 1000), by = character(0))
+skeleton_average(path, f = function(x) x[1] * x[2])
+```
+
+**Advice.** Leave out a burn-in by taking a subset first, as above. `f` sees only the variable of this move.
+
+## Averages with signs {#signed-mean}
+
+### `signed_mean`: when a likelihood estimate can be negative {#signed-mean-entry}
+
+Some unbiased estimates of a likelihood can be negative: `debias = roulette(...)`, `block_poisson(...)` or `taylor(...)` for an unknown normalising constant (section \@ref(unnormalised)), `debias = block_poisson(...)` for a scoring rule (section \@ref(scoring-rules)), and `multifidelity(...)` (section \@ref(multifidelity)). The algorithm then samples in proportion to the *absolute value*, and records the sign $s_i$ in the column `Sign`. A posterior mean needs the signs back [@lyne2015russian]:
+
+$$\frac{\sum_i W_i\, s_i\, f(\theta_i)}{\sum_i W_i\, s_i}$$
+
+with $W_i$ the weights of IS or SMC, and all equal for MCMC.
+
+**Kind.** An R function.
+
+**Syntax.** `signed_mean(output, parameter, dimension = 1, f = identity, burn_in = 0, target = NULL)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `output` | data frame | required | the output of `load_mcmc_output` or `load_smc_output`, in the long format |
+| `parameter` | text | required | the name of the variable |
+| `dimension` | whole number | 1 | its element |
+| `f` | function | the identity | the function whose mean is wanted. It is given a vector of values |
+| `burn_in` | whole number | 0 | MCMC: leave out this many stored iterations of each chain |
+| `target` | whole number | the last | IS and SMC: the target to use |
+
+**Output.** A list: `estimate`, and `mean_sign`, the (weighted) mean of the signs.
+
+**Refuses.** Output without a `Sign` column, and signs that sum to 0.
+
+**Example.** `signed_mean(load_mcmc_output("ising"), "beta", burn_in = 1000)`
+
+**Advice.** Look at `mean_sign`. Near 1, few estimates were negative. Near 0, positive and negative terms cancel and the estimate cannot be trusted: make the estimates of the likelihood more precise. Any other summary of such a run, a histogram included, describes the absolute value and not the posterior. The log evidence that `IS` and SMC return allows for the signs; the column `NormalisingConstant` does not.
+
+## Zero-variance estimates {#zero-variance}
+
+### `zero_variance`: more precise means from gradients {#zero-variance-entry}
+
+Estimates posterior means with less noise than the plain average, after the run, by using the gradient of the log posterior [@baker2019control]. The gradient has mean zero under the posterior. So adding a combination of terms made from it does not change what is estimated, and the combination is fitted to cancel as much of the variation of $f$ as possible.
+
+**Kind.** An R function, for the results of `MCMC` or SMC.
+
+**Syntax.** `zero_variance(results_directory, f, degree = 1, recipe = model)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results_directory` | text | required | the folder of the results |
+| `f` | function | every element of the variables used | a function of a point, a named list, that returns one or more numbers |
+| `degree` | 1 or 2 | 1 | 1: terms from the gradient. 2: also products of parameters and gradients |
+| `recipe` | compiled recipe | required with exact gradients | the model, from `compile()` |
+| `gradients` | `"exact"` or `"stored"` | `"exact"` | compute the gradient at every stored point, or use those that a Langevin move recorded |
+| `variables` | names | all parameters; with stored gradients, the first recorded | the variables whose gradients are used. With stored gradients, one |
+| `burn_in` | whole number | 0 | leave out this many stored iterations of each chain |
+| `sampler` | `"mcmc"` or `"smc"` | `"mcmc"` | `"smc"` uses the particles of the last target, with their weights |
+| `algorithm` | text | the only one | the name of the algorithm section, if the file has several |
+
+**Output.** A data frame with one row for each number that `f` returns:
+
+| Column | Meaning |
+|---|---|
+| `Element` | its name |
+| `Mean` | the plain average, weighted for SMC |
+| `ZeroVariance` | the improved estimate |
+| `Reduction` | the variance of the corrected values divided by that of the plain ones. Smaller is better: 0.01 means a hundred times less variance |
+| `ESS` | SMC only: the effective sample size |
+
+**Refuses.** Exact gradients without a `recipe`; `gradients = "stored"` with `sampler = "smc"`; fewer than three points; a recipe with several algorithm sections and no `algorithm`.
+
+**Example.**
+
+```r
+model = compile("line.ilike")
+MCMC(model, results_name = "line", seed = 1)
+zero_variance("line", recipe = model, burn_in = 1000)
+zero_variance("line", f = function(p) p$beta[1] * p$beta[2], degree = 2, recipe = model, burn_in = 1000)
+```
+
+**Advice.** For a normal posterior, degree 1 gives the mean exactly, and degree 2 the second moments. For others the gain is usually large. Degree 2 has about $d^2/2$ more terms to fit, so it needs many more points than that. The model must have gradients.
+
+*For large data*, a full gradient at every point is what you wanted to avoid. Give the move `zero_variance = true`, as in `unadjusted(langevin(theta, S, h, zero_variance = true))` or the same in `adaptive_langevin`, and use `gradients = "stored"`: the gradients of the run, minibatch ones included, were recorded at no extra cost. The gain is much larger if the move also has `adapt = control_variate(...)`. `f` is then a function of the recorded variable only. If the move has a `transform`, the terms are made on its scale, where the method works best, while `f` still receives the variable itself.
+
+## Reusing a posterior sample {#reweight}
+
+A run gives a sample of one posterior. Many questions are about one that is slightly different: a different learning rate, a stronger prior, a few more observations. Often the sample already holds the answer, by importance sampling: each point's weight is multiplied by the ratio of the new posterior to the old, which the model gives up to a constant.
+
+This works only if the new posterior is close to the old one, so every answer comes with two checks: the Pareto $\hat k$ of the weights [@vehtari2024pareto] and their effective sample size. A case is marked unreliable if either
+
+- $\hat k$ is above $\min(0.7,\, 1 - 1/\log_{10} S)$, with $S$ the number of distinct points: the tail of the weights is too heavy; or
+- the effective sample size is below `min_ess`: a few points carry the estimate.
+
+An unreliable case is still reported. Find that posterior with a new run instead.
+
+### `reweight`: a nearby posterior {#reweight-entry}
+
+**Kind.** An R function, for the results of `MCMC`, `IS` or SMC.
+
+**Syntax.** `reweight(sample, recipe, change)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `sample` | text or data frame | required | the folder of the run, or its loaded output in the long format. For SMC, the last target is used |
+| `recipe` | recipe or file name | required | the model of the run |
+| `change` | list or function | required | what changes (below) |
+| `factor` | name or number | needed for `rate` and `add` | the factor that changes |
+| `smoothing` | `"none"` or `"pareto"` | `"none"` | smooth the largest weights before the estimates |
+| `current_rate` | number above 0 | the rate in the model, or 1 | with `rate`: the learning rate of the run |
+| `min_ess` | number | 100 | the smallest effective sample size of a reliable case |
+| `burn_in` | whole number | 0 | for a chain: leave out this many stored iterations of each |
+| `constants` | named list | none | values for the constants of the file |
+| `seed` | whole number | 1 | for a scoring rule computed by simulation |
+
+| `change =` | The new posterior |
+|---|---|
+| `list(rate = c(0.5, 2))`, with `factor` | the factor at each of these learning rates: a likelihood with `rate y = w`, a loss, or a `pro(...)` factor |
+| `list(prior_power = c(0.5, 2))` | the prior raised to each power: how much do the conclusions depend on it? |
+| `list(add = list(y = c(1.2, 0.7)))`, with `factor` | these observations are added to the factor's data |
+| a function | any other change: it is given a point, a named list, and returns the log of the new posterior over the old, up to a constant |
+
+**Output.** A list:
+
+| Element | Holds |
+|---|---|
+| `cases` | a row for each case: `case`, `khat`, `ess`, `reliable`, and the mean and standard deviation of each parameter, such as `mean_mu` and `sd_mu`. The elements of a vector are `mean_beta1`, `mean_beta2`, ... |
+| `log_weights` | the new log weights, a column for each case |
+| `points` | the points, a list of named lists |
+
+**Refuses.** Output with signs (section \@ref(signed-mean)). With `rate` or `add`, a factor that is an estimate of a likelihood (a filter, ABC, a synthetic likelihood, a variable integrated out by simulation): make a new run with the change. A scoring rule computed by simulation is allowed, with an error that falls as its simulations increase, so compare two seeds. With `add`, a likelihood whose loop runs to a number or a constant: write `for (i in 1:length(y))`.
+
+**Example.**
+
+```r
+recipe = compile("normal_mean.ilike")    # mu ~ norm(0, 2); y[i] ~ norm(mu, 1); rate y = 1
+MCMC(recipe, results_name = "chain", seed = 1)
+reweight("chain", recipe, list(rate = c(0.7, 1.4)), factor = "y", burn_in = 1000)$cases
+reweight("chain", recipe, list(prior_power = c(0.5, 2)), burn_in = 1000)$cases
+```
+
+**Advice.** Reweighting to a *narrower* posterior is safer than to a wider one, whose tails the sample does not reach. `smoothing = "pareto"` changes the estimates little, and cannot make an unreliable case reliable: `khat` stays that of the weights before smoothing.
+
+### `leave_out`: predicting data not seen {#leave-out}
+
+Estimates how well the model predicts each observation from the others, without fitting it again. For each observation the sample is reweighted to the posterior without it, with weights $W^{(-i)}_s$, and its log predictive density is computed. Their sum compares models, or learning rates:
+
+$$\text{elpd} = \sum_i \log \sum_s W^{(-i)}_s\, p(y_i \mid \theta_s)$$
+
+**Kind.** An R function, for the results of `MCMC`, `IS` or SMC.
+
+**Syntax.** `leave_out(sample, recipe, factor)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `sample`, `recipe` | | required | as for `reweight` |
+| `factor` | name or number | required | the likelihood |
+| `data` | named list | not needed for model statements | the observations, one in each row. Needed for a likelihood that is not written as statements, such as a function |
+| `folds` | whole number, 2 or more | leave out one at a time | leave out one of this many groups at a time |
+| `split` | `"random"` or `"contiguous"` | `"random"` | with `folds`: groups at random, or blocks of consecutive rows |
+| `smoothing`, `min_ess`, `burn_in`, `constants` | | as for `reweight` | as for `reweight` |
+| `current_rate` | number above 0 | the rate in the model, or 1 | the factor's learning rate |
+| `seed` | whole number | 1 | for the groups, and for factors that are estimated |
+
+**Output.** A list: `pointwise`, a row for each observation (`row`) or group (`fold`) with `elpd`, `khat`, `ess` and `reliable`; `elpd`, the sum; `unreliable`, the numbers of the unreliable rows; and with `folds`, `assignment`, the group of each row.
+
+**Refuses.** A factor that is an estimate of a likelihood, as `reweight` does. `split = "forward"`: this posterior has seen the future. Use `tune_rate(..., split = "forward")` (section \@ref(tune-rate)). `split` without `folds`. With `data`, statements whose loop does not run to the size of the data.
+
+**Example.**
+
+```r
+a = leave_out("common_effect", recipe_a, "y", burn_in = 1000)
+b = leave_out("separate_effects", recipe_b, "y", burn_in = 1000)
+b$elpd - a$elpd      # above 0: the second model predicts better
+a$unreliable
+```
+
+**Advice.** Compare models only on the same observations. A large `khat` marks an observation on which the posterior depends strongly, often an outlier. Its value should come from a run without it. With a learning rate $w$, the posterior drops $w$ times the observation's term, while the prediction is scored by the model itself.
+
+## The weighted sample of nested sampling {#nested-sampling-weights}
+
+### `nested_sampling_weights` {#nested-sampling-weights-entry}
+
+Nested sampling (section \@ref(nested-sampling)) keeps points at every step. This function gives them their posterior weights.
+
+**Kind.** An R function.
+
+**Syntax.** `nested_sampling_weights(result, beta = 1)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `result` | | required | the *value returned* by `SMC` or `SMC_with_MCMC` for a section with `sequence = nested_sampling(...)`, not its folder |
+| `beta` | one or more numbers | 1 | the power of the likelihood: 1 is the posterior |
+
+**Output.** A data frame with one row for each point: a column for each element (`theta`, or `theta[1]`, `theta[2]`), `log_likelihood`, `step`, at which the point was kept, and `weight`, which sums to 1. With several powers there is a column for each, such as `weight_0.5`. The attribute `log_evidence` has the log evidence for each power.
+
+**Example.**
+
+```r
+z = SMC_with_MCMC("nested.ilike", algorithm = "ns", seed = 1)
+w = nested_sampling_weights(z, beta = c(1, 0.5))
+sum(w$weight_1 * w$theta)
+attr(w, "log_evidence")
+```
+
+**Advice.** Powers up to 1 are accurate. Above 1, the weight rests on the few points of the last steps.
+
+## Draws, forecasts and decisions {#posterior-draws}
+
+### `smc_draws`: draws with equal weights {#smc-draws}
+
+**Kind.** An R function, for the results of SMC.
+
+**Syntax.** `smc_draws(results, n = 1, results_path = getwd())`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results` | text | required | the folder of the results |
+| `n` | whole number, 1 or more | 1 | the number of draws |
+| `results_path` | text | the working directory | where the folder is |
+
+**Output.** A list of `n` points, each a named list of the parameters, in the form that `evaluate_log` and `simulate_forecast` take. They are chosen from the last target by systematic resampling, so a particle with a large weight appears more than once.
+
+**Example.** `set.seed(1); draws = smc_draws("schools", 100)`
+
+**Advice.** The draws use R's own random numbers, so `set.seed` repeats them.
+
+### `simulate_forecast`: draws of the next observation {#simulate-forecast}
+
+Draws from the one-step-ahead forecast of a factor `sbi(..., forecast = f)` (section \@ref(scoring-rules)): row `t` of the data, given the rows before it.
+
+**Kind.** An R function.
+
+**Syntax.** `simulate_forecast(recipe, parameters, t)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `recipe` | recipe or file name | required | the model |
+| `parameters` | named list, or a list of them | required | one point, or several, such as those of `smc_draws` |
+| `t` | whole number, 1 or more | required | the row to forecast. One more than the number of rows forecasts the future |
+| `data` | named list | the model's data | data to use instead, for example with the action just chosen |
+| `n` | whole number, 1 or more | 1 | the number of draws at each point |
+| `factor` | name or number | the only one with a forecast | which factor |
+| `seed` | whole number | random | the seed |
+
+**Output.** For one point, a matrix with a row for each draw. For several, a list of such matrices.
+
+**Refuses.** A factor without a forecast that draws one row at a time.
+
+**Example.** The predictive distribution of the next state, for data with 20 rows:
+
+```r
+next_state = simulate_forecast(recipe, smc_draws("fit", 200), t = 21)
+hist(unlist(next_state))
+```
+
+### `thompson_sampling`: choose an action {#thompson-sampling}
+
+Chooses the action that is best for a draw from the posterior, or best on average over several draws, for a decision problem in which the model is being learnt [@sinharoy2024rl].
+
+**Kind.** An R function, for the results of SMC.
+
+**Syntax.** `thompson_sampling(results, q, n = 1, ..., results_path = getwd())`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `results` | text | required | the folder of the results |
+| `q` | function | required | the value of each action: `q(parameters, ...)` returns a numeric vector, with names if the actions have them |
+| `n` | whole number, 1 or more | 1 | the number of draws to average over. 1 is Thompson sampling, and more is *expected* Thompson sampling |
+| `...` | | | passed on to `q`, for example the present state |
+| `results_path` | text | the working directory | where the folder is |
+
+**Output.** A list: `action`, the name or number of the best action; `values`, the average values; `draws`, the points used.
+
+**Example.**
+
+```r
+q = function(p, state) c(left = -(state - p$theta - 2)^2, right = -(state + p$theta - 2)^2)
+thompson_sampling("fit", q, state = 0.5)$action
+```
+
+**Advice.** Take the action, add what happened to the data, and update the posterior with `continue_SMC` (section \@ref(continue-smc)). With `n = 1` the actions vary with the draws, so the model keeps learning. With large `n` they are safer but teach less.
+
+## Writing a model as mathematics {#write-model}
+
+### `write_model`: the equations of a file {#write-model-entry}
+
+Writes the model of an ilike file as equations, in LaTeX for a paper or markdown for a notebook. The file is read, not compiled, so this is also a quick way to check that it says what you meant.
+
+**Kind.** An R function.
+
+**Syntax.** `write_model(filenames)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `filenames` | text | required | an ilike file, or several that make one model. Not a compiled recipe |
+| `format` | `"latex"` or `"markdown"` | `"latex"` | the format of the text |
+| `file` | text | printed | a file to write to |
+| `overwrite` | `TRUE` or `FALSE` | `FALSE` | replace `file` if it exists |
+| `symbols` | named list | chosen from the names | LaTeX symbols for some of the names: `list(prior_sd = "\\sigma_0")` |
+| `code` | `TRUE` or `FALSE` | `TRUE` | include the source of the functions that the model uses |
+| `max_values` | whole number | 12 | data and constants with more values than this are described by their size |
+| `standalone` | `TRUE` or `FALSE` | `FALSE` | for LaTeX: a complete document that can be compiled |
+| `strict` | `TRUE` or `FALSE` | `FALSE` | stop if a statement cannot be written, instead of listing it |
+
+**Output.** The text, which prints as it is. Its attribute `not_described` lists the statements that were not written.
+
+**Example.**
+
+```r
+write_model("schools.ilike", format = "markdown")
+write_model("schools.ilike", file = "schools.tex", standalone = TRUE)
+```
+
+For eight schools with a known `tau`, the equations are
+
+$$
+\begin{aligned}
+  \mu &\sim \mathcal{N}\left(0, 10^{2}\right) \\
+  \theta_{j} &\sim \mathcal{N}\left(\mu, \tau^{2}\right), && j = 1, \ldots, J \\
+  y_{j} &\sim \mathcal{N}\left(\theta_{j}, s_{j}^{2}\right), && j = 1, \ldots, J
+\end{aligned}
+$$
+
+**What the text has.**
+
+- The data, the constants, which variables are observed, and what the posterior is a product of.
+- The meaning of the notation. A normal distribution is written with its *variance*, although `norm` takes a standard deviation.
+- For a state-space model, the equations with a subscript for time, and which row of the data each time has.
+- For a likelihood made by simulation, what is approximated: the kernel and distance of ABC, the normal density of `sl`, or the loss of a scoring rule.
+- For a likelihood computed by a filter on an imported file, what the filter computes, followed by the imported model.
+- For variables that are integrated out, and for `reparameterise`, how it is done.
+
+*Names become symbols:* `theta` is $\theta$, `tau0` is $\tau_0$, `sigma_obs` is $\sigma_{\mathrm{obs}}$. Other names are upright.
+
+**What is not written.** A statement that cannot be written exactly is listed under "Not described", with its source, and the text says that the posterior leaves it out. Functions in other languages are named, not translated. The algorithm sections are not part of the model.
+
+## Writing out the algorithm {#write-algorithm}
+
+### `write_algorithm`: the steps of a run {#write-algorithm-entry}
+
+Writes the algorithm that a call would run, in LaTeX or markdown: for the methods section of a paper, or to check that a file does what you meant. Put it around the call, exactly as you would run it. The model is compiled if needed, but nothing is run or written, and the state of R's random numbers does not change.
+
+**Kind.** An R function.
+
+**Syntax.** `write_algorithm(call)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `call` | a call | required | a call to one of the functions below. Its `results_name` is ignored |
+| `code` | `TRUE` or `FALSE` | `TRUE` | include the algorithm section of the file, and the source of the functions that it uses. Only if the call names a file, not a compiled recipe |
+| `format`, `file`, `overwrite`, `symbols`, `max_values`, `standalone`, `strict` | | as for `write_model` | as for `write_model` |
+
+**Which calls.** `MCMC`, `SMC`, `SMC_with_MCMC`, `SMC_marginal`, `IS`, `PF`, `KF`, `EnKF`, `IENKI`, `MFDS`, `maximise`, `find_root`, `Laplace`, `INLA`, `unbiased_MCMC`, `path_sampling` and `bridge_sampling`.
+
+**Output.** The text, with the attribute `not_described` as for `write_model`.
+
+**Example.**
+
+```r
+write_algorithm(MCMC("schools.ilike", number_of_chains = 4), format = "markdown")
+write_algorithm(SMC("schools.ilike", number_of_particles = 1000), file = "sampler.tex", standalone = TRUE)
+```
+
+For the move `metropolis_hastings(langevin(theta, C, s))`, the text has the values of $C$ and $s$, and
+
+$$
+\begin{aligned}
+  \theta' &\sim \mathcal{N}\left(\theta + \frac{s}{2} \, C \, \nabla \log \pi\left(\theta\right), s \, C\right) \\
+  R &= \frac{\pi\left(\theta'\right) \, q\left(\theta \mid \theta'\right)}{\pi\left(\theta\right) \, q\left(\theta' \mid \theta\right)} \\
+  \alpha &= \min\left\{1, R\right\}
+\end{aligned}
+$$
+
+**What the text has.**
+
+| For | It describes |
+|---|---|
+| every call | the target as a product of named factors, and the settings that the run would use, from the file, the call or the defaults (marked "(default)") |
+| each move | the proposal, the acceptance probability, any transform, and the recursions of its adaptation |
+| `SMC` | the sequence of targets, how the next is chosen, the weights, resampling, the order of the steps, and the estimate of the evidence |
+| `IS` | the proposal and the weights, and how the proposal adapts between runs |
+| the filters | the state-space model, then the steps of the filter |
+| `IENKI`, `MFDS` | the targets or iterations, the update, and when it stops |
+| `maximise`, `find_root` | the function that is climbed or solved, the steps, and when they stop |
+| `Laplace`, `INLA` | the search for the mode, the approximation, the evidence, and any correction |
+| `unbiased_MCMC` | the run of a pair, how each move is coupled, and the estimate |
+| `path_sampling`, `bridge_sampling` | the path, the estimate and its standard error, and the runs that it comes from |
+| a likelihood that is itself estimated or integrated | a section of its own, with the steps of the filter, sampler or simulator |
+
+**What is not written.** Whatever cannot be described exactly is listed under "Not described". What the file has but the run does not use is listed apart. The factors are named, and `write_model` writes their equations. Checks that are made only when the sampler starts are not made.
+
+**Refuses.** Calls to other functions.
+
+**Advice.** Read the settings marked "(default)" before a long run: they are the choices you did not know you had made.
+
+## The files {#output-detail}
+
+The loading functions read these files, and most users never need to. The folder of a run holds a subfolder:
+
+| Subfolder | Written by |
+|---|---|
+| `ilike_smc` | `MCMC` (which is run as a special case of SMC), `IS`, SMC, `PF`, `Laplace` |
+| `ilike_enk` | `EnKF`, `IENKI`, `MFDS` |
+| `ilike_kf` | `KF` |
+
+`unbiased_MCMC` also writes `unbiased_mcmc.csv`, with a row for each pair. With a budget, its chains are in folders `round_1`, `round_2`, and so on.
+
+Each subfolder holds one file, `output.h5`, in the [HDF5](https://www.hdfgroup.org/solutions/hdf5/) format, which the package hdf5r reads:
+
+```r
+file = hdf5r::H5File$new("run/ilike_smc/output.h5", mode = "r")
+file$ls(recursive = TRUE)
+file$close_all()
+```
+
+### SMC output {#smc-output}
+
+At the top of `ilike_smc/output.h5`:
+
+| Name | Holds |
+|---|---|
+| `variable_names`, `variable_sizes` (attributes) | the variables, and the number of elements of each |
+| `log_likelihood` | the estimate of the log normalising constant at each target |
+| `time` | the time taken up to each target |
+| `output_lengths` | the number of stored points of each particle at each target; for MCMC, the number of stored iterations of each chain |
+| `mcmc_burn_in`, `mcmc_thin` (attributes) | MCMC: the settings of the run |
+
+The group `iteration` has a group for each stored target, `iteration/1`, `iteration/2` and so on. Each holds, among others:
+
+| Name | Holds |
+|---|---|
+| `vector_points` | the values: one point in each row of the file (hdf5r returns the transpose), with the elements of the variables side by side in the order of `variable_names` |
+| `ancestor_index` | the ancestor of each particle, counted from 0 |
+| `resampled` | 1 if the particles were resampled, and 0 otherwise |
+| `unnormalised_log_weights`, `normalised_log_weights` | the log weights |
+| `ess`, `cess` | the effective sample size, and the conditional effective sample size of the step |
+| `incremental_log_likelihood` | the estimate of the log of this target's normalising constant over the previous one's |
+| `schedule_parameters` | what defines the target, as text |
+
+Diagnostics, adaptation, signs, skeletons and recorded gradients are in the same groups when the run has them.
+
+### Ensemble output {#output-enk-files}
+
+`ilike_enk/output.h5` is organised in the same way. Its groups hold `vector_points`, `ess` (as in @iglesias2018bayesian), `incremental_log_likelihood` (as in @drovandi2022ensemble for the filter, and @everitt2024ensemble for the inversion) and `schedule_parameters`.
+
+### Kalman filter output {#output-kf}
+
+`ilike_kf/output.h5` is organised in the same way too. The groups hold, for each time, `posterior_means`, `posterior_covariances`, `predicted_means`, `predicted_covariances`, `incremental_log_likelihood` and `schedule_parameters`. The mean and variance of a state with one element, at each time:
+
+```r
+KF("tracking.ilike", results_name = "kf")
+file = hdf5r::H5File$new("kf/ilike_kf/output.h5", mode = "r")
+times = sort(as.integer(names(file[["iteration"]])))
+read = function(t, name) as.numeric(file[[paste0("iteration/", t, "/", name)]]$read())
+filtered = data.frame(time = times,
+                      mean = sapply(times, read, "posterior_means"),
+                      variance = sapply(times, read, "posterior_covariances"))
+file$close_all()
+```
+
+### Output of the factors {#output-factor-files}
+
+With `write_factor_output = TRUE`, the output of each factor is beside `output.h5`, in folders `iteration1`, `iteration2` and so on. A factor that is estimated by an algorithm has a folder there, with an `output.h5` of its own: `factor1_smc`, `factor1_enk` or `factor1_kf`, by the kind of algorithm, for the first factor. A factor that is evaluated exactly has a file such as `factor2_exact.h5`. Load an inner algorithm with `nesting_level = 1` (section \@ref(nested-output)).

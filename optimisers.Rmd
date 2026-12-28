@@ -1,0 +1,599 @@
+# Optimisers {#optimisers}
+
+An optimiser looks for one best value of the parameters instead of sampling from the posterior. This chapter describes the moves that do this: for a posterior mode, a maximum likelihood estimate, a model with latent variables, or the root of a function. You need it for a point estimate, for a good starting point for MCMC, or for the centre that `control_variate` uses.
+
+| What do you want? | Use | Run it with |
+|---|---|---|
+| The mode or the maximum likelihood of an exact model | [`lbfgs`](#lbfgs): needs gradients only. The first choice | `maximise` |
+| The same, in the fewest iterations, with second derivatives | [`newton`](#newton) with `hessian = model, line_search = true` | `maximise` |
+| The same, from minibatches or an estimated likelihood | [`adam`](#adam) or [`sgd`](#sgd), with a rate that falls | `maximise` |
+| The same, when parameters interact strongly | [`newton`](#newton) with an estimated Hessian | `maximise` |
+| The highest of several maxima | [a global search](#global-search) by annealing or level sets | `maximise` |
+| The maximum when latent variables must be integrated out | [`saem`](#saem) if its updates are in closed form, otherwise [`pgd`](#pgd) | `maximise` |
+| The value at which a function is zero | [`robbins_monro`](#robbins-monro) | `find_root` |
+
+`maximise` and `find_root`, with their arguments and all that they return, are described in sections \@ref(inference-maximise) and \@ref(inference-find-root).
+
+The examples for the first four moves are lines for the algorithm sections of this file.
+
+```
+data { y = [1.2, 0.4, 2.1, 1.7, 0.9, 1.4, 0.2, 1.1] }
+
+model {
+  theta ~ norm(0, 10)
+  s ~ gamma(2, 1)
+  for (j in 1:8) y[j] ~ norm(theta, s)
+}
+
+algorithm mode {
+  move m = lbfgs([theta, s], transform = [log(s)])
+  termination = converged(gradient = 1e-8, max_iterations = 500)
+}
+
+algorithm mle {
+  move m = lbfgs([theta, s], factors = [y], transform = [log(s)])
+  termination = converged(gradient = 1e-8, max_iterations = 500)
+}
+```
+
+```{r,eval=FALSE}
+recipe = compile("optimise.ilike")
+fit = maximise(recipe, algorithm = "mode", initial_values = list(list(theta = 0, s = 1)))
+fit$optimum[[1]]      # the values of theta and s
+fit$objective         # the log posterior there, up to a constant
+```
+
+## What an optimiser climbs {#optimiser-objective}
+
+Each iteration moves the parameters uphill on an *objective*: the sum of the logs of the move's factors.
+
+| You want | Write |
+|---|---|
+| the posterior mode | nothing: every factor is used |
+| the maximum likelihood estimate | `factors = [y]`, naming the likelihood and leaving out the priors |
+| the smallest value of a function | its negative as a factor: `factor loss += -(...)` |
+
+**Written alone.** An optimiser is a move of its own: `move m = adam(theta)`. Inside another move, `unadjusted(adam(theta))`, it is refused. A section may hold several, each on its own variables. They should name the same `factors`, or none; otherwise `maximise` reports the objective with every factor.
+
+**Several starts.** Each element of `initial_values` is a chain of its own, so several are several restarts.
+
+**Options of the move.** Besides its own arguments, every optimiser in this section takes:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `factors = [names]` | all | the factors of the objective |
+| `transform = ...` | `none` | take the steps on another scale (section \@ref(move-transforms)), so that a positive or bounded parameter stays inside its range |
+
+With a transform, the answer is still the mode of `s` itself, not of `log(s)`: no term for the change of scale is added. (The mode depends on the scale, unlike a posterior mean. `Laplace` finds the mode on the *transformed* scale, which includes that term; see section \@ref(inference-laplace).)
+
+**When to stop.** `termination = converged(gradient = 1e-8, max_iterations = 10000)` stops a chain when the last gradient of every optimiser in the section is shorter than `gradient`; these are the defaults. It suits exact gradients. With noisy ones the gradient never gets that small, so use `iterations(n)`.
+
+**Noisy gradients.** The gradient may be estimated from part of the data (`subsample = m`, section \@ref(minibatches)) or from values of the density (`gradient = spsa(...)` or `zeroth_order(...)`, section \@ref(estimated-gradients)). Then let the rate fall, with `decay` above 0.5 and at most 1, and take the mean of the second half of the path, `fit$average`, as the estimate. The last point is itself noisy.
+
+**Refuses.** `adapt`, `smc_adapt` and `cut_factors`: an optimiser's settings are its own arguments. `subsample` together with `gradient = ...`.
+
+**Output.** `load_mcmc_diagnostics()` gives each iteration's `gradient_norm`. For `sgd`, `adam` and `newton` it also gives the `rate`, and `blocked` when steps can be refused. With a line search it gives the `step`, the number of `halvings`, and `stalled`. For `newton` it gives `curvature_min` and `curvature_max`, the extreme eigenvalues of the curvature. `maximise` keeps its output only if you give it a `results_name`.
+
+### Which optimiser takes which argument {#optimiser-arguments}
+
+| Argument | `sgd` | `adam` | `newton` | `newton`, line search | `lbfgs` |
+|---|---|---|---|---|---|
+| `factors`, `transform` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `rate`, `decay` | ✓ | ✓ | ✓ | | |
+| `offset` | ✓ | | ✓ | | |
+| `subsample` | ✓ | ✓ | ✓, not with `hessian = model` | | |
+| `gradient = spsa(...)`, `zeroth_order(...)` | ✓ | ✓ | ✓ | | |
+| `block_step`, `block_objective`, `block_repeats` | ✓ | ✓ | ✓ | | |
+| `mass`, `sign` | ✓ | | | | |
+| `beta1`, `beta2`, `epsilon`, `amsgrad` | | ✓ | | | |
+| `hessian`, `hessian_map`, `regularise` | | | ✓ | ✓, `hessian = model` only | |
+| `hessian_initial`, `hessian_memory`, `warmup`, `warmup_rate` | | | ✓, not with `hessian = model` | | |
+| `memory` | | | | | ✓ |
+
+An argument that is not ticked is refused.
+
+### Refusing bad steps {#optimiser-blocking}
+
+`sgd`, `adam` and `newton` (without a line search) take the step without looking at the objective. These arguments refuse a step that looks bad, and the parameters then stay where they are for that iteration [@spall2000adaptive].
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `block_step` | number above 0 | none | refuse a step longer than this, on the scale of the step |
+| `block_objective` | number, 0 or more | none | refuse a step that lowers the objective by more than this. It costs two more evaluations |
+| `block_repeats` | whole number, 1 or more | 1 | average this many pairs of evaluations for `block_objective`, for a noisy objective |
+
+## Local optimisers {#local-optimisers}
+
+### `lbfgs`: for exact models {#lbfgs}
+
+Limited-memory BFGS. It works out a direction from the last few steps and the changes in the gradient that they made, then finds the length of the step by a *line search*: starting from 1, the length is halved until the objective rises enough [@nocedal2006numerical]. There is no rate to choose. This is the first choice for an exact model.
+
+A step of length $t$ along the direction $p$, with gradient $g$, is taken when the objective rises by at least $10^{-4}\,t\,g^\top p$.
+
+**Kind.** A move of its own. It needs the gradient of every factor, and their exact values.
+
+**Syntax.** `lbfgs(x, memory = 10)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `memory` | whole number, 1 or more | 10 | how many past steps are used |
+
+**Refuses.** Factors that are estimates (a particle filter, ABC, a synthetic likelihood), since a line search needs exact values. `rate`, `decay`, `offset`, `subsample`, `gradient` and blocking.
+
+**Example.**
+
+```
+move m = lbfgs([theta, s], transform = [log(s)])
+```
+
+**Advice.** It needs a few tens of iterations where `sgd` needs hundreds. The cost of a step grows only in proportion to the number of parameters. It suits a likelihood with a latent field integrated out by `integrate x with laplace()` (section \@ref(integrate-laplace)), whose gradient is exact but whose second derivatives are not available. When no step raises the objective, the parameters stay put (`stalled` in the diagnostics), and `converged(...)` ends the run there.
+
+**See also.** `newton` with a line search.
+
+### `newton`: with second derivatives {#newton}
+
+Divides the gradient by the curvature, so that parameters on different scales, or strongly correlated, are all moved by the right amount [@spall2000adaptive].
+
+$$\theta \leftarrow \theta + a_k\, M(\bar H_k)^{-1} g, \qquad a_k = \frac{\texttt{rate}}{(k + 1 + \texttt{offset})^{\texttt{decay}}}$$
+
+Here $k$ counts iterations from 0, $g$ is the gradient, $\bar H_k$ is the curvature (minus the Hessian) or a running mean of estimates of it, and $M$ makes it positive definite. With `hessian = model`, an exact gradient and `rate = 1`, this is Newton's method.
+
+**Kind.** A move of its own.
+
+**Syntax.** `newton(x, hessian = model, line_search = true)` for an exact model; `newton(x, hessian = spsa(c = ...))` and so on for a noisy one
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `hessian` | `model`, `spsa(...)` or `stein(...)` | required | where the second derivatives come from, below |
+| `line_search` | `true` or `false` | `false` | find the length of each step as `lbfgs` does, in place of the rate. Needs `hessian = model` |
+| `rate` | number above 0 | 1 | the gain |
+| `decay` | number, 0 or more | 0 | how fast the gain falls |
+| `offset` | number, 0 or more | 0 | delays the fall of the gain |
+| `hessian_map` | `sqrt`, `shift` or `diagonal` | `sqrt` | $M$, below |
+| `regularise` | number, 0 or more | `1e-4` | $\delta$ in $M$. Above 0 for `shift` and `diagonal` |
+| `hessian_initial` | number above 0 | none | start the mean at this number times the identity, counted as one estimate |
+| `hessian_memory` | number, 1 or more | none | after this many estimates, weight recent ones more |
+| `warmup` | whole number, 0 or more | 0 | take this many plain gradient steps first, while $\bar H$ builds up |
+| `warmup_rate` | number above 0 | required with `warmup` | the rate of those steps |
+| `subsample`, `gradient`, blocking | | none | sections \@ref(optimiser-objective) and \@ref(optimiser-blocking) |
+
+| `hessian =` | What is used |
+|---|---|
+| `model` | the model's exact second derivatives (section \@ref(statement-hessians)) |
+| `spsa(c = ...)` | an estimate from the gradients at two points, $\theta \pm c\Delta$, with $\Delta$ random signs. With `gradient = spsa(...)` too, both are estimated from four evaluations of the objective |
+| `stein(mu = ...)` | an estimate from the objective at $\theta$ and at $\theta \pm \mu u$, with $u$ normal [@balasubramanian2022zeroth] |
+| `stein()` | the same, reusing the points of `gradient = zeroth_order(mu = ...)`, so it costs one more evaluation |
+
+`spsa` and `stein` take these settings, all by name:
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `c` or `mu` | number above 0 | required, except in `stein()` | the size of the perturbation in the first iteration |
+| `decay` | number, 0 or more | 0.101 | how fast it shrinks: $c\,(k + 1)^{-\text{decay}}$ |
+| `repeats` | whole number, 1 or more | 1 | average this many estimates |
+| `common` | `true` or `false` | `true` | use the same random numbers at the points of one estimate, for a noisy objective |
+
+| `hessian_map =` | $M(\bar H)$ | Note |
+|---|---|---|
+| `sqrt` | $(\bar H^2)^{1/2} + \delta I$ | each eigenvalue is replaced by its size |
+| `shift` | $\bar H + \delta I$ | the step is refused when this is not positive definite |
+| `diagonal` | $\lvert\text{diag}\,\bar H\rvert + \delta$ | the most cautious: ignores correlations |
+
+**Refuses.**
+
+- With `hessian = model`: `subsample`, `hessian_initial`, `hessian_memory` and `warmup`; transforms other than `log`, `logit`, `lower` and `upper`.
+- With `line_search = true`: `rate`, `decay`, `offset`, blocking, `gradient`, and factors that are estimates.
+- With `hessian = spsa(...)` and an estimated gradient: a gradient that is not from central differences along random signs, or `measurements = 1`. If some factor has an exact gradient, the gradient must have `factors = all`.
+- `stein()` without `mu`, unless the gradient is `zeroth_order` with `directions = gaussian` and `difference = central` (its defaults). `stein()` then takes no settings.
+
+**Example.**
+
+```
+move m = newton(s, hessian = model, line_search = true, factors = [y], transform = [log(s)])
+move m = newton(theta, gradient = spsa(c = 0.1, factors = all), hessian = spsa(c = 0.1), decay = 0.602, factors = [y])
+move m = newton(theta, gradient = zeroth_order(mu = 0.1, repeats = 2, factors = all), hessian = stein(), decay = 0.602, factors = [y])
+```
+
+**Advice.** For an exact model always give `line_search = true`: without it, a step can overshoot further each time. Estimated Hessians are noisy, and the first steps made with them can throw the path far away. Use a gain that falls (`decay = 0.602` is a practical choice, and 1 is best in the long run), with `warmup`, `block_step` or `hessian_map = diagonal`.
+
+### `sgd`: gradient ascent {#sgd}
+
+Steps along the gradient [@robbins1951stochastic].
+
+$$\theta \leftarrow \theta + a_k\, C g, \qquad a_k = \frac{\texttt{rate}}{(k + 1 + \texttt{offset})^{\texttt{decay}}}$$
+
+**Kind.** A move of its own. It needs a gradient, exact or estimated.
+
+**Syntax.** `sgd(x, rate = 0.1, decay = 0, offset = 0, mass, sign = false)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `rate` | number above 0 | 0.1 | the size of the step |
+| `decay` | number, 0 or more | 0 | how fast it falls. 0, a constant step, suits exact gradients; use above 0.5 and at most 1 for noisy ones |
+| `offset` | number, 0 or more | 0 | delays the fall, so that the first steps are not much larger than the rest |
+| `mass` | matrix | the identity | $C$, which scales the steps: best an estimate of the covariance |
+| `sign` | `true` or `false` | `false` | use only the sign of each element of the gradient |
+| `subsample`, `gradient`, blocking | | none | sections \@ref(optimiser-objective) and \@ref(optimiser-blocking) |
+
+**Example.**
+
+```
+move m = sgd(theta, rate = 0.02, decay = 0.602, offset = 10, factors = [y], gradient = spsa(c = 0.1, factors = all))
+```
+
+**Advice.** The right `rate` depends on the size of the gradient, which grows with the number of data. If the path leaves the finite numbers, the run stops and suggests a smaller rate. With `sign = true` no element moves further than the rate allows (times `mass`), however large the gradient, which helps with the occasional wild estimate of `zeroth_order` [@liu2019signsgd].
+
+**See also.** `adam`, which is less sensitive to the rate.
+
+### `adam`: a step for each parameter {#adam}
+
+Scales each parameter's step by running averages of its own gradient and squared gradient, so parameters on very different scales move at similar speeds [@kingma2015adam]. The rate is $\texttt{rate}/(k + 1)^{\texttt{decay}}$.
+
+**Kind.** A move of its own. It needs a gradient, exact or estimated. The *adaptor* `adam(cpp::f)` is a different thing (section \@ref(adapt-function)).
+
+**Syntax.** `adam(x, rate = 0.01, decay = 0, beta1 = 0.9, beta2 = 0.999, epsilon = 1e-8, amsgrad = false)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `rate` | number above 0 | 0.01 | the size of the step, roughly in the units of the parameter |
+| `decay` | number, 0 or more | 0 | how fast it falls. 0.5 suits noisy gradients |
+| `beta1` | number from 0, below 1 | 0.9 | how slowly the average of the gradient forgets |
+| `beta2` | number from 0, below 1 | 0.999 | how slowly the average of its square forgets |
+| `epsilon` | number above 0 | `1e-8` | avoids division by zero |
+| `amsgrad` | `true` or `false` | `false` | use the largest average square so far, so that a parameter's step never grows because a large gradient has been forgotten [@reddi2018convergence] |
+| `subsample`, `gradient`, blocking | | none | sections \@ref(optimiser-objective) and \@ref(optimiser-blocking) |
+
+**Refuses.** `offset`, `mass` and `sign`, which are for `sgd`.
+
+**Example.**
+
+```
+move m = adam(theta, rate = 0.1)
+move m = adam(theta, rate = 0.1, decay = 0.5, factors = [y], gradient = zeroth_order(mu = 0.1, difference = forward, repeats = 4, factors = all))
+```
+
+**Advice.** Give `amsgrad = true` when large gradients are rare but matter. Plain Adam forgets them, and can then climb away from the optimum. The estimates of `zeroth_order` are like this [@chen2019zoadamm].
+
+## Global search {#global-search}
+
+The optimisers above climb to the maximum nearest to their start. When there may be several maxima, run SMC on a sequence of targets that close in on the highest one. `maximise` recognises such a section by its `sequence`.
+
+| Method | Settings of the section |
+|---|---|
+| Annealed SMC | `sequence = annealing(power, [0, 1, 1000])`, `target = cess(0.9)`, and many particles |
+| Simulated annealing [@kirkpatrick1983optimization] | the same `sequence` with `steps = n` and no `target`, and `particles = 1` |
+| Level sets, the cross-entropy method [@rubinstein2004cross] | `sequence = level_set(gamma)`, `target = cess(0.1)`, `termination = stable(1e-6, 3)`, and many particles |
+
+Annealing raises the objective to a power that grows beyond 1, so that the particles gather at its maximum. Level sets keep the best tenth of the particles at each step (with `cess(0.1)`), and raise the level that all must reach. The sequences and their options are described in section \@ref(smc-sequence).
+
+**What is maximised.** The likelihood, unless the sequence has `objective = posterior`.
+
+**Example.** For the file at the start of the chapter:
+
+```
+algorithm anneal {
+  move m1 = metropolis(norm_rw(theta, 1), smc_adapt = gaussian(2.38))
+  move m2 = metropolis(norm_rw(s, 0.3), smc_adapt = gaussian(2.38))
+  termination = iterations(2)
+  sequence = annealing(power, [0, 1, 1000], objective = posterior)
+  target = cess(0.9)
+  particles = 200
+}
+
+algorithm levels {
+  move m1 = metropolis(norm_rw(theta, 1), smc_adapt = gaussian(2.38))
+  move m2 = metropolis(norm_rw(s, 0.3), smc_adapt = gaussian(2.38))
+  termination = iterations(3)
+  sequence = level_set(gamma, objective = posterior)
+  target = cess(0.1)
+  termination = stable(1e-6, 3)
+  particles = 200
+}
+```
+
+```{r,eval=FALSE}
+fit = maximise(recipe, algorithm = "anneal", refine = "mode")
+```
+
+`refine` names a section of local optimisers, which starts from the best point found. Give it the same objective.
+
+**Output.** `optimum` is the best particle of the last generation, and `best` the best point seen in the whole run. The last generation is in `particles`, with its objectives in `particle_objectives`.
+
+**Refuses.** `initial_values`: the particles start from the prior. An annealing schedule that ends at 1 or below. `target = cess(...)` with one particle. Moves that use a gradient, with level sets.
+
+**Advice.** Start with annealed SMC and `refine`. The steps must shrink as the targets narrow, so give every move `smc_adapt`. Simulated annealing is cheap but easily misses a narrow peak, so run it with several seeds.
+
+## Models with latent variables {#latent-optimisers}
+
+When a model has latent variables $x$ (the allocations of a mixture, random effects), the likelihood of the parameters $\theta$ is an integral, $p(y \mid \theta) = \int p(y, x \mid \theta)\,dx$, that is usually not available. `saem` and `pgd` maximise it by drawing $x$. In each step:
+
+1. the section's ordinary moves move a population of particles on $x$, given the current $\theta$, which all the particles share;
+2. `saem` or `pgd` then changes $\theta$, using all the particles.
+
+| | `saem` | `pgd` |
+|---|---|---|
+| The change to $\theta$ | the maximiser of a running average of the log joint density | a step along the particles' mean gradient |
+| Needs | full conditionals of known forms | gradients in $\theta$, and by default second derivatives |
+| Settings to choose | hardly any | the rate, and perhaps a transform |
+
+Both find a *local* maximum, as the EM algorithm does. Try several starts. In a mixture, start the components at different values: if they are equal, nothing tells them apart.
+
+**How a section is written.** It has moves on the latent variables, one `saem` or `pgd`, and `particles`. It has no `sequence` or `target` (except with `weights = ratio`, section \@ref(latent-ratio)). The moves may be of any kind that keeps $p(x \mid y, \theta)$, but may not change what `saem` or `pgd` sets.
+
+**How it is run.** With `maximise`, and one start in `initial_values`, since the particles are one population. The particles' first values of $x$ are drawn from the prior. `parallel = TRUE` gives the same results faster.
+
+### `saem`: stochastic approximation EM {#saem}
+
+Keeps a running average of the log joint density over the steps, and sets $\theta$ to its maximiser each time [@delyon1999convergence; @kuhn2004coupling]. After step $k$ the average is $(1 - \gamma_k)$ times the old one plus $\gamma_k$ times the particles' mean, where
+
+$$\gamma_k = 1 \text{ during the burn-in of } K_1 \text{ steps, then } (k - K_1 + 1)^{-\kappa}$$
+
+**Kind.** A move of its own, on parameters of the model statements. Each must have a full conditional of one of these forms, as for `gibbs` (section \@ref(gibbs)):
+
+| Form | How it is updated |
+|---|---|
+| normal, gamma, inverse gamma or beta | each element by itself |
+| Dirichlet: a probability vector with a `dirichlet` prior, used in `categorical` or `multinom` | the whole vector together, so it still sums to 1 |
+| normal-inverse-gamma: a mean and a variance, written as a pair, `saem([[mu, v]], ...)` | both together. It needs `v ~ invgamma(...)`, a prior for `mu` whose standard deviation is a multiple of `sqrt(v)`, and other terms of the form `norm(a + b * mu, c * sqrt(v))` |
+
+**Syntax.** `saem(theta, iterations = K)` or `saem([mu, p], iterations = K)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `iterations` | whole number, 1 or more | required | the number of steps |
+| `burnin` | whole number, 0 to `iterations` | a fifth of `iterations` | $K_1$, the steps with gain 1, which move fast |
+| `decay` | number above 0.5, at most 1 | 0.7 | $\kappa$, how fast the gain then falls |
+| `factors` | list of names | those that read $\theta$ | the factors used in the update |
+| `objective` | `posterior` or `likelihood` | `posterior` | section \@ref(latent-options) |
+| `information` | whole number, or `averaged` | 10 | section \@ref(latent-options) |
+| `stop` | `converged(...)` | none | section \@ref(latent-options) |
+| `weights` | `none`, `ratio` or `ratio(cess = c)` | `none` | section \@ref(latent-ratio) |
+
+**Refuses.** A parameter whose full conditional has another form: the message names the statement in the way. A factor written as a function: if it does not depend on $\theta$, leave it out with `factors`. A starting value outside the parameter's range.
+
+**Example.** The means and the weight of a mixture of two normals.
+
+```
+data { y = [-2.104, -1.938, -0.321, 2.485, 1.389, -1.348, 2.892, 1.127] }
+
+model {
+  p ~ beta(2, 2)
+  for (k in 1:2) mu[k] ~ norm(0, 10)
+  for (i in 1:8) z[i] ~ bern(p)
+  for (i in 1:8) y[i] ~ norm(mu[z[i] + 1], 1)
+}
+
+algorithm fit {
+  for (i in 1:8) move m = gibbs(z[i])
+  move t = saem([mu, p], iterations = 200, burnin = 40)
+  particles = 20
+}
+```
+
+```{r,eval=FALSE}
+fit = maximise("mixture.ilike", algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)))
+fit$average[[1]]
+fit$standard_errors
+```
+
+More examples, as files in the package: `lang_saem.ilike`, `lang_saem_dirichlet.ilike` (three components) and `lang_saem_nig.ilike` (a mean and a variance).
+
+**Advice.** Use `average` as the estimate. When no factor couples two of the parameters, this is exactly SAEM. When one does, as with a mean and a scale listed separately, each is updated given the other's current value; the answer is the same, but the first steps may overshoot. Write them as a pair where that is allowed. With `burnin = iterations` the gain stays at 1, and $\theta$ is set to the maximiser for the current particles alone (the particle marginal gradient descent of @kuntz2023particle).
+
+### `pgd`: particle gradient descent {#pgd}
+
+Moves $\theta$ along the mean, over the $N$ particles, of the gradient of the log joint density. That mean estimates the gradient of $\log p(y \mid \theta)$, so no closed form is needed [@kuntz2023particle].
+
+$$\theta \leftarrow \theta + a_k M \bar g, \qquad \bar g = \frac{1}{N}\sum_{i=1}^{N} \nabla_\theta \log p(y, x_i \mid \theta), \qquad a_k = \frac{\texttt{rate}}{(k + 1 + \texttt{offset})^{\texttt{decay}}}$$
+
+**Kind.** A move of its own, on continuous parameters of the model statements.
+
+**Syntax.** `pgd(theta, iterations = K)`, or with a list `[a, b]`, and the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `iterations` | whole number, 1 or more | required | the number of steps |
+| `rate` | number above 0 | 1 | the size of the step |
+| `offset` | number, 0 or more | 0 | delays the fall of the rate |
+| `decay` | number, 0 or more | 0 | how fast the rate falls. With 0, $\theta$ goes on moving around the maximum, and the average is the estimate |
+| `precondition` | `fisher` or `none` | `fisher` | $M$: the inverse of the particles' mean information, from the second derivatives, or the identity |
+| `noise` | `true` or `false` | `false` | add $\sqrt{2a_k/N}\,M^{1/2}\xi$ to each step, with $\xi$ standard normal: the interacting particle Langevin algorithm [@akyildiz2023interacting] |
+| `transform` | as for a move | none | take the steps on another scale, such as `[log(s)]`, or `auto` |
+| `mirror` | see below | none | another way to stay inside bounds |
+| `subsample` | whole number, 1 or more | none | estimate each particle's gradient from this many terms of each likelihood (section \@ref(minibatches)) |
+| `factors` | list of names | those that read $\theta$, and any whose reading is not known | the factors used in the update |
+| `objective`, `information`, `stop` | | `posterior`, 10, none | section \@ref(latent-options) |
+| `weights` | `none`, `ratio` or `ratio(cess = c)` | `none` | section \@ref(latent-ratio) |
+
+**The preconditioner.** With `precondition = fisher`, `rate = 1` is a step of the size that EM would take, whatever the scale of $\theta$ or the number of data. In a direction where the curvature has the wrong sign, its size is used. With `none`, the rate must suit the scale, and must shrink as the data grow.
+
+**Staying inside bounds.** A step can take a scale below 0, or a probability above 1. There are two ways to prevent it.
+
+- `transform = [log(s)]` takes the step on $\log s$. The answer is still the mode of `s` itself. The average is taken on the transformed scale (for `log`, a geometric mean), and the standard errors are for `s`.
+- `mirror` takes the step on a *dual* scale $u = \nabla h(\theta)$ given by a barrier function $h$, then goes back [@crucinio2025mirror].
+
+| `mirror =` | For | $h$ |
+|---|---|---|
+| `log_barrier` | elements with bounds $(a, b)$, one of which may be infinite, taken from the parameter's distribution (`gamma`, `beta`, `unif`, a truncated normal) | $-\log(\theta - a) - \log(b - \theta)$, leaving out an infinite bound |
+| `entropic` | a probability vector with a `dirichlet` distribution | $\sum_j \theta_j \log\theta_j$, so that the vector is multiplied by $e^{\Delta u}$ and still sums to 1 |
+| `[log_barrier(s), entropic(w)]` | a choice for each variable; those not named step as usual | |
+| `none` | the default | |
+
+**Refuses.** `mirror` with `transform`, or with `noise = true`. `noise = true` with `weights = ratio`. `mirror = log_barrier` for a parameter without bounds, or for a probability vector. With `precondition = fisher`, transforms other than `log`, `logit`, `lower` and `upper`: use `none` for `simplex`, `cov` and `corr`. Starting values outside the bounds. A `log_barrier` step that leaves the range of the dual scale also stops the run: give a smaller `rate`.
+
+**Example.** Random effects `x` with mean `mu`.
+
+```
+data { y = [0.5, -1.2, 2.3, 0.1, 1.7] }
+
+model {
+  mu ~ norm(0, 10)
+  for (j in 1:5) x[j] ~ norm(mu, 1)
+  for (j in 1:5) y[j] ~ norm(x[j], 1)
+}
+
+algorithm em {
+  for (j in 1:5) move m = gibbs(x[j])
+  move t = pgd(mu, iterations = 400, stop = converged(score = 1, window = 20))
+  particles = 50
+}
+
+algorithm langevin {
+  move m = unadjusted(langevin(x, diag(5), 0.5))
+  move t = pgd(mu, iterations = 1000, rate = 0.1, precondition = none)
+  particles = 50
+}
+```
+
+```{r,eval=FALSE}
+fit = maximise("effects.ilike", algorithm = "em", initial_values = list(list(mu = -3)))
+```
+
+`lang_pgd_transform.ilike` has a scale parameter whose mode is near 0.
+
+**Advice.**
+
+- Keep `precondition = fisher` if the model has second derivatives.
+- For the moves on $x$, `gibbs` or a Metropolis–Hastings move gives no bias. The papers use an unadjusted Langevin step, as in the section `langevin`, whose bias depends on its size.
+- `noise = true` is meant to help $\theta$ leave a poor local maximum. The noise shrinks as particles are added.
+- `subsample` saves time only when $\theta$ is read by a likelihood with many terms. The moves on $x$ still visit every latent variable, and `precondition = fisher` still uses all the data. So pair it with `precondition = none` and a rate that falls.
+
+### Options of both: objective, errors and stopping {#latent-options}
+
+**`objective`** says what is maximised.
+
+| `objective =` | The answer |
+|---|---|
+| `posterior` | the posterior mode of $\theta$: its prior is included |
+| `likelihood` | the maximum likelihood estimate: $\theta$'s own prior is left out. The distributions of the latent variables given $\theta$ stay in, as they are part of the likelihood. The prior of $\theta$ must be written as a statement, and may not read other parameters |
+
+**`information`** says how standard errors are found. Louis's identity gives the information about $\theta$ from the particles alone [@louis1982finding]: the information if $x$ were observed, less what is lost by not observing it.
+
+| `information =` | How |
+|---|---|
+| a whole number $L$ | after the steps, hold $\theta$ at the average for $L$ more generations and use those particles |
+| `averaged` | collect the terms during the steps, with no extra generations. It draws on many more particles |
+| 0 | no standard errors |
+
+It needs second derivatives in $\theta$ only, so $x$ may be discrete. For a probability vector, the standard errors are for a vector kept summing to 1. If the information is not positive definite, the standard errors are `NA`, with a warning: use more particles or a larger $L$.
+
+**`stop = converged(score = z, window = m)`** ends the steps early, and `iterations` is then the most that are made. It stops when the particles' mean gradient, averaged over the last `window` steps, is within `score` of its standard errors of 0, for every element of $\theta$. For `saem` it waits for the end of the burn-in.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `score` | number above 0 | required | the number of standard errors; 1 to 2 is reasonable |
+| `window` | whole number, 1 or more | 10 | the number of steps averaged; 10 to 20 is reasonable |
+
+The rule treats the steps as independent. When the moves on $x$ mix slowly, it stops later than it might.
+
+**Output.** `maximise` returns:
+
+| Element | What it is |
+|---|---|
+| `average` | the mean over the second half of the steps (after the burn-in): the estimate to use |
+| `optimum` | the last value of $\theta$ |
+| `standard_errors`, `hessian` | from the information; `hessian` is minus it |
+| `standard_errors_mc_error`, `information_mc_error` | the Monte Carlo error of the standard errors and of the information. If it is large, use more particles, more steps or a larger `information` |
+| `path` | $\theta$ and the gain at every step |
+| `iterations`, `stopped_by_score` | the steps made, and whether `stop` ended them |
+| `information_generations`, `information_averaged` | which way the information was found |
+| `objective` | `NA`: the likelihood is not computed, except with `weights = ratio` |
+
+### Finding the highest maximum: `weights = ratio` {#latent-ratio}
+
+By default the particles are not reweighted when $\theta$ changes; the moves on $x$ bring them to the new distribution. With `weights = ratio`, they are weighted by $p(y, x \mid \theta')/p(y, x \mid \theta)$ when $\theta$ moves to $\theta'$. Each step is shortened if need be, so that the conditional effective sample size stays at least half of the particles. `ratio(cess = c)` sets that fraction.
+
+The section may then anneal the likelihood at the same time [@crucinio2025mirror]. At a low power the objective is nearly flat, with few maxima. As the power rises to 1, $\theta$ follows the maximum. This *continuation* can reach the highest of several maxima, where the plain methods stop at the nearest. In a model with parameter `theta` and four latent variables `x`:
+
+```
+algorithm continuation {
+  for (i in 1:4) move m = gibbs(x[i])
+  move t = pgd(theta, iterations = 200, decay = 0.3, weights = ratio)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 100
+}
+```
+
+At each step `target` first chooses the next power, then $\theta$ takes its step. Once the power is 1 it stays there, and the steps go on until `iterations`. If they end before that, `maximise` warns that the estimate is for a tempered likelihood.
+
+**Output.** `path` gains these columns, and `objective` is no longer `NA`:
+
+| Column | What it is |
+|---|---|
+| `log_evidence` | the running estimate of the log objective at each step's $\theta$: $\log p(y \mid \theta) + \log p(\theta)$, or without the prior for `objective = likelihood`. It is `NA` when it cannot be known, as when the prior of $\theta$ reads other parameters |
+| `fraction` | the part of the proposed step that was taken: 1 when it was not shortened |
+| `power` | the power at each step, with annealing, under the name of your sequence's variable |
+
+`objective` is the last value of `log_evidence`, so runs from different starts can be compared by it. It belongs to `average`, where $\theta$ is held for the standard errors, not to `optimum`. (With `information = 0` or `averaged` nothing is held, and it belongs to `optimum`.)
+
+**Refuses.** Sequences other than `annealing`. `target` without a sequence. `noise = true`. A prior that reads the variable of `sequence = parameter(...)`.
+
+**Advice.**
+
+- Use the annealing if you want `log_evidence`. Without it, everything rests on one importance step from the prior, and the estimate can be far too low.
+- For `pgd`, a rate that falls slowly (`decay = 0.3`) and the average suit this form.
+- For `saem`, the burn-in should last until the power reaches 1, so that nothing from a lower power stays in the average. `maximise` warns if it did not.
+- It does not always help. When the labels of a model can be swapped, as in a mixture, the maximum at low power is the symmetric point, and the path can end there.
+
+`lang_pgd_ratio.ilike` is a complete example, with both `pgd` and `saem`.
+
+## The root of a function {#root-finding}
+
+### `robbins_monro`: find where a function is zero {#robbins-monro}
+
+Looks for the value of $\theta$ at which a function $h$ is zero, even when $h$ can only be computed with noise [@robbins1951stochastic]. For example, $h$ may be an observed average minus the average of a few simulations.
+
+$$\theta \leftarrow \theta + a_k\, C\, h(\theta), \qquad a_k = \frac{\texttt{rate}}{(k + 1 + \texttt{offset})^{\texttt{decay}}}$$
+
+**Kind.** A move of its own, run by `find_root` (section \@ref(inference-find-root)). $h$ is not a factor of the model. It is a C++ function of the file that returns its value under the name of the variable, and may draw random numbers from `rng`.
+
+**Syntax.** `robbins_monro(x, h = cpp::h)`, with the options below by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `h` | `cpp::h` | required | `Parameters h(RandomNumberGenerator &rng, const Parameters &parameters)` |
+| `rate` | number above 0 | 1 | the size of the step |
+| `offset` | number, 0 or more | 0 | delays the fall of the rate |
+| `decay` | number, 0 or more | 0.602 | how fast the rate falls. Use 0 for an exact $h$ |
+| `scale` | matrix, or a number | 1 | $C$, which must point the step towards the root. For an $h$ that increases, give $-1$ |
+| `jacobian` | `spsa(c = ...)` | none | estimate the derivatives of $h$ too, and take Newton steps, below |
+| `regularise` | number, 0 or more | `1e-4` | with `jacobian`: keeps the estimate from being singular, as a fraction of its largest singular value |
+| `warmup` | whole number, 0 or more | 0 | with `jacobian`: this many plain steps first, while the estimate builds up |
+| `warmup_rate` | number above 0 | required with `warmup` | the rate of those steps |
+
+**With `jacobian = spsa(c = ...)`** the step is $\theta \leftarrow \theta - a_k \bar J^{-1} h(\theta)$ [@spall2000adaptive]. $\bar J$ is the running mean of estimates from $h$ at $\theta \pm c\Delta$, with $\Delta$ random signs. The settings are those of `hessian = spsa(...)` in the entry for `newton`: `c`, `decay` (0.101), `repeats` (1) and `common` (`true`).
+
+**Refuses.** `factors` and `transform`: $h$ is not the model's, and is defined on the variable's own scale. A function in another language. `scale` with `jacobian`. `warmup` without `jacobian`. `adapt`. `maximise` refuses this move, and `find_root` refuses the others.
+
+**Output.** `find_root` returns `root` (each chain's last point), `average` (the mean of the second half of each path), `h_norm`, `iterations` and `path`.
+
+**Example.** The location of a log-normal simulator whose mean must be 5.
+
+```
+model { theta ~ norm(0, 10) }
+
+cpp {
+Parameters h(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  double t = parameters["theta"][0], s = 0.0;
+  for (int i = 0; i < 20; ++i)
+    s += std::exp(t + rnorm(rng, 0.0, 1.0));
+  Parameters out;
+  out["theta"] = arma::mat(1, 1, arma::fill::value(5.0 - s / 20.0));
+  return out;
+}
+}
+
+algorithm moments {
+  move m = robbins_monro(theta, h = cpp::h, rate = 0.2, decay = 1)
+  termination = iterations(4000)
+}
+```
+
+```{r,eval=FALSE}
+fit = find_root("moments.ilike", initial_values = list(list(theta = 0)))
+fit$average[[1]]
+```
+
+**Advice.** For a noisy $h$, let the rate fall and use `average`. With `decay = 1`, the best `rate` is about 1 over the slope of $h$ at the root; if you do not know it, 0.602 is safer. For an exact $h$, use `decay = 0` with `termination = converged(gradient = 1e-10)`, which here stops when $h$ is that small. Use `jacobian` when $h$ has several elements that affect each other, and give it a `warmup`, because each estimate of the derivatives says something about one direction only. To maximise a function, use `maximise`.

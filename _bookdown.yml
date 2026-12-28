@@ -1,6 +1,6 @@
 book_filename: "ilike docs"
 output_dir: docs
-rmd_files: ["index.Rmd", "language.Rmd", "models.Rmd", "ssm.Rmd", "inference.Rmd", "choosing.Rmd", "mcmc.Rmd", "smc.Rmd", "functions.Rmd", "output.Rmd", "examples.Rmd", "limitations.Rmd", "debugging.Rmd", "old-format.Rmd", "references.Rmd"]
+rmd_files: ["index.Rmd", "tutorials.Rmd", "choosing.Rmd", "file.Rmd", "statements.Rmd", "distributions.Rmd", "factors.Rmd", "integrated.Rmd", "state-space.Rmd", "algorithms.Rmd", "moves.Rmd", "adaptation.Rmd", "smc-settings.Rmd", "optimisers.Rmd", "functions.Rmd", "results.Rmd", "tuning.Rmd", "converters.Rmd", "verified.Rmd", "appendix.Rmd", "names.Rmd", "references.Rmd"]
 language:
   ui:
     chapter_name: "Chapter "

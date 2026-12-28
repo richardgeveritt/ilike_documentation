@@ -1,4 +1,6 @@
-p.caption {
+p.caption, .figcaption {
+  font-size: 0.9em;
+  margin-bottom: 1.5em;
   color: #777;
   margin-top: 10px;
 }

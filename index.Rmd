@@ -1,126 +1,164 @@
---- 
+---
 title: "ilike documentation"
 author: "Richard G. Everitt"
 date: "`r Sys.Date()`"
 site: bookdown::bookdown_site
 output: bookdown::gitbook
 documentclass: book
-bibliography: [ilike_documentation.bib, packages.bib]
+bibliography: [ilike_documentation.bib]
 biblio-style: apalike
 link-citations: yes
 github-repo: richardgeveritt/ilike_documentation
 description: "Documentation for the ilike R package."
 ---
 
-# Preface
-
-```{r include=FALSE}
-# automatically create a bib database for R packages
-knitr::write_bib(c(
-  .packages(), 'bookdown', 'knitr', 'rmarkdown'
-), 'packages.bib')
+```{r setup, include=FALSE}
+library(ggplot2)
+theme_set(theme_bw())
+example_file = function(name) readLines(file.path("examples", name))
+example_output = function(name) readRDS(file.path("examples", "output", name))
+show_file = function(name) cat(example_file(name), sep = "\n")
 ```
 
-This book provides documentation for the R package `ilike`, which can be [accessed here](https://github.com/richardgeveritt/ilike). The package can be installed using the following command in R:
+# (PART) Introduction {-}
 
-```{r,eval=FALSE}
+# What ilike does {#introduction}
+
+ilike is an R package for Bayesian computation. You describe a statistical model and an algorithm in a short text file, and ilike turns the file into fast C++ code and runs it.
+
+It was built for models whose likelihood is **intractable**: hard, or impossible, to evaluate. For example:
+
+- you can simulate from the model, but cannot write its likelihood down (many models in ecology, genetics and epidemiology);
+- the likelihood is an integral over latent variables, as in a state-space model;
+- the likelihood has a normalising constant that depends on the parameters and cannot be computed, as in an Ising model;
+- there are too many observations to visit all of them at every step.
+
+It works just as well for an ordinary model. You can start with one and change only the part that becomes difficult.
+
+## The algorithms {#introduction-algorithms}
+
+| Algorithm | What it gives you |
+|---|---|
+| Markov chain Monte Carlo (MCMC) | dependent draws from a posterior |
+| Importance sampling (IS) | weighted draws, and the evidence |
+| Sequential Monte Carlo (SMC) | weighted draws from a sequence of distributions that ends at the posterior, and the evidence |
+| Particle filters | the hidden states of a state-space model, and its likelihood |
+| Kalman and ensemble Kalman filters | the same, exactly for linear Gaussian models, and approximately for others |
+| Ensemble Kalman inversion | a fast approximate posterior for models with Gaussian noise |
+| Laplace approximation and INLA | an approximate posterior without sampling |
+| Optimisers | a posterior mode or a maximum likelihood estimate |
+| Path and bridge sampling | the evidence, from MCMC or SMC runs |
+
+The **evidence** is the probability of the data under the model, averaged over the prior. It is used to compare models (section \@ref(tutorial-evidence)).
+
+An algorithm can also be used *inside* another. The likelihood in an MCMC run may itself be estimated by a particle filter, by importance sampling, or by simulating data and comparing them with the observed data (approximate Bayesian computation and the synthetic likelihood).
+
+## Installing {#installing}
+
+```{r, eval=FALSE}
 devtools::install_github("richardgeveritt/ilike")
 ```
 
-This installation will take some time, so go and make a cup of tea (or even lunch?) at this point.
+ilike compiles a lot of C++, so this takes some time. You need a C++ compiler: on Windows this comes with Rtools, and on a Mac with the Xcode command line tools. You need the compiler afterwards too, since ilike compiles your models. The HDF5 library must also be installed.
 
-The ilike package contains functions that implement Bayesian computation techniques, focussed on cases when the likelihood is intractable. The functions in the package use statistical models written in the **ilike language**, in a file with the extension `.ilike` (hereby referred to as an ilike file). An ilike file holds the data, the model (priors and likelihoods) and the settings of the inference algorithms. Models can be written directly as statements, as in BUGS, JAGS or Stan (`theta ~ norm(0, 1)`), or by functions written in C++, R, Python or Julia, or by a mixture of the two. Inference algorithms included in the package are:
+## How this book is organised {#book-organisation}
 
-* importance sampling (IS);
-* Markov chain Monte Carlo (MCMC);
-* sequential Monte Carlo (SMC);
-* particle filters (PFs);
-* Kalman filters (KFs) and ensemble Kalman filters (EnKFs).
+- **Part 1** is short, and worth reading in order. It fits a first model and explains the ideas behind ilike.
+- **Part 2** teaches by example. Each tutorial fits one model and introduces a few features. Longer case studies follow.
+- **Part 3** is the reference. Each distribution, move, setting and function has an entry in the same format, so you can look one up without reading the rest.
 
-ilike files include the option to estimate the likelihood using any of the inference algorithms above (with the exception of MCMC), alongside:
+# A first model {#toy-example}
 
-* an exact likelihood;
-* approximate Bayesian computation (ABC);
-* synthetic likelihood (SL).
-<!-- * iterative ensemble Kalman inversion ABC (IEnKI-ABC). -->
-
-We begin the documentation in section \@ref(toy-example) by giving an example of how to use the package, from (a) writing the ilike file and compiling it, to (b) calling the function that runs the inference algorithm, then (c) visualising the output of the algorithm. The documentation then follows the same order, providing full details about every step: chapter \@ref(ilike-files) describes ilike files, chapters \@ref(models) and \@ref(ssm) the models that can be written in them, chapters \@ref(inference) to \@ref(smc) the inference algorithms and their settings, and chapter \@ref(functions) how to write functions in C++, R, Python and Julia. Files written in the earlier format of ilike files (with `/***…***/` headers) are no longer read, but can be converted to the ilike language with `convert_ilike_file()`; appendix \@ref(old-format) describes that format and the conversion.
-
-## Example {#toy-example}
-
-### The model
-
-We are going to use the ilike package to run MCMC to approximate the posterior distribution of a two-dimensional parameter $\theta = (\theta_1,\theta_2)$, where $\theta_1 + \theta_2$ gives the mean of a normal distribution with standard deviation 1.
-
-The model used is:
-
+We fit a model with two parameters, $\theta_1$ and $\theta_2$, whose sum is the mean of the data:
 $$
-\theta \sim \mathcal{MVN}(\mathbf{0}_2,100 \mathbf{I}_2),
+\theta \sim \mathcal{MVN}(\mathbf{0}, 100\,\mathbf{I}), \qquad y_i \sim \mathcal{N}(\theta_1 + \theta_2, 1), \quad i = 1, \ldots, 100.
 $$
-$$
-y_i \sim \mathcal{N}(\theta_1 + \theta_2,1), \quad i = 1, \ldots, 100,
-$$
-where $\mathbf{0}_2$ is the 2-dimensional column vector of zeros and $\mathbf{I}_2$ is the 2-dimensional identity matrix. We fit this model to 100 observations of $y$ drawn from a standard normal distribution.
 
-### ilike file
+The data say a lot about the sum and very little about each parameter separately, so we should see a long, narrow posterior.
 
-The code below gives an example of a valid ilike file, `first.ilike`.
+## The file {#toy-file}
 
-```{r, echo=FALSE, comment=""}
-cat(readLines("examples/language/first.ilike"), sep = "\n")
+A model is written in a text file with the extension `.ilike`. This one is `first.ilike`:
+
+```
+// y[i] ~ N(theta[1] + theta[2], 1) with a N(0, 100 I) prior on theta
+
+data {
+  y = r::get_data()
+}
+
+constants {
+  matrix proposal_covariance
+}
+
+model {
+  theta ~ mvnorm([0, 0], [[100, 0], [0, 100]])
+  for (i in 1:100) y[i] ~ norm(theta[1] + theta[2], 1)
+}
+
+r {
+get_data = function()
+{
+  set.seed(1)
+  rnorm(100)
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(theta, proposal_covariance))
+  termination = iterations(100000)
+}
 ```
 
-Let's not get too hung up on all of the details yet - let's instead focus on the structure of the file. After the first line, a comment describing the model (comments run from `//` to the end of the line), it contains five *sections*, each of which is a keyword followed by braces `{ }`:
+A file is made of **sections**. Each is a word followed by braces.
 
-1. `data { … }` gives the data. Here the data `y` is the result of calling the R function `get_data()`; `r::` says that `get_data` is an R function.
+| Section | What it holds here |
+|---|---|
+| `data` | the data `y`, returned by the R function `get_data`. The prefix `r::` says that it is an R function |
+| `constants` | a value to be given when the file is used: here, the covariance of the proposal. It has no default, so we must give it |
+| `model` | the prior and the likelihood, written much as in the mathematics |
+| `r` | R code, here the function that makes the data |
+| `algorithm mcmc` | an algorithm called `mcmc`: a random walk Metropolis move, for 100,000 iterations |
 
-2. `constants { … }` declares the constants of the file: values that are given when the file is used, by name. Here the constant `proposal_covariance` is the covariance of the MCMC proposal. It has no default value, so it must be given when the algorithm is run.
+A few things to remember:
 
-3. `model { … }` gives the model, in statements that look like the mathematical description above. `theta ~ mvnorm(…)` gives the prior of `theta`; `for (i in 1:100) y[i] ~ norm(…)` gives the distribution of each of the 100 observations. Elements of vectors are numbered from 1, as in R. The vectors and matrices are written in square brackets: `[0, 0]` is a vector and `[[100, 0], [0, 100]]` is a matrix, written row by row. **Important note:** distributions in ilike are named as in R (without the `d`, `r`, `p` or `q` prefix), with the same parameters: `norm(mean, sd)` takes a standard deviation, not a variance or a precision as in BUGS.
+- `norm(mean, sd)` takes a **standard deviation**, as in R. In BUGS it would be a precision.
+- Elements are counted from 1.
+- `[0, 0]` is a vector, and `[[100, 0], [0, 100]]` is a matrix, written row by row.
+- Comments start with `//`.
 
-4. <code>r { … }</code> holds R code: here the function `get_data`, used in the data section.
+A file may have several algorithm sections with different names, so that one model can be fitted in several ways.
 
-5. `algorithm mcmc { … }` gives the settings of an inference algorithm, named `mcmc`. `move m = metropolis(…)` describes one MCMC move, called `m`: a Metropolis move with a multivariate normal random walk proposal on `theta`, whose covariance is the constant `proposal_covariance`. `termination = iterations(100000)` says that the MCMC will be terminated after 100000 iterations. A file may have several algorithm sections, with different names.
+## Compiling and running {#toy-run}
 
-The data, model and algorithm sections together provide everything needed to run the Metropolis algorithm: we refer to this as a "recipe". To use the file it must first be compiled into an ilike "recipe" object. To do this we call
-
-```{r,eval=FALSE}
+```{r, eval=FALSE}
 library(ilike)
 recipe = compile("first.ilike")
-```
 
-Compiling turns the model statements into C++ code and compiles it, so this takes a few seconds the first time; a file that has been compiled before is found in a cache, so compiling it again is quick.
-
-### Running MCMC
-
-We run the Metropolis algorithm on this recipe by calling:
-
-```{r,eval=FALSE}
 MCMC(recipe,
      results_name = "first",
      initial_values = list(list(theta = c(0, 0))),
      constants = list(proposal_covariance = 0.01 * diag(2)))
 ```
 
-The first argument is the `recipe` we compiled in the previous step. `results_name` specifies the folder where the results will be written. `initial_values` gives the initial values of the chain. `constants` gives the values of the constants, by name: here the proposal covariance. The recipe has only one algorithm section, so `MCMC` uses it; with several, the one to use is chosen with `algorithm = "mcmc"`.
+`compile()` turns the file into C++ code and compiles it. This takes a little while the first time. After that it is quick, because ilike keeps what it compiled. The result is called a **recipe**: everything needed to run the algorithms in the file.
 
-No output is provided to the R console on running an MCMC algorithm - it can be found in the folder `results_name`, which is created in the current working directory. The following section gives an example of loading the output into R, and plotting it.
+`MCMC()` runs the chain. `initial_values` is a list with one entry for each chain, and each entry is a named list of the parameters' starting values. The results do not appear in the console. They are written to a folder named by `results_name`, here `first`, in the working directory.
 
-### Visualising the output
+## Looking at the results {#toy-results}
 
-The ilike package contains functions for loading the output from ilike algorithms into R, in a format amenable to summarising or plotting. For this simple example, we can plot the output as a scatter plot using the [`ggsmc`](https://CRAN.R-project.org/package=ggsmc) package.
-
-```{r,eval=FALSE}
+```{r, eval=FALSE}
 output = load_mcmc_output("first")
 library(ggsmc)
-plot_scatter(output, x_parameter = "theta", x_dimension = 1, y_parameter = "theta", y_dimension = 2, mcmc = TRUE)
+plot_scatter(output, x_parameter = "theta", x_dimension = 1,
+             y_parameter = "theta", y_dimension = 2, mcmc = TRUE)
 ```
 
 ![](toy_scatter.png)
 
-We can plot trace plots using, for example, [`ggmcmc`](https://CRAN.R-project.org/package=ggmcmc)
+`output` is a data frame with one row for each element of each parameter at each iteration. The plot shows the long, narrow posterior we expected. A trace plot shows how the chain moves through it:
 
-```{r,eval=FALSE}
+```{r, eval=FALSE}
 output = load_mcmc_output("first", ggmcmc = TRUE)
 library(ggmcmc)
 ggs_traceplot(output)
@@ -128,12 +166,203 @@ ggs_traceplot(output)
 
 ![](toy_trace.png)
 
+The chain wanders slowly. Its steps have to be short to stay inside the narrow direction, so it takes a long time to travel along the wide one. The first tutorial shows how ilike can choose better steps for itself.
+
+# How ilike works {#how-ilike-works}
+
+This chapter explains the ideas that the rest of the book uses. It has no options: those are in the reference.
+
+## From a file to results {#file-to-results}
+
+1. You write a file with data, a model and one or more algorithms.
+2. `compile()` turns it into a recipe.
+3. A function such as `MCMC()` or `SMC()` runs one of the algorithms.
+4. The results are written to a folder.
+5. A function such as `load_mcmc_output()` reads them into R.
+
+The model does not mention the algorithm, so you can change one without the other. Values that you want to vary between runs are declared as constants, and given in R without compiling again.
+
+## The target {#the-target}
+
+Let $\theta$ stand for all the unknowns and $y$ for the data. The posterior is
+$$
+\pi(\theta) = \frac{p(\theta)\, f(y \mid \theta)}{Z}, \qquad Z = \int p(\theta)\, f(y \mid \theta)\, d\theta,
+$$
+where $p$ is the prior, $f$ the likelihood and $Z$ the evidence. We call $\pi$ the **target**. Most algorithms need only the numerator, and work without knowing $Z$. Some also estimate it.
+
+The posterior is described by draws $\theta^1, \ldots, \theta^N$, sometimes with weights. An expectation is then a (weighted) average over the draws.
+
+## Factors {#factors}
+
+In ilike the numerator is a product of **factors**. Each statement in the model adds a factor or part of one: a prior for a parameter, a likelihood for some data. A factor can be
+
+- a statement, such as `y ~ norm(mu, 1)`;
+- a function that you write in C++, R, Python or Julia;
+- an *estimate*, made by running simulations or another algorithm.
+
+You can mix the three in one model. This is the main idea of the package: when one part of a model becomes intractable, you replace that factor and keep the rest.
+
+## Exact and estimated likelihoods {#estimated-likelihoods}
+
+It may seem dangerous to put an estimate where a likelihood should be. For MCMC, importance sampling and SMC it is safe if the estimate is **unbiased**: right on average, and never negative. The algorithm then has exactly the target it would have with the true likelihood [@andrieu2010particle]. This is called the pseudo-marginal argument. An algorithm that exploits it is right for any number of simulations, but slow if the estimate is noisy.
+
+Three cases are worth telling apart:
+
+| The factor is | Example | The posterior you get |
+|---|---|---|
+| exact | statements, a Kalman filter for a linear Gaussian model | the posterior |
+| an unbiased estimate | a particle filter, importance sampling | the posterior |
+| an approximation, or an estimate of one | ABC, the synthetic likelihood, a Laplace approximation | close to the posterior; how close depends on the method |
+
+Estimates have a cost. They have no gradient, unless the entry in the reference says otherwise, and moves that need exact values refuse them.
+
+## Moves {#moves-idea}
+
+A **move** takes a point and returns a new one, in a way that leaves the target unchanged. The simplest is a Metropolis move:
+
+1. **propose** a new point $\theta^*$ near $\theta$;
+2. **accept** it with a probability that depends on how likely the new point is compared with the old one; otherwise stay at $\theta$.
+
+An algorithm section may have several moves, for example one for each parameter. MCMC repeats them for many iterations. The early iterations depend on where the chain started and should be discarded (the **burn-in**). Later ones are draws from the posterior, but neighbours are alike. The **effective sample size** says how many independent draws they are worth.
+
+Good proposals make all the difference. A move can **adapt** its proposal: learn a good size and shape from the chain itself.
+
+## Importance sampling {#importance-idea}
+
+Importance sampling draws all its points at once from another distribution $q$, often the prior, and gives each a weight:
+$$
+w^i \propto \frac{p(\theta^i)\, f(y \mid \theta^i)}{q(\theta^i)}.
+$$
+
+The average of the weights, before they are normalised, estimates the evidence without bias. It works well when $q$ is close to the posterior and has wider tails. When it is not, a few points carry nearly all the weight. The effective sample size of the weights shows this: near the number of points is good, near 1 is useless.
+
+## Sequential Monte Carlo {#smc-idea}
+
+SMC reaches a difficult target through a sequence of easier ones. A common choice raises the likelihood to a power that grows from 0 (the prior) to 1 (the posterior). A population of points, called **particles**, follows the sequence. With MCMC moves, each step
+
+1. **reweights** the particles for the new target;
+2. **resamples** them, if the weights have become uneven: particles with large weights are copied and those with small weights are dropped;
+3. **moves** each particle with MCMC, so that the copies spread out.
+
+SMC has three advantages over a single chain. It can cover several modes, since the prior covers them all. It estimates the evidence. And it can choose its own settings: the next target from how uneven the weights would be, and the proposal from the particles.
+
+The sequence need not be a power. It can bring in the data a few at a time, or lower the tolerance of an ABC likelihood.
+
+## State-space models and filters {#filters-idea}
+
+In a state-space model a hidden state $x_t$ changes over time, and each observation $y_t$ depends on the state at that time. A **filter** passes through the observations in order and describes $x_t$ given what has been seen so far. It also gives the likelihood of the parameters.
+
+A Kalman filter does this exactly for a linear Gaussian model. A particle filter does it for any model you can simulate, with SMC steps through time: move the particles with the model, weight them by the new observation, and resample. Its estimate of the likelihood is unbiased, so it can stand in for the likelihood in an MCMC run for the parameters.
+
+# Getting help {#getting-help}
+
+## Checking a file {#checking-files}
+
+`check_ilike_model("model.ilike")` compiles a file and gives a short report. If something is wrong it says where, by line and column. When a run stops with a message that you do not understand, look in section \@ref(debugging), which lists common messages with their causes.
+
+Two habits prevent most trouble: start from an example file that is close to your model, and run a new file for a few iterations before a long run.
+
+## Describing what you did {#describing-runs}
+
+`write_model()` and `write_algorithm()` (sections \@ref(write-model) and \@ref(write-algorithm)) write a model and an algorithm out in mathematics, as LaTeX or markdown. They are useful for a paper, and also as a check that the file says what you meant.
+
+## An app: `ilike_app()` {#app}
+
+`ilike_app()` opens an app in the browser, running on your own machine, for writing and running ilike files without writing R code. It has three tabs:
+
+- **Model**: an editor for an ilike file, one of yours or one of the examples that come with the package, with a button that checks that it compiles.
+- **Run**: runs one of the file's algorithms, shows its progress, and can stop it. The algorithms are those of `MCMC()`, `SMC()`, `IS()`, the filters `PF()`, `KF()` and `EnKF()`, `IENKI()`, `Laplace()`, `INLA()` and `maximise()`. The app chooses the one that the section seems to be for; choose another under *Run by* if it is not what you want. It also gives the R code that does the same, to copy into a script.
+- **Results**: plots of the run and a table of posterior summaries, with effective sample sizes and, for MCMC, R-hat. For a filter, the mean and an interval of the state at each time. For `maximise()`, the optimum with its standard errors, each start and the path of the search. For the others but MCMC, the log marginal likelihood or its estimate.
+
+`ilike_app("model.ilike")` opens a file. The app needs some more packages:
+
+```{r,eval=FALSE}
+install.packages(c("shiny", "bslib", "callr", "shinyAce", "ggmcmc"))
+remotes::install_github("richardgeveritt/ggsmc")   # the plots of the algorithms with particles
+remotes::install_github("richardgeveritt/ggilike") # the summary of MCMC (optional)
+```
+
+**The assistant**, a panel at the right of every tab, is the chat of `ilike_assistant()` (next section). In the app it can also read the editor, the last check and the last run, so you can ask "why does this not compile?" or "did this run work?" without pasting anything. The buttons *Explain this error* and *Ask about these results* do this for you. It can propose changes to your file, which you accept or reject, and fill in the Run tab; it cannot change your file or start a run itself. It needs the packages ellmer and shinychat and an account with a model's provider, who is sent what it reads. Untick the box in the panel to stop it reading, or use `ilike_app(chat = FALSE)` to leave it out.
+
+Results are deleted at the next run and when the page is closed, unless you keep them. Give them a name on the Run tab before the run, or press *Keep* on the Results tab after it: they are then in a folder of that name beside the model file, and the app shows the R code that loads them. You can also download
+
+- the sample as a CSV file, for Python, Julia, Excel and so on (for a Kalman filter, the means and standard deviations at each time);
+- each table as a CSV file;
+- everything as an `.rds` file, which `readRDS()` reads in R: a list with the loaded results (`output`) and what the function returned (`value`). For `INLA()` and `maximise()` there is no folder to keep, so this is the way to keep their results.
+
+The app runs the code in a model file, so open only files you trust. `MFDS()` and `unbiased_MCMC()` are run from R only.
+
 ## Help from AI assistants {#ai-assistants}
 
-The ilike language is specific to ilike, so an AI assistant that has not read this book will guess at its syntax, and usually guess wrongly. There are several ways to give one the book:
+An assistant that has not read this book will guess at the ilike language, and usually guess wrongly. There are several ways to give it the book:
 
-- **Your own assistant.** The book is available as plain text for AI assistants: [`llms-core.txt`](llms-core.txt) holds what is needed to write ilike files (this preface and the chapters on ilike files, models and inference), [`llms-full.txt`](llms-full.txt) the whole book, and [`llms.txt`](llms.txt) an index. Give one of these to your assistant, or its address. The R functions are described in the same way at <https://richardgeveritt.github.io/ilike/llms.txt>.
-- **AI coding agents** (Claude Code and others that read *skills*). `install_ilike_skill("~/.claude/skills")` installs a skill that tells the agent where the documentation and the example files are, and to check every file it writes with `check_ilike_model()`, which compiles the file and reports any error with its line and column.
-- **A chat assistant in R.** `ilike_assistant()` opens a chat, in the browser or the R console, with a model that has this book and the example files that come with the package, and that checks the files it writes by compiling them in your R session. It uses the [ellmer](https://ellmer.tidyverse.org) package and your own account with a model provider (Anthropic by default, or any provider ellmer supports, including local models through Ollama), so you pay the provider for what you use.
+| You use | Do this | Can it check its files? |
+|---|---|---|
+| R | run `ilike_assistant()`, a chat that knows this book and the example files. It needs an account with a model's provider (section \@ref(assistant-setup)), some of which are free (section \@ref(assistant-models)) | yes |
+| the app | open the assistant's panel in `ilike_app()` (section \@ref(app)). It needs the same account | yes |
+| a coding agent that reads *skills* | run `install_ilike_skill("~/.claude/skills")` in R for Claude Code, or `install_ilike_skill("~/.agents/skills")` for OpenAI's Codex. The skill tells the agent where the documentation and examples are, and to check every file it writes | yes |
+| a chat on the web, such as ChatGPT or Claude | attach [`llms-core.txt`](llms-core.txt), which has what is needed to write files, or [`llms-full.txt`](llms-full.txt), the whole book. [`llms.txt`](llms.txt) is an index | no |
+| [NotebookLM](https://notebooklm.google.com) | add the address of [`llms-full.txt`](llms-full.txt) as a source, and ask questions about the book. It needs no key and no R packages | no |
 
-Whichever you use, compile the files an assistant writes, and run them briefly before trusting them: `check_ilike_model("model.ilike")` gives a short report.
+Where the assistant cannot check its files, check them yourself with `check_ilike_model("model.ilike")`.
+
+Always read the files that an assistant writes, and make sure that the model is the one you meant. A file that compiles can still be the wrong model. Free and smaller models make more mistakes. The R functions are also described for assistants at <https://richardgeveritt.github.io/ilike/llms.txt>.
+
+### Setting up `ilike_assistant()` {#assistant-setup}
+
+The assistant sends your messages to a language model run by a provider that you choose, using your own account with them. Nothing goes to the authors of ilike. These steps are for Anthropic (the Claude models), which is the default. The assistant in the app is set up in the same way.
+
+1. **Install the R packages it uses**, then restart R. (`S7` is in the list because `shinychat` does not load with older versions of it.)
+
+    ```r
+    install.packages(c("ellmer", "shinychat", "S7"))
+    ```
+
+2. **Get an API key.** Sign up at the [Claude Console](https://platform.claude.com), buy some credit, and create a key ([instructions](https://platform.claude.com/docs/en/get-api-key)). Copy it when it is shown, since it is shown only once. This account is separate from a subscription to the Claude app.
+
+3. **Tell R the key.** Open the file `.Renviron`, which R reads when it starts:
+
+    ```r
+    file.edit("~/.Renviron")
+    ```
+
+    Add the line `ANTHROPIC_API_KEY=sk-ant-...`, with your own key, and end it with a new line. Save the file and restart R. Treat the key like a password: keep it out of scripts and of anything you share.
+
+4. **Check that it works.** This should print a short reply:
+
+    ```r
+    ellmer::chat_anthropic()$chat("Say hello")
+    ```
+
+5. **Start the assistant**, in the browser or in the R console:
+
+    ```r
+    ilike_assistant()
+    ilike_assistant(interface = "console")
+    ```
+
+**If R cannot find the key** ("Can't find env var"), check the line in `.Renviron`, and that you have restarted R since adding it. If your project's folder has its own `.Renviron`, R reads that one instead of the one in your home folder.
+
+**Cost.** You pay the provider for what you use. The first message of a chat costs the most, because it sends the model part of this book. With `ilike_assistant(documentation = "none")` it sends much less, and the model looks things up when it needs to.
+
+**Saved chats.** The chat in the browser is saved in a folder called `.shinychat` in the working directory, so that you can open it again. `ilike_assistant(save_chat = FALSE)` saves nothing.
+
+### Other models, and free ones {#assistant-models}
+
+`ilike_assistant()` accepts any chat made by the [ellmer](https://ellmer.tidyverse.org) package. Follow the steps above, with these differences:
+
+| Provider | Key from | Line in `.Renviron` | Chat to give | Paid? |
+|---|---|---|---|---|
+| OpenAI | [OpenAI platform](https://platform.openai.com/api-keys) | `OPENAI_API_KEY=...` | `ellmer::chat_openai()` | yes, separately from ChatGPT |
+| Google Gemini | [Google AI Studio](https://aistudio.google.com/docs/api-key) | `GEMINI_API_KEY=...` | `ellmer::chat_google_gemini(model = "gemini-3.6-flash")` | [some models are free](https://ai.google.dev/gemini-api/docs/pricing), within limits |
+| Ollama, on your own computer | none | none | `ellmer::chat_ollama(model = "...")` | free |
+
+For example, with Gemini's free tier:
+
+```{r, eval=FALSE}
+gemini = ellmer::chat_google_gemini(model = "gemini-3.6-flash")
+ilike_assistant(gemini, documentation = "none")
+```
+
+- **Gemini.** `documentation = "none"` keeps the messages small, which helps to stay within the free limits. Read Google's [terms](https://ai.google.dev/gemini-api/terms): depending on where you live, Google may use what you send on the free tier to improve its products, and people may read it.
+- **Ollama.** [Ollama](https://ollama.com) runs models on your own computer, so your messages stay there. It needs a lot of memory and a model that can use tools, such as `gpt-oss:20b`. Set its [context length](https://docs.ollama.com/context-length) to at least 64,000 tokens, and use `documentation = "none"`.

@@ -1,0 +1,783 @@
+# Latent variables: integrated out or estimated {#latent-variables}
+
+Many models have *latent variables*: random effects, allocations to clusters, the path of a hidden process, the random inputs of a simulator. This chapter describes how to remove them from the parameters, so that an algorithm works on the likelihood of the other parameters alone. Some ways are exact, some give an unbiased estimate, and some are approximations. You need this chapter if your model has latent variables that move slowly, or that you do not want to sample at all.
+
+## Choosing a way {#choosing-latent}
+
+There are three routes.
+
+- **Keep them.** The latent variables are parameters like any other.
+- **`integrate u with ...`** is a statement in the model section. The latent variable `u` is written with model statements, in the same file.
+- **`factor f = pf(inner)`** and its relatives are factors that run a filter on a state-space model in another file (chapter \@ref(ssm)).
+
+| Write | For latent variables that are | The likelihood is | Gradient in the other parameters | Draws of the latent variables afterwards |
+|---|---|---|---|---|
+| nothing: keep them as parameters | anything | exact, given the latent variables | yes | they are in the results |
+| [`integrate u with is(...)`](#integrate-is) | anything you can draw from its distribution | an unbiased estimate (except with `smoothing = pareto`) | no, except with `as = P` | with `keep = true` |
+| [`integrate u with smc(...)`](#integrate-smc) | the same, when `is` is too variable | an unbiased estimate with a fixed sequence | no | with `keep = true` |
+| [`integrate u with laplace()`](#integrate-laplace) | continuous, with a smooth density | an approximation, exact for a Gaussian model | yes, exact for the approximation | from the Gaussian approximation |
+| [`integrate u with conjugate`](#integrate-conjugate) | of a family with a closed form | exact | yes | none |
+| [`integrate x with forward`](#integrate-forward) | a chain with values $1, \ldots, K$ | exact | yes | exact |
+| [`integrate z with enumeration`](#integrate-enumeration) | independent, with values $1, \ldots, K$ | exact | yes | exact |
+| [`pf(inner)`](#algorithmic-pf) | the path of any state-space model | an unbiased estimate | no | with `path = x` |
+| [`kf(inner)`](#algorithmic-kf) | the path of a linear-Gaussian model | exact | no | none; the filter's means and covariances can be stored |
+| [`forward(inner)`](#algorithmic-forward) | the path of a state with values $1, \ldots, K$ | exact | yes | exact, with `path = x` |
+| [`enkf(inner)`](#enkf-factor) | a path measured with Gaussian noise | an approximation, and random | no | approximate, with `path = x` |
+| [`ssm(inner, path = x)`](#ssm-factor) | the path of any state-space model, kept as a parameter | exact, given the path | yes | the path is in the results |
+
+"Draws afterwards" are made by the move `sample_path` (section \@ref(sample-path)). Where the table says that there is no gradient, a gradient estimated from values of the density may still be possible (section \@ref(estimated-gradients)).
+
+**Advice.** Take the first of these that applies.
+
+1. An exact sum or integral: `conjugate`, `enumeration`, `forward` or `kf`.
+2. `laplace`, for a latent Gaussian field with data that inform it well.
+3. `is(..., by = element)`, for random effects that are independent given the other parameters.
+4. `pf`, for a general state-space model.
+5. `smc`, when the draws of `is` rarely come near the data, as in ABC with a small tolerance.
+
+Keeping the latent variables is often as good, especially with `nuts` on a model written in non-centred form.
+
+**What "unbiased" buys.** MCMC with an unbiased estimate of the likelihood still has the exact posterior as its target: this is *pseudo-marginal* MCMC. The estimate at the current point is kept until a proposal is accepted. If the estimate is very variable, the chain sticks where it happened to be high, so give the estimate enough points. `estimate_variability()` measures this (section \@ref(estimate-variability)).
+
+## The statement `integrate` {#integrate}
+
+```
+integrate u with method
+```
+
+The statement goes in the model section, with the model statements for `u` and for the data. It makes one factor, named after `u`, which holds the integral
+$$p(y \mid \theta) = \int p(y \mid \theta, u)\, p(u \mid \theta)\, du.$$
+The distribution of `u`, and every data term that depends on `u` (directly or through deterministic nodes), go inside this factor. They are no longer factors of the model by themselves.
+
+| Rule | |
+|---|---|
+| Moves | `u` is no longer a parameter, so a move on it is refused. `sample_path(u)` and, where their entries allow it, `pimh(u)` and `conditional_smc(u)` draw it from the factor |
+| Other parameters | the distribution of another parameter may not depend on `u` |
+| The variable | `u` may be a number, a vector or a matrix |
+| Likelihoods written as functions | ilike cannot see what a function reads, so such a factor stays outside, unless `u` is the model's only parameter or one of the variables made by `reparameterise` (section \@ref(active-subspaces)) |
+| Unknown normalising constants | `u` may not be a parameter of the unknown constant of a field such as `ising` |
+
+**How many statements a model may have.**
+
+| Method | How many | A list, `integrate [u, v] with ...` |
+|---|---|---|
+| `is`, `smc`, `laplace` | one statement in all, whichever of the three it is | `laplace` only |
+| `conjugate` | any number, one for each variable | a normal mean with its inverse-gamma variance |
+| `forward` | any number, one for each chain | several chains in step |
+| `enumeration` | any number, one for each variable | no |
+
+A variable can be integrated out only once.
+
+### `is`: importance sampling {#integrate-is}
+
+For each value of the other parameters, draws points from the distribution of `u` and averages the density of the data over them:
+$$\hat p(y \mid \theta) = \frac{1}{N} \sum_{n=1}^{N} p(y \mid \theta, u^{(n)}), \qquad u^{(n)} \sim p(u \mid \theta).$$
+
+**Kind.** A method for `integrate`. The other algorithm may be MCMC, importance sampling or SMC. When the data have an ABC distribution, this is the usual ABC estimate of the likelihood from `points` simulations, and `abc(...)` is another name for `is(...)`.
+
+**Syntax.** `integrate u with is(points = N)`, with every option by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `points` | whole number, 1 or more | required | the number $N$ of points |
+| `by` | `whole` or `element` | `whole` | one average over the whole of `u`, or a product of averages, one for each element (below) |
+| `correlated` | `blocks(K)` | none | with `by = element`: a proposal draws the points of only one of $K$ blocks of elements afresh |
+| `random_numbers` | `independent`, `rqmc` or `rqmc(scramble = owen)` or `rqmc(scramble = shift)` | `independent` | where the points come from (below) |
+| `keep` | `true` or `false` | `false` | keep the points, so that `u` can be drawn or loaded afterwards |
+| `smoothing` | `none` or `pareto` | `none` | smooth the largest weights. The estimate is less variable, but biased |
+| `anneal` | `outside` or `inside` | `outside` | under an annealing SMC: raise the estimate to the power, or each point's likelihood |
+| `as` | name | none | hold the points in a variable of the model with this name, one row for each (section \@ref(active-subspaces)) |
+| `parallel` | `true` or `false` | `false` | weight the points in parallel threads |
+| `grain_size` | whole number, 0 or more | 100000 | the number of points for each parallel task |
+
+**One element at a time.** Use `by = element` when the elements of `u` are independent given the other parameters, and each data term reads at most one of them, as with random effects. The estimate is
+$$\prod_i \frac{1}{N} \sum_n p(y_i \mid \theta, u_i^{(n)}),$$
+which is still unbiased and far less variable than one average over the whole of `u`.
+
+With `correlated = blocks(K)`, the elements are split into $K$ blocks with their own random numbers, and each proposal in MCMC renews only one block [@tran2016block]. The estimates at the current and proposed points are then alike, with a correlation of about $1 - 1/K$, and the chain accepts more often.
+
+**Quasi-random points.** `random_numbers = rqmc` takes the points from a randomised Sobol' point set [@owen1995randomly; @lecuyer2008randomized], which covers the distribution of `u` more evenly than independent draws. Each estimate has a new randomisation, so it stays unbiased.
+
+- Every statement of `u` must have one of the distributions `norm`, `mvnorm`, `lnorm`, `unif`, `exp`, `gamma`, `chisq`, `invgamma`, `beta`, `t`, `cauchy`, `halfnorm`, `halfcauchy`, `weibull`, `laplace` or `logis`, with all its arguments given. The arguments may depend on other parameters, but not on `u`.
+- A number of points that is a power of 2 (16, 32, 64) is best, and a message says so otherwise.
+- `rqmc(scramble = shift)` is a cheaper randomisation, and usually a little less accurate than the default, `owen`.
+- The gain is largest with `by = element`, where each average is over one dimension, and fades as the dimension grows.
+
+**With a decreasing ABC tolerance.** Under `sequence = parameter(epsilon, ...)`, SMC on the other parameters is ABC-SMC [@DelMoral2012g; @kerama2022rare]. Each particle keeps its own points, which are weighted again at each tolerance and not drawn again. A move on the parameters brings new points. Choosing the tolerances adaptively is correct but slow, since each trial tolerance weighs every point again.
+
+**Refuses.**
+
+- `correlated` without `by = element`, or together with `random_numbers = rqmc`.
+- `random_numbers = rqmc` with `as`, with a discrete distribution, or for a variable written by rows (`u[i, ] ~ ...`).
+- `by = element` with options other than `points`, `correlated` and `random_numbers`, with an outer sequence that changes this factor (annealing, or a tolerance), or for a variable written by rows or whose elements depend on each other.
+- `anneal = inside` when the outer SMC has another sequence that changes the factor.
+
+**Output.** With `keep = true`, `sample_path(u)` draws `u` along an MCMC chain. The kept points can also be loaded with `load_smc_output(results, nesting_level = 1, factor = k)`, where `k` is the factor's position. Under a decreasing tolerance or `anneal = inside` they are stored for each stored outer particle, but `sample_path` is then not available. The last move iteration's points are weighted at the target's tolerance, so with the outer weights they are a sample from the joint posterior. Those of earlier iterations are weighted at the previous tolerance.
+
+**Example.** Groups with random effects:
+
+```
+data {
+  y = [[1.1, 1.8, 2.2], [2.2, 2.8, 1.3], [-0.3, -0.4, -1.3], [0.5, 0.4, 1.8]]
+}
+
+model {
+  mu ~ norm(0, 10)
+  for (i in 1:4) u[i] ~ norm(mu, 1)
+  for (i in 1:4) for (j in 1:3) y[i, j] ~ norm(u[i], 1)
+  integrate u with is(points = 64, by = element, random_numbers = rqmc)
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 0.5))
+  termination = iterations(10000)
+}
+```
+
+A complete example is `lang_random_effects_rqmc.ilike` in `system.file("extdata", package = "ilike")`. For a simulator with its random inputs integrated out, see section \@ref(reparameterised-simulators).
+
+**Advice.** Use `by = element` whenever it is allowed. Do not use `smoothing = pareto` in MCMC if you want the exact posterior. If a few hundred points are not enough, use `smc`.
+
+**See also.** `averaged` and `conditional_is` (chapter \@ref(mcmc)), which keep `u` as a parameter.
+
+### `smc`: an SMC sampler inside {#integrate-smc}
+
+For each value of the other parameters, runs an SMC sampler over `u`, from its distribution towards its distribution given the data. The sampler's estimate of the evidence is the likelihood. Use it when few draws of `u` from its distribution come near the data. With ABC tolerances as the sequence, this is rare-event ABC [@prangle2018rare], and `rare_event_abc(...)` is another name for `smc(...)`.
+
+**Kind.** A method for `integrate`. The other algorithm may be MCMC, importance sampling or SMC.
+
+**Syntax.** `integrate u with smc(particles = N, move = ..., sequence = ...)`, with every option by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `particles` | whole number, 1 or more | required | the number of particles |
+| `keep` | `true` or `false` | `false` | keep the final particles, so that `u` can be drawn afterwards |
+| `anneal` | `outside` or `inside` | `outside` | under an annealing SMC: raise the estimate to the power, or let the inner sampler follow the annealing |
+| `grain_size` | whole number, 0 or more | 64 | the number of particles moved together |
+| `parallel` | `true` or `false` | `false` | has no effect here; give `parallel = TRUE` to the outer algorithm |
+
+The other options are the settings of an SMC algorithm section, written as arguments. Chapter \@ref(smc) describes them.
+
+| Name | Meaning |
+|---|---|
+| `move` | a move on `u`, without a name. Write `move = ...` once for each move |
+| `sequence` | how the sampler goes from the distribution of `u` to the target. Required, unless the outer SMC's sequence changes this factor |
+| `target` | choose the steps adaptively, such as `target = cess(0.9)` |
+| `termination` | how many times the moves are made at each step |
+| `resampling`, `resampling_scheme` | when and how the particles are resampled |
+| `smoothing` | smooth the largest weights |
+| `weighting`, `kernel` | use a `kernel` with `weighting = backward` or `marginal` in place of moves (section \@ref(smc-weighting)) |
+| `twisting` | with `weighting = backward` and a fixed sequence: `controlled(...)` (section \@ref(smc-controlled)) |
+| `tree` | divide-and-conquer SMC over the elements of `u` (section \@ref(dc-smc)), for elements that fall into groups |
+
+**Following an outer sequence.** When the outer algorithm is SMC with a decreasing tolerance, write `smc(...)` without `sequence` and `target`. Each outer particle then has its own sampler on `u`, which follows the outer tolerances [@kerama2022rare]:
+
+```
+model {
+  theta ~ norm(0, 3)
+  integrate u with smc(particles = 50, move = metropolis(norm_rw(u, 0.5)), termination = iterations(3))
+  u ~ norm(theta, 1)
+  ybar ~ abc_uniform(u, epsilon)
+}
+
+algorithm smc {
+  move a = metropolis(norm_rw(theta, 1.5))
+  sequence = parameter(epsilon, [Inf, 0.5])
+  target = cess(0.9)
+  particles = 1000
+}
+```
+
+**Refuses.**
+
+- No `sequence`, when no outer sequence changes the factor; or a `sequence` or `target` of its own when one does, or with `anneal = inside`.
+- With `kernel` or `tree`: following an outer sequence, `anneal = inside`, and `keep = true`. With `kernel`, also `parallel = true`. With `tree`, a `weighting` other than `invariant`.
+- `sample_path(u)` when an outer SMC sequence changes the factor.
+
+**Output.** As for `is`. When the sampler chooses its own steps, it may take a different number of them at each outer point. In the loaded output, `Target` then counts each run's own steps, and a run's final particles are the rows with its largest `Target`.
+
+**Example.** A simulator with five random inputs, whose summary `s` is compared with the observed one:
+
+```
+data { ybar = [0.9] }
+
+model {
+  theta ~ norm(0, 3)
+  integrate u with smc(particles = 100,
+                       move = metropolis_hastings(pcn(u, [0, 0, 0, 0, 0], diag(5), 0.8)),
+                       sequence = parameter(epsilon, [Inf, 2, 1, 0.5]),
+                       termination = iterations(3))
+  u ~ mvnorm([0, 0, 0, 0, 0], diag(5))
+  s <- cpp::summary_of(u, theta)
+  ybar ~ abc_uniform(s, epsilon)
+}
+
+cpp {
+arma::mat summary_of(const arma::mat &u, const arma::mat &theta)
+{
+  return theta + arma::accu(u)/5.0;
+}
+}
+```
+
+**Advice.** Two moves suit `u` well. `pcn` (section \@ref(pcn)) leaves a Gaussian distribution of `u` unchanged, so it works in many dimensions. A random walk scaled from the particles, `metropolis(mvnorm_rw(u, S, 0.1), smc_adapt = gaussian(2.38))`, needs no Gaussian. When the data that depend on `u` have ABC distributions and the outer algorithm is MCMC, a proposal that is certain to be rejected stops its sampler early. The chain is the same, but cheaper.
+
+**See also.** `conditional_smc` with a sampler of its own (section \@ref(conditional-smc-sampler)).
+
+### `laplace`: the Laplace approximation {#integrate-laplace}
+
+Replaces the distribution of the latent variables given the data by a normal one, centred at its mode, as INLA does [@rue2009approximate]. For latent Gaussian fields: random effects, random walks, spatial effects.
+
+$$\log \hat p(y \mid \theta) = \log p(y, \hat x_\theta \mid \theta) + \tfrac{d}{2} \log 2\pi - \tfrac12 \log |H_\theta|$$
+
+Here $\hat x_\theta$ is the mode of `x` given the data and $\theta$, found by Newton's method, $d$ is the number of elements, and $H_\theta$ is minus the matrix of second derivatives at the mode.
+
+**Kind.** A method for `integrate`. There are no random numbers, so any algorithm on the other parameters may be used: MCMC, SMC, importance sampling, `maximise`, `Laplace` and `INLA` (section \@ref(inference-inla)).
+
+**Syntax.** `integrate x with laplace()` or `integrate [beta, x] with laplace()`, with the options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `tolerance` | number above 0 | `1e-8` | Newton's method stops when the norm of the gradient is below this |
+| `max_iterations` | whole number, 1 or more | 100 | the most Newton steps at each point |
+| `sparse` | `auto`, `true` or `false` | `auto` | use sparse matrices; `auto` does so above 200 elements |
+| `hessian` | `exact` or `differences` | `exact` | second derivatives from the model, or from differences of the exact gradient |
+
+**When it is exact.** When `x` given the data and the parameters is normal: normal data whose means are linear in `x`. Otherwise the error is small when the data inform each element well, and larger for sparse counts or binary data with a large variance of `x`.
+
+**Gradients.** The gradient in the other parameters is exact for the approximation, including the movement of the mode. So `langevin`, `hmc`, `nuts` and the optimisers work. It needs third derivatives of each term that reads `x`, which ilike generates for model statements but not for terms written in C++.
+
+**Several variables together.** `integrate [beta, x] with laplace()` treats the variables as one field, with one mode. Use it for an intercept or regression coefficients beside random effects. Each variable keeps its own distribution and its own constraint.
+
+**Constraints.** A random walk or a spatial field has no fixed level. Its prior keeps the sum near 0 by a soft constraint, or at 0 exactly with `constraint = exact`, which only `laplace` can impose (section \@ref(structured-priors)). An exact constraint needs data in every connected part of the field.
+
+**Refuses.**
+
+- A term that reads `x` and has no second derivatives, unless `hessian = differences`. The message names it.
+- A term that is itself an estimate.
+- A gradient-based move, when a term has no third derivatives.
+- `sparse = true` for two fields that the data see only through their sum: use `sparse = false`, which is possible up to 3000 elements.
+- A prior with `constraint = exact` that is not integrated by `laplace`.
+
+**Output.** `move p = sample_path(x)` draws `x` from the normal approximation at the chain's current parameters. If `initial_values` do not give `x`, its first value is drawn in the same way. For a list, `sample_path([beta, x])` draws all the variables together.
+
+**Example.**
+
+```
+data { y = [1.2, 1.5, 1.1, 1.9, 2.0, 1.7, 1.3, 0.9, 0.6, 0.8, 1.1, 1.4] }
+
+model {
+  s ~ gamma(2, 4)
+  beta ~ norm(0, 2)
+  x ~ rw1(s, 12, constraint = exact)
+  for (i in 1:12) y[i] ~ norm(beta + x[i], 0.3)
+  integrate [beta, x] with laplace()
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(s, 0.05))
+  move p = sample_path([beta, x])
+  termination = iterations(10000)
+}
+```
+
+**Advice.** Leave the settings alone at first. Large fields with local dependence, such as `rw1`, `rw2` and `besag`, are cheap, because the matrices are sparse. To check the approximation, use the checks of `INLA`, or run `is` or `smc` on the same model.
+
+**See also.** `Laplace` (section \@ref(inference-laplace)), which approximates the posterior of all the parameters.
+
+### `conjugate`: in closed form {#integrate-conjugate}
+
+Replaces a variable, and every term that reads it, by the exact formula for their integral. This gives *collapsed* models, such as a mixture in which only the allocations are left. It takes no settings.
+
+**Kind.** A method for `integrate`. The result is exact, so any algorithm may be used on what is left.
+
+**Syntax.** `integrate u with conjugate`, or `integrate [mu, v] with conjugate` for a normal mean and its variance
+
+**The families.** Here `c` is an index, which may read the allocations, as in `mu[z[i]]`. *Every* term that reads the variable must be of the form in the second column.
+
+| The variable | Terms that may read it | What replaces them |
+|---|---|---|
+| `p ~ dirichlet(alpha)` | allocations `z[i] ~ categorical(p)`, which are parameters | the Dirichlet-multinomial probability of the allocations |
+| `mu[k] ~ norm(m, s)` | `y[i] ~ norm(mu[c], sd)` | the joint normal density of each component's data |
+| `mu[k, ] ~ mvnorm(m, S0)` | rows `y[i, ] ~ mvnorm(mu[c, ], S)`, with the same `S` for all rows | the joint normal density of each component's rows |
+| `q[k] ~ beta(a, b)` | `y[i] ~ bern(q[c])`, `y[i] ~ binom(m, q[c])` | the beta-binomial probability |
+| `r[k] ~ gamma(a, b)`, a rate or a precision | `pois(e * r[c])`, `exp(e * r[c])`, `gamma(h, e * r[c])`; `norm(m, e / sqrt(r[c]))`, `lnorm(m, e / sqrt(r[c]))` | the integral over the rate or precision |
+| `v[k] ~ invgamma(a, b)`, a scale or a variance | `pois(e / v[c])`, `exp(e / v[c])`, `gamma(h, e / v[c])`; `norm(m, e * sqrt(v[c]))`, `lnorm(m, e * sqrt(v[c]))` | the integral over the scale or variance |
+| `v[k] ~ invgamma(a, b)` and `mu[k] ~ norm(m, c0 * sqrt(v[k]))`, together | `y[i] ~ norm(mu[c], e * sqrt(v[c]))`, the same element of both | the integral over both |
+| `q[k, ] ~ dirichlet(beta)` | `y[i] ~ categorical(q[c, ])`, rows of counts `y[i, ] ~ multinom(N, q[c, ])` | the Dirichlet-multinomial probability of each component's data |
+
+- A variable may have one element for each component (`mu[k]` in a loop over `k`) or be a single number or vector, with no allocations.
+- Several kinds of data may share one variable, if each is in its row of the table.
+- `e` (an exposure or a scale), `h`, `m`, `sd` and the arguments of the prior may read data and other parameters. They may not read the variable itself, and the concentrations `alpha` may not read the allocations. `N` may read no parameter.
+- The number of categories of a Dirichlet row, and the dimension of `mvnorm`, must be known when the file is compiled.
+
+**Several dimensions, independently.** In the families with one element for each component, the variable may have a second index: `mu[k, d] ~ norm(0, 10)` in loops over `k` and `d`, with data `y[i, d] ~ norm(mu[z[i], d], 1)`. Each dimension is integrated separately. The range of `d` must be a number or a constant, and the same in both statements.
+
+**A mean and a variance.** They can be written as a list or as two statements. Their priors must be linked as in the table: independent priors on a mean and a variance have no closed form.
+
+```
+for (k in 1:3) v[k] ~ invgamma(3, 2)
+for (k in 1:3) mu[k] ~ norm(0, sqrt(v[k] / 0.5))
+for (i in 1:n) y[i] ~ norm(mu[z[i]], sqrt(v[z[i]]))
+integrate [mu, v] with conjugate
+```
+
+**Gradients.** Gradient-based moves may move the parameters that a closed form reads: those of the prior, concentrations given as a parameter vector, and the other arguments of the data's distribution. There is no gradient in what is read by concentrations written as an expression, or by a binomial number of trials.
+
+**Refuses.** Anything not in the table: the message names the statement in the way. Two variables read by one term but integrated separately. A move on the variable. Settings, as in `conjugate(points = 4)`.
+
+**Output.** The variable is left out of the results, and cannot be drawn afterwards. It is still drawn when the prior is simulated, since the allocations may need it.
+
+**Example.** A mixture with its weights and means integrated out:
+
+```
+data { y = [0.3, 1.9, -0.4, 2.2, 0.1] }
+
+model {
+  p ~ dirichlet([1, 1, 1])
+  for (i in 1:5) z[i] ~ categorical(p)
+  for (k in 1:3) mu[k] ~ norm(0, 2)
+  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)
+  integrate p with conjugate
+  integrate mu with conjugate
+}
+
+algorithm mcmc {
+  for (i in 1:5) move g = gibbs(z[i])
+  termination = iterations(20000)
+}
+```
+
+**Advice.** Move the allocations with `gibbs(z[i])`, and add a split-merge move [@bouchard2017particle] (section \@ref(split-merge)) when clusters should merge or divide. When the number of clusters is not fixed, give the allocations a partition prior, `z ~ dirichlet_process(alpha, n)` or `z ~ pitman_yor(alpha, discount, n)` (section \@ref(partition-priors)), and one component for each of the `n` labels.
+
+**See also.** `enumeration`, which sums the allocations out and keeps the means.
+
+### `forward`: a hidden Markov chain {#integrate-forward}
+
+Sums out a chain whose state takes the values $1, \ldots, K$, exactly, by the forward algorithm. The model is written as statements, in one file. It takes no settings.
+
+**Kind.** A method for `integrate`. The factor is the exact likelihood, with exact first and second derivatives.
+
+**Syntax.** `integrate x with forward`, or `integrate [x, v] with forward` for several chains in step
+
+**How to write the chain.**
+
+| Part | Statement |
+|---|---|
+| First value | `x[1] ~ categorical(p)` |
+| Transition | `for (t in 2:T) x[t] ~ categorical(...)`, reading `x[t - 1]`, for example a row `P[x[t - 1], ]` of a matrix |
+| Measurements | statements for data that read `x[t]`, and also `x[t - 1]` if wanted. The loop then starts at 2 |
+| Observations at some times only | a loop over the observations, reading `x[tau[j]]` with `tau` given as values, or `x[2 * j]`; also the step before, `x[tau[j] - 1]` |
+| Several chains | first-value and transition statements for each, and the list in `integrate` |
+| A row of chains | `for (d in 1:D) x[1, d] ~ categorical(p)` and `x[t, d] ~ categorical(P[x[t - 1, d], ])` |
+
+- $K$ is the length of the first value's probabilities, and must be known when the file is compiled: numbers, constants, data given as values, a vector written with its elements (`[a, 1 - a]`), or a parameter with a Dirichlet distribution of known length.
+- $T$ is a number or a constant. It may also be the size of the data, `2:length(y)`, with measurements in `1:length(y)`; it is then read when the model is run, so the same file runs on more observations.
+- Section \@ref(path-statements) gives the rules for paths written as statements in full.
+
+**Refuses.** A first value or transition that is not `categorical`. More than 100,000 joint values of the state. A measurement with a learning rate, or one written as `factor f += ...`. A move on `x`, such as `ffbs(x)` or `conditional_smc(x, ...)`: to move `x`, leave out the `integrate` statement.
+
+**Output.** `sample_path(x)`, or `sample_path([x, v])`, draws the whole path exactly at each iteration. `forward_backward()` gives the probability of each value at each time and the most probable path (section \@ref(forward-backward)).
+
+**Example.**
+
+```
+data {
+  y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4]
+  mu = [-1, 0.5, 2]
+  I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+}
+
+model {
+  p ~ unif(0, 1)
+  for (k in 1:3) P[k, ] <- p / 2 + (1 - 1.5 * p) * I3[k, ]
+  x[1] ~ categorical([0.5, 0.3, 0.2])
+  for (t in 2:6) x[t] ~ categorical(P[x[t - 1], ])
+  for (t in 1:6) y[t] ~ norm(mu[x[t]], 1)
+  integrate x with forward
+}
+
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  move s = sample_path(x)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** A likelihood costs about $T K^2$ operations. For a chain with a transition or measurement written in C++, use the factor `forward(inner)`, which takes a state-space model in its own file.
+
+**See also.** `ffbs` (section \@ref(ffbs)), which keeps `x` as a parameter.
+
+### `enumeration`: independent discrete variables {#integrate-enumeration}
+
+Sums out independent discrete variables exactly, each over its $K$ values. This is the usual way to write a mixture model for `nuts`. It takes no settings.
+
+$$\log p(y \mid \theta) = \sum_i \log \sum_{k=1}^{K} p(z_i = k \mid \theta)\, p(y_i \mid z_i = k, \theta)$$
+
+**Kind.** A method for `integrate`. The factor is exact, with exact derivatives.
+
+**Syntax.** `integrate z with enumeration`
+
+**How to write the variable.** `z` has one statement, `for (i in 1:n) z[i] ~ categorical(q)`, with `n` at least 2, a number or a constant. The probabilities `q` may read `i` but not `z`. Their length $K$ must be known when the file is compiled:
+
+| `q` may be | Example |
+|---|---|
+| numbers, data given as values, or a constant vector | `categorical([0.2, 0.8])` |
+| a parameter with a Dirichlet distribution | `categorical(w)` |
+| a row of a matrix of either | `categorical(w[g[i], ])` |
+| a vector written with its elements | `categorical([theta * x[i], 1 - theta * x[i]])` |
+| a deterministic node written element by element | `for (k in 1:3) q[k] <- ...` |
+
+The data may be numbers, rows (`X[i, ] ~ mvnorm(mu[z[i], ], S)`) or categories (`y[i] ~ categorical(p[z[i], ])`).
+
+**Refuses.** More than one statement for `z`. Probabilities that read `z`: for a chain, use `forward`. A move on `z`.
+
+**Output.** `sample_path(z)` draws the allocations exactly at each iteration. `forward_backward()` gives the probability of each value for each point.
+
+**Example.**
+
+```
+data { y = [-1.4, 0.2, 2.3, -0.8, 1.9, 0.6] }
+
+model {
+  w ~ dirichlet([1, 1, 1])
+  for (k in 1:3) mu[k] ~ norm(0, 3)
+  for (i in 1:6) z[i] ~ categorical(w)
+  for (i in 1:6) y[i] ~ norm(mu[z[i]], 1)
+  integrate z with enumeration
+}
+
+algorithm mcmc {
+  move m = nuts([w, mu], step = 0.1, adapt = dual_averaging(until = iterations(1000)))
+  move s = sample_path(z)
+  termination = iterations(5000)
+}
+```
+
+**Advice.** It is fastest when each data statement reads `z[i]` directly, not through a deterministic node, and is in a loop over all of `z`. The labels of the components can still be exchanged in the posterior; an `ordered` prior on the means prevents this (section \@ref(statement-distributions)).
+
+## Filters on another file {#algorithmic-likelihood}
+
+The likelihood of a state-space model's parameters can be computed or estimated by a filter. The state-space model goes in a file of its own, the *inner* file. The *outer* file imports it (section \@ref(import)) and has a factor that runs the filter. With MCMC and a particle filter, this is particle marginal Metropolis-Hastings [@andrieu2010particle].
+
+```
+// inner.ilike
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(matrix = a, covariance = 0.5)
+  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm filter {
+  particles = 500
+}
+```
+
+```
+// outer.ilike
+import "inner.ilike" as inner
+
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+}
+
+model {
+  a ~ unif(0, 1)
+  factor lik = pf(inner)
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(a, 0.2))
+  termination = iterations(10000)
+}
+```
+
+The inner model reads the outer file's parameters (here `a`) and data (here `y`). The examples below change only the line `factor lik = ...`.
+
+**Settings.** The filter takes its settings from the inner file's algorithm section, as it would when run by itself with `PF("inner.ilike", ...)`. Settings in the call override them: `pf(inner, particles = 1000)`. If the inner file has several algorithm sections, `algorithm = "name"` in the call chooses one. The names are the same in the call, in the section and in the R function (without its `number_of_`), as section \@ref(settings-in-files) explains. Settings that are not arguments of the factor, such as `resampling_scheme`, `lookahead`, `twisting`, `bridges` and `scheme`, can be written only in the inner file.
+
+**Two defaults differ from the R functions.** `pf` stores one iteration for each outer point, and `kf` and `enkf` none, while `PF`, `KF` and `EnKF` store two.
+
+**Loading what a filter stored.** `load_smc_output(results, nesting_level = 1, factor = k)`, where `k` is the factor's position in the model, counting from 1. After MCMC, add `as.mcmc = TRUE`. `ExternalIndex` is the outer point, such as the iteration.
+
+**Observations one at a time.** With `sequence = data(...)`, an outer SMC takes in the observations of the filter one after another. This is SMC$^2$ [@chopin2013smc2] (section \@ref(smc-sequence)). It works with `pf`, `kf`, `enkf` and `forward`, but not with every option below. Each stored outer particle then has one stored filter run at each target, named by `ExternalIteration` and `ExternalParticle`. At target $k$ it is the filter's state weighted by observation $k$.
+
+### `pf`: particle filter {#algorithmic-pf}
+
+An unbiased estimate of the likelihood of any state-space model, from a particle filter.
+
+**Kind.** A factor. The inner file is any state-space model whose transition can be simulated and whose measurements have a density.
+
+**Syntax.** `factor lik = pf(inner, particles = N)`, with the options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | imported file | required | the state-space model: the first argument |
+| `particles` | whole number | required, here or in the inner file | the number of particles |
+| `iterations_to_store` | whole number, 0 or more | 1 | how many of the last times to store for each outer point. A number at least as large as the number of times stores them all, with each particle's ancestor |
+| `path` | name, or `[x, v]` | none | keep each run, so that `sample_path(x)` can draw the state's path |
+| `correlated` | `crank_nicolson(sd = s)` | none | MCMC: make successive estimates alike (below) |
+| `random_numbers` | `independent`, `rqmc`, `rqmc(scramble = owen)` or `rqmc(scramble = shift)` | `independent` | where the particles' random numbers come from (below) |
+| `increase` | `exchange(below = b, multiply = m, max = M)` | none | SMC$^2$: use more particles when few moves are accepted (below) |
+| `parallel` | `true` or `false` | `false` | move the particles in parallel threads. Used only when the outer algorithm is not itself parallel |
+| `grain_size` | whole number, 0 or more | 64 | the number of particles moved together. The results depend on it, but not on `parallel` |
+| `algorithm` | name | the only one | which algorithm section of the inner file gives the settings |
+
+**Correlated estimates.** `correlated = crank_nicolson(sd = s)`, with $s$ between 0 and 1 (default 0.1), is the correlated particle filter [@deligiannidis2018correlated]. The normal random numbers behind the filter are stored, and a proposal moves each a little: $z' = \sqrt{1 - s^2}\, z + s\, \varepsilon$. So the estimates at the current and the proposed parameters are close, and more proposals are accepted. The chain keeps the exact posterior. The filter then resamples at every time, after sorting the particles.
+
+**Quasi-random numbers.** `random_numbers = rqmc` is sequential quasi-Monte Carlo [@gerber2015sequential]. At each time the particles are sorted, and a randomised Sobol' point set [@joe2008constructing] chooses their ancestors and moves them. The estimate is still unbiased, and usually much less variable for the same number of particles. The gain falls as the state's dimension grows. A power of 2 particles is best. `owen` is nested scrambling [@owen1995randomly; @burley2020practical]; `shift` is cheaper and usually less accurate.
+
+Both need the bootstrap filter: no `transition_proposal`, `lookahead`, `twisting`, `bridges` or proposal for the first state. Every random draw must be made by ilike's normal distributions: a `norm` or `mvnorm` prior on the state, with numbers for its arguments, and `linear_gaussian` or `nonlinear_gaussian` transitions. The measurements may have any density.
+
+**More particles as SMC$^2$ goes on.** After a step whose moves changed fewer than a share `below` of the outer particles, every filter is replaced by one with `multiply` times as many particles, at most `max`. The results stay exact.
+
+| Name in `exchange` | Type | Default | Meaning |
+|---|---|---|---|
+| `below` | number, 0 or more | required | the share of particles moved below which the filters grow |
+| `multiply` | number above 1 | 2 | the factor by which they grow |
+| `max` | whole number, 1 or more | no limit | the most particles |
+
+**Refuses.**
+
+- `correlated` or `rqmc` with `parallel = true`, with each other, in SMC$^2$, or with a model outside the conditions above. `correlated = true`, which only `enkf` has.
+- `path` in SMC$^2$, with `correlated` or `rqmc`, with `lookahead`, `twisting` or `bridges` in the inner file, or with more than one prediction for each update.
+- `increase` outside SMC$^2$.
+- `parallel = true` with a model that has functions written in R, Python or Julia.
+
+**Output.** Each stored row is a particle. Its `LogWeight` is the outer point's log weight plus the particle's own, so the rows are a weighted sample from the joint posterior of the parameters and the state.
+
+**Example.**
+
+```
+factor lik = pf(inner, particles = 200, path = x)
+```
+
+with `move s = sample_path(x, path = backward)` in the algorithm.
+
+**Advice.** Choose the number of particles with `estimate_variability()`: a common rule is a standard deviation of about 1.2 for the log-likelihood estimate, near the middle of the posterior [@doucet2015efficient]. More observations need more particles. With many observations, try `correlated`, a small $s$ such as 0.05 being best for long series and a larger one, such as 0.2, for short ones. Before using many particles, consider a better filter: `transition_proposal`, `lookahead` or `twisting` in the inner file (chapter \@ref(ssm)).
+
+**See also.** `PF` (section \@ref(inference-pf)); `conditional_smc` (section \@ref(conditional-smc)) and `pimh`, which also use `path = x`.
+
+### `kf`: Kalman filter {#algorithmic-kf}
+
+The exact likelihood of a linear-Gaussian state-space model.
+
+**Kind.** A factor. In the inner file, the transition and every measurement must be `linear_gaussian(...)`, and the first state must have a `norm` or `mvnorm` prior whose arguments are numbers or constants. The matrices may depend on parameters and on time.
+
+**Syntax.** `factor lik = kf(inner)`, with the options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | imported file | required | the state-space model: the first argument |
+| `iterations_to_store` | whole number, 0 or more | 0 | how many of the last times to store for each outer point |
+| `steady_state` | number, 0 or more | 0 | a tolerance for keeping the covariances fixed once they settle (below); 0 turns this off |
+| `algorithm` | name | the only one | which algorithm section of the inner file gives the settings |
+
+**Long series.** When the model's matrices do not change with time, the filter's covariances settle to fixed values. With `steady_state = 1e-9`, once the predicted covariance changes by at most this (relative to its largest element) from one time to the next, the filter stops updating it, and each time costs much less. The result differs from the exact one by about the tolerance. If a matrix changes later, full updates start again.
+
+**Refuses.** Transitions other than `linear_gaussian`, a random walk such as `norm_rw` or an `sde` included. A prior that is not normal, or is written as a function. `steady_state` in SMC$^2$. `path`: the filter keeps no path to draw.
+
+**Output.** One row for each outer point and time, which holds the *mean* of the state given the observations so far, with its covariance beside it. In the wide format the covariance is in columns such as `Covariance_x_1_x_2`; in the long format, each element of the state has its row of the matrix, in `Covariance_x_1`, `Covariance_x_2` and so on. The rows are not draws. The variance of the state under the joint posterior is the weighted mean of the covariances plus the weighted variance of the means.
+
+**Example.**
+
+```
+factor lik = kf(inner)
+```
+
+**Advice.** Use it whenever the model allows. A diagonal measurement covariance is faster than a full one when there are several measurements at each time. A random walk can be written `linear_gaussian(matrix = 1, covariance = s^2)`. For draws of the path, use `ssm(inner, path = x)` with `conditional_smc`, or `pf` with `path = x`.
+
+**See also.** `KF` (section \@ref(inference-kf)).
+
+### `forward`: forward algorithm {#algorithmic-forward}
+
+The exact likelihood of a state-space model whose state takes the values $1, \ldots, K$ (section \@ref(finite-state)), summed over every path:
+$$p(y_{1:T} \mid \theta) = \sum_{x_1, \ldots, x_T} p(x_1)\, g_1(y_1 \mid x_1) \prod_{t=2}^{T} P_t(x_{t-1}, x_t)\, g_t(y_t \mid x_t).$$
+It takes about $T K^2$ operations. For a model written as statements in one file, `integrate x with forward` does the same.
+
+**Kind.** A factor. In the inner file, the first state is `x ~ categorical(p)` and the transition `categorical(matrix = P)`, or a `density(..., log = f)`. The measurements may be any factors with a density, and may read the previous state (section \@ref(ssm-previous)).
+
+**Syntax.** `factor lik = forward(inner)`, with the options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | imported file | required | the state-space model: the first argument |
+| `states` | whole number | the size of `P` | the number $K$ of values. Needed only for a transition written as `density(...)` |
+| `path` | name, or `[x, v]` | none | the variable that `sample_path(x)` draws exactly, with one row for each time |
+| `algorithm` | name | the only one | which algorithm section of the inner file gives the settings, such as `bridges` |
+
+**Gradients.** The gradient and the second derivatives in the parameters are exact, so `nuts` and the optimisers work, and `maximise()` gives standard errors. This is an alternative to the Baum-Welch algorithm, which ilike does not have. Every part that reads the parameters must have derivatives:
+
+| Part | For the gradient | For second derivatives too |
+|---|---|---|
+| `P` | numbers, an expression, or a C++ template | the same |
+| a transition `density(...)` | `gradient = ...` | `second_gradient = ...` |
+| a measurement | a model statement, or `density(log = cpp::f, gradient = autodiff)` | `second_gradient = autodiff` |
+
+In a measurement written as a C++ template, read the state's value with `value_of`: `int x = int(value_of(parameters["x"][0]));`.
+
+**Several state variables.** Each has its own first distribution and its own `categorical(matrix = ...)`. The sum is over their joint values, so $K$ is the product of their numbers of values. Joint values are numbered with the first variable changing fastest.
+
+**Steps between observations.** With `predictions_per_update` or `bridges` in the inner file, the sum includes the states at the steps between observations.
+
+**Refuses.** A transition whose probabilities are not known (a `density` without `log`), or whose number of values is not known. A matrix whose rows do not sum to 1. Several state variables with a transition other than `categorical`. `lookahead`, `twisting`, or a state observed exactly. A gradient when a part has none: the message names it.
+
+**Output.** `sample_path(x)` draws the path along the chain. `forward_backward()` gives the filtering and smoothing probabilities and the most probable path (section \@ref(forward-backward)).
+
+**Example.** The inner file:
+
+```
+model {
+  x ~ categorical([0.5, 0.3, 0.2])
+  transition x = categorical(matrix = [[1 - p, p / 2, p / 2], [p / 2, 1 - p, p / 2], [p / 2, p / 2, 1 - p]])
+  factor obs = cpp::log_emission
+  time = ssm(i, 0, 5, t, 0, dt, 1, 1)
+}
+
+cpp {
+double log_emission(const Parameters &parameters, const Data &data)
+{
+  const double mu[3] = {-1.0, 0.5, 2.0};
+  const int x = int(parameters["x"][0]);
+  return dnorm(data["y"][0], mu[x - 1], 1.0);
+}
+}
+```
+
+and the outer file:
+
+```
+import "finite_state_inner.ilike" as inner
+
+data { y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4] }
+
+model {
+  p ~ unif(0, 1)
+  factor lik = forward(inner, path = x)
+}
+
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  move s = sample_path(x)
+  termination = iterations(10000)
+}
+```
+
+**Advice.** Prefer this to `pf` for a finite state: it has no noise and has gradients. To find the maximum likelihood estimate, write an algorithm section with `move a = lbfgs(p, factors = [lik])` and run it with `maximise()` (section \@ref(inference-maximise)).
+
+**See also.** `ffbs` (section \@ref(ffbs)).
+
+### `enkf`: ensemble Kalman filter {#enkf-factor}
+
+An approximate likelihood for a state-space model whose measurements have normal noise. An ensemble of states is moved by the transition, and its mean and covariance are used as in a Kalman filter. It suits states of high dimension, where a particle filter needs far too many particles.
+
+**Kind.** A factor. The transition may be of any kind that can be simulated. The measurements must be `linear_gaussian(...)` or `nonlinear_gaussian(...)` (section \@ref(gaussian-data-models)), or other data through a latent normal observation (below).
+
+**Syntax.** `factor lik = enkf(inner, ensemble_members = N, shifter = stochastic)`, with the options by name
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | imported file | required | the state-space model: the first argument |
+| `ensemble_members` | whole number | required, here or in the inner file | the number of members |
+| `shifter` | `stochastic`, `sqrt` or `adjustment` | required, here or in the inner file | how the members are moved by an observation: with simulated noise, or by a square-root or adjustment formula |
+| `iterations_to_store` | whole number, 0 or more | 0 | how many of the last times to store for each outer point |
+| `estimator` | `gaussian` or `unbiased_gaussian` | `gaussian` | the density of each observation (below) |
+| `path` | name, or `[x, v]` | none | also run the ensemble smoother, so that `sample_path(x)` can draw a path |
+| `lag` | whole number, 0 or more | 0 | with `path`: update only this many of the last times at each step; 0 updates them all |
+| `correlated` | `true`, `false` or `crank_nicolson(sd = s)` | `false` | MCMC: make successive estimates alike (below) |
+| `refresh` | whole number, 1 or more | 1 | with `correlated = true`: how many members get new random numbers in each proposal |
+| `random_numbers` | `independent`, `rqmc`, `rqmc(scramble = owen)` or `rqmc(scramble = shift)` | `independent` | where the members' random numbers come from |
+| `latent_draws` | whole number, 1 or more | 100 | data through a latent observation: the draws that estimate each density |
+| `sweeps` | whole number, 1 or more | 5 | the same: the Gibbs passes of each update |
+| `latent_random_numbers` | `rqmc` or `independent` | `rqmc` | the same: where those draws come from |
+| `increase` | `exchange(below = b, multiply = m, max = M)` | none | SMC$^2$: more members when few moves are accepted, as for `pf` |
+| `parallel`, `grain_size` | as for `pf` | `false`, 64 | as for `pf` |
+| `algorithm` | name | the only one | which algorithm section of the inner file gives the settings |
+
+**The estimate and its bias.** The likelihood is a product of normal densities whose means and covariances come from the ensemble. Even for a linear-Gaussian model this is biased, so the posterior depends on the number of members. `estimator = unbiased_gaussian` uses an unbiased estimate of each normal density [@ghurye1969unbiased; @drovandi2022ensemble], which makes the posterior depend less on that number. It needs more members than the size of the measurement plus 3, and is a little more variable.
+
+**Correlated estimates.** The estimate is random, so a chain can stick where it happened to be high.
+
+| Write | A proposal | Needs |
+|---|---|---|
+| `correlated = true` | keeps the random numbers of all members but `refresh` of them [@tran2016block] | any model |
+| `correlated = crank_nicolson(sd = s)` | moves all the normal random numbers a little [@drovandi2022ensemble]; $s$ is between 0 and 1, by default 0.1 | every draw made by ilike's normal distributions, as for `pf` |
+
+A small $s$ makes proposals easier to accept, but the stored numbers then change slowly. Neither changes the target.
+
+**Quasi-random numbers.** `random_numbers = rqmc` takes the members' normal random numbers from randomised Sobol' points, dealt to the members in a new order at each time [@lecuyer2008randomized; @gerber2015sequential]. The estimate is less variable for the same number of members. It has the same needs as `crank_nicolson`, and a power of 2 members is best.
+
+**Data that are not normal.** Give the normal measurement factor a data name that is *not* data, and let the real data's statement read it [@katzfuss2020ensemble]. Here the counts `z` are Poisson, and `w` is a latent normal observation:
+
+```
+data { vector z }
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(matrix = 0.7, covariance = 0.5)
+  factor obs = linear_gaussian(data = w, state = x, matrix = 1, covariance = 0.25)
+  z ~ pois(exp(1 + w))
+  time = ssm(i, 0, length(z) - 1, t, 0, dt, 1, 1)
+}
+```
+
+The density of each observation is estimated from `latent_draws` draws of `w`, and the members are updated by `sweeps` Gibbs passes. It needs `shifter = stochastic`, and only one such observation is allowed. `pf` and `kf` refuse the model.
+
+**Drawing the path.** With `path = x`, each observation also updates the earlier states of every member: this is the ensemble smoother [@evensen2000ensemble]. `sample_path(x)` then takes the path of one member at random. The path is approximate, as the filter is. The cost grows with the square of the length of the series, unless `lag` limits it.
+
+**Refuses.**
+
+- Measurements that are not normal, except as above.
+- `random_numbers = rqmc` with `correlated`, with `estimator = unbiased_gaussian`, or in SMC$^2$.
+- `correlated` or `path` in SMC$^2$; `increase` outside it.
+- `crank_nicolson` or `rqmc` with a transition written as a function.
+
+**Output.** Each stored row is a member after the update by that time's observation. Members have no weights of their own, so `LogWeight` is the outer point's log weight minus the log of the number of members, and `ParetoK` and `ISESS` are `NA`.
+
+**Example.**
+
+```
+factor lik = enkf(inner, ensemble_members = 50, shifter = stochastic, correlated = true, path = x)
+```
+
+**Advice.** Check that the posterior does not change when you double the number of members. When it does, use more, or `unbiased_gaussian`. For counts through a latent observation, `latent_draws` matters once the ensemble is large.
+
+**See also.** `EnKF` (section \@ref(inference-enkf)), whose `smoother = TRUE` returns the smoothed members.
+
+### `ssm`: keep the path as a parameter {#ssm-factor}
+
+The joint density of the path and the data of a state-space model in another file, with the path as a variable of the outer model. Nothing is integrated out: moves for the path and for the parameters take turns.
+
+**Kind.** A factor. The inner file's transition must have a density: a built-in one, or `density(..., log = f)`. (The time index `time = ssm(...)` has the same name, but is a different thing: section \@ref(time-index).)
+
+**Syntax.** `factor latent = ssm(inner, path = x)`
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | imported file | required | the state-space model: the first argument |
+| `path` | name, or `[x, v]` | required | the variable that holds the path, named as the state in the inner file. It has one row for each time and one column for each element |
+| `particles` | whole number, 1 or more | `particles` of the inner file, if it has them | the particles of the filter that draws a first path, when `x` is not in `initial_values`. With neither, a first path must be given |
+| `gradient` | `autodiff(finite_difference)` | exact gradients | allow finite differences for the parts of the density without an exact gradient |
+
+**Refuses.** A transition without a density. A gradient-based move on the path itself. Unadjusted moves, when part of the gradient is by finite differences.
+
+**Example.**
+
+```
+model {
+  a ~ unif(0, 1)
+  factor latent = ssm(inner, path = x)
+}
+
+algorithm particle_gibbs {
+  move x_step = conditional_smc(x, particles = 10, path = backward)
+  move a_step = metropolis(norm_rw(a, 0.1))
+  termination = iterations(10000)
+}
+```
+
+**Advice.** The moves for the path are `conditional_smc` (section \@ref(conditional-smc)) and, for a finite state, `ffbs` (section \@ref(ffbs)). This route is good when the parameters and the path depend weakly on each other. When they depend strongly, prefer a filter that sums the path out.
+
+**See also.** Section \@ref(path-statements), for a path written as statements in the same file.
