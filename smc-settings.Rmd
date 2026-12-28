@@ -906,13 +906,15 @@ Replaces the largest weights of each generation by the quantiles of a generalise
 | `use` | `adaptation` | everything | use the smoothed weights only to tune the moves (`smc_adapt`), or the next proposal in adaptive importance sampling. The estimates keep the raw weights, so nothing is biased |
 | `above` | number | smooth always | smooth only the generations whose raw weights have $\hat k$ of at least this. May be combined with either of the others |
 
+**With `adapt = amis`** the weights smoothed are those of all the points of all the runs, by the mixture of the proposals: at each fit of the next proposal, and for the estimate. The attribute `iterations` and the results written to file have the raw weights.
+
 The weights smoothed are the largest fifth, at most $3\sqrt N$ of them. They are left as they are when there are fewer than 25 particles, or when the largest are all equal.
 
 Two published samplers are special cases, both with `resampling = khat(0.7)` and `move_only_after_resampling = true`. `pareto(when = resampling)` smooths the weights just before they are resampled [@tan2026pareto]. `pareto(when = not_resampling)` smooths them while $\hat k$ is at most 0.7 [@han2025adaptive].
 
 **Refuses.** `when` in importance sampling, which never resamples. `use` together with `when`. `integrate ... with is(..., by = element)`.
 
-**Output.** The weights written are the smoothed ones. The column `ParetoK` of `load_smc_output()` is that of the raw weights, so it still says whether they could be trusted.
+**Output.** The weights written are the smoothed ones (except with `adapt = amis`). The column `ParetoK` of `load_smc_output()` is that of the raw weights, so it still says whether they could be trusted.
 
 **Advice.** Use it for importance sampling whose weights have $\hat k$ between about 0.5 and 0.7; above 0.7 even the smoothed estimates are unreliable. In SMC the sequence of targets already limits the tails, and it helps little. Do not use it where an unbiased estimate is needed, as inside pseudo-marginal MCMC or SMC$^2$: the posterior would be wrong.
 

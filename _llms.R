@@ -134,8 +134,9 @@ shorten = function(text)
 # (no date in the files: the same sources give the same files, whether they are
 # made here or by the workflow .github/workflows/llms.yaml, so the two never
 # conflict in git)
-note = paste0("<!-- Generated from the ilike documentation (", site, ")",
-              ". Model files are written in the ilike language; check one with ilike::compile(). -->\n\n")
+# (plain text, not an HTML comment: NotebookLM refused a file that began with "<!--")
+note = paste0("This is the documentation of the R package ilike (", site, "), as plain text. ",
+              "Model files are written in the ilike language; check one with ilike::compile().\n\n")
 writeLines(paste0(note, paste(markdown, collapse = "\n\n")), file.path(output_dir, "llms-full.txt"))
 short_note = paste0("The chapters below are shortened: each entry has what it does, its syntax and an example. For the arguments, ",
                     "defaults, refusals and advice, see the whole book (", site, "/llms-full.txt).\n\n")

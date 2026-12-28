@@ -1,4 +1,4 @@
-<!-- Generated from the ilike documentation (https://richardgeveritt.github.io/ilike_documentation). Model files are written in the ilike language; check one with ilike::compile(). -->
+This is the documentation of the R package ilike (https://richardgeveritt.github.io/ilike_documentation), as plain text. Model files are written in the ilike language; check one with ilike::compile().
 
 
 
@@ -4079,11 +4079,11 @@ The penalised-complexity prior of @riebler2016intuitive for the `phi` of `bym2`.
 | `E`, `n` | as for `bym2` | required | the edges and the number of areas |
 | `u`, `alpha` | numbers between 0 and 1 | 0.5, 2/3 | the prior has $P(\phi < u) = \alpha$. Give both or neither |
 
-**Refuses.** Gradient-based moves, if an argument depends on a parameter.
+**Refuses.** Gradient-based moves, if an argument depends on a parameter. An `alpha` too small for the graph: the prior favours small `phi`, so $P(\phi < u)$ cannot go below a limit, which the message gives. For `u` = 0.5 it is about 0.2 on 16 areas and 0.5 to 0.6 on several hundred.
 
 **Example.** `phi ~ pc_bym2_phi(E, 9)`
 
-**Advice.** The defaults are those of R-INLA. On a connected graph a small part of the prior, about 1%, is extremely close to 1.
+**Advice.** The defaults are those of R-INLA. The part of the prior closer to 1 than $10^{-12}$ cannot be drawn and is left out, and the rate is chosen so that $P(\phi < u) = \alpha$ holds without it. On a large graph this makes the rate a little smaller than in the paper.
 
 ### `gmrf`: a given precision matrix
 
@@ -9613,6 +9613,8 @@ The results still hold the variable itself, and the chain still targets its post
 
 The first four act on each element, and the others on the whole variable.
 
+**A probability vector needs its transform.** The elements of `p ~ dirichlet(...)` sum to 1, and a step in all of them, such as `mvnorm_rw(p, ...)`, does not keep the sum. Without a transform the move is never accepted, and `compile()` gives a message; an `unadjusted` move is refused. With `transform = auto`, a covariance has $K - 1$ rows, one fewer than `p` has elements: `metropolis(mvnorm_rw(p, 0.5*diag(2)), transform = auto)` for three.
+
 **Limits that depend on other parameters or on data.** With `b ~ unif(0, 1 - a)`, `transform = auto` works out the limits of `b` again at each point from the value of `a` there, so a path never crosses them. They can also be written out: `transform = [logit(a), logit(b, 0, 1 - a)]`. See `lang_moving_limits.ilike`. This is for moves in `MCMC` and `SMC_with_MCMC`; elsewhere (`Laplace`, `INLA`, `bridge_sampling`, `IENKI`, `MFDS` and optimisers) `auto` leaves such a variable alone. So does a move that changes both `b` and what its limits read while using second derivatives (`hop`, or a `hessian` or `hierarchical` metric), and `local_bps`. A limit that reads the variable itself, as in `x[t] ~ unif(x[t - 1], 1)`, is not handled: use `ordered`.
 
 **Refuses.** Independent proposals, proposals written as functions, and moves on elements.
@@ -13124,13 +13126,15 @@ Replaces the largest weights of each generation by the quantiles of a generalise
 | `use` | `adaptation` | everything | use the smoothed weights only to tune the moves (`smc_adapt`), or the next proposal in adaptive importance sampling. The estimates keep the raw weights, so nothing is biased |
 | `above` | number | smooth always | smooth only the generations whose raw weights have $\hat k$ of at least this. May be combined with either of the others |
 
+**With `adapt = amis`** the weights smoothed are those of all the points of all the runs, by the mixture of the proposals: at each fit of the next proposal, and for the estimate. The attribute `iterations` and the results written to file have the raw weights.
+
 The weights smoothed are the largest fifth, at most $3\sqrt N$ of them. They are left as they are when there are fewer than 25 particles, or when the largest are all equal.
 
 Two published samplers are special cases, both with `resampling = khat(0.7)` and `move_only_after_resampling = true`. `pareto(when = resampling)` smooths the weights just before they are resampled [@tan2026pareto]. `pareto(when = not_resampling)` smooths them while $\hat k$ is at most 0.7 [@han2025adaptive].
 
 **Refuses.** `when` in importance sampling, which never resamples. `use` together with `when`. `integrate ... with is(..., by = element)`.
 
-**Output.** The weights written are the smoothed ones. The column `ParetoK` of `load_smc_output()` is that of the raw weights, so it still says whether they could be trusted.
+**Output.** The weights written are the smoothed ones (except with `adapt = amis`). The column `ParetoK` of `load_smc_output()` is that of the raw weights, so it still says whether they could be trusted.
 
 **Advice.** Use it for importance sampling whose weights have $\hat k$ between about 0.5 and 0.7; above 0.7 even the smoothed estimates are unreliable. In SMC the sequence of targets already limits the tails, and it helps little. Do not use it where an unbiased estimate is needed, as inside pseudo-marginal MCMC or SMC$^2$: the posterior would be wrong.
 

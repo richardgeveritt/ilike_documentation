@@ -1,4 +1,4 @@
-<!-- Generated from the ilike documentation (https://richardgeveritt.github.io/ilike_documentation). Model files are written in the ilike language; check one with ilike::compile(). -->
+This is the documentation of the R package ilike (https://richardgeveritt.github.io/ilike_documentation), as plain text. Model files are written in the ilike language; check one with ilike::compile().
 
 
 
@@ -2183,11 +2183,11 @@ The penalised-complexity prior of @riebler2016intuitive for the `phi` of `bym2`.
 | `E`, `n` | as for `bym2` | required | the edges and the number of areas |
 | `u`, `alpha` | numbers between 0 and 1 | 0.5, 2/3 | the prior has $P(\phi < u) = \alpha$. Give both or neither |
 
-**Refuses.** Gradient-based moves, if an argument depends on a parameter.
+**Refuses.** Gradient-based moves, if an argument depends on a parameter. An `alpha` too small for the graph: the prior favours small `phi`, so $P(\phi < u)$ cannot go below a limit, which the message gives. For `u` = 0.5 it is about 0.2 on 16 areas and 0.5 to 0.6 on several hundred.
 
 **Example.** `phi ~ pc_bym2_phi(E, 9)`
 
-**Advice.** The defaults are those of R-INLA. On a connected graph a small part of the prior, about 1%, is extremely close to 1.
+**Advice.** The defaults are those of R-INLA. The part of the prior closer to 1 than $10^{-12}$ cannot be drawn and is left out, and the rate is chosen so that $P(\phi < u) = \alpha$ holds without it. On a large graph this makes the rate a little smaller than in the paper.
 
 ### `gmrf`: a given precision matrix
 
