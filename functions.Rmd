@@ -543,7 +543,7 @@ For simulators and generators that take the data or `t`, write the arguments out
 
 **What to return.** A log density is one number. A function that simulates (a prior, a proposal, a simulator) returns its variables by name: a named list in R, a dictionary in Python, a `Dict` in Julia. A function for one data variable, `y = r::f()`, returns a vector or matrix. One for all of them, `data = r::f()`, returns a named list.
 
-**Random numbers.** R functions draw from R's own generator, which `MCMC`, `IS` and the SMC functions set from the run's seed. Python and Julia functions draw from their own, which ilike does not set. The function for a generator's noise is different: it receives `seed`, a whole number taken from the run's random numbers, and must use it: `set.seed(seed)` in R, or `numpy.random.default_rng(seed)` in Python.
+**Random numbers.** R functions draw from R's own generator, which `MCMC`, `IS` and the SMC functions set from the run's seed. (They do this only for a model that draws in R: with other models, a run leaves R's generator as it was.) Python and Julia functions draw from their own, which ilike does not set. The function for a generator's noise is different: it receives `seed`, a whole number taken from the run's random numbers, and must use it: `set.seed(seed)` in R, or `numpy.random.default_rng(seed)` in Python.
 
 **R's names.** In a call to R, names may contain `.` as usual, and `$` takes a member of the result: `r::read.csv("y.csv", na.strings = "-")$y`.
 

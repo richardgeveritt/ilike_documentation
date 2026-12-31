@@ -774,7 +774,7 @@ $$\tilde w + \frac{\mathbb{1}\{U < \eta\}}{\eta} (w - \tilde w), \qquad \eta = \
 | `scale` | number above 0 | 1 | multiplies the cheap value, to put it on the expensive one's scale. 1 is right for ABC kernels of the same kind, tolerance and summaries |
 | `common_seeds` | `true` or `false` | `false` | the expensive simulation starts from the cheap one's random numbers, and so continues it if it begins with the same draws |
 
-`continuation = optimal(...)` chooses the probabilities. It runs both levels at first, counts how often they agree, and then fixes the values that give the largest effective sample size for the cost. It prints them.
+`continuation = optimal(...)` chooses the probabilities. It runs both levels at first, counts how often they agree, and then fixes the values that give the largest effective sample size for the cost. It gives them in a message.
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|

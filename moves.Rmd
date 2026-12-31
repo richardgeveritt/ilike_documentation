@@ -1188,7 +1188,7 @@ Makes several proposals, picks one of them in proportion to the target there, an
 | `max_tries` | whole number, 2 or more | required with `threshold` | the most proposals |
 | `parallel` | `true` or `false` | `false` | with `tries`: evaluate them in parallel threads; the chain is the same |
 
-**Refuses.** `tries` together with `threshold`. Proposals without a density (`hmc`, `hug` and moves of their own). `transform`. A proposal with a zeroth-order gradient (`gradient = spsa(...)`).
+**Refuses.** `tries` together with `threshold`. Proposals without a density (`hmc`, `hug` and moves of their own). `transform`. A proposal with a zeroth-order gradient (`gradient = spsa(...)`). `parallel = true` with a likelihood that is estimated (`pf`, `sbi`, `multifidelity`, `integrate ... with is`) or with functions written in R, Python or Julia: these cannot be evaluated by several threads at once.
 
 **Example.**
 
